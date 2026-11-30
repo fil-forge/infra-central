@@ -125,7 +125,7 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "max by (region) (\n  1 - node_memory_MemAvailable_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}\n    / node_memory_MemTotal_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}\n)",
+                        "expr": "max by (region) (\n  1 - (\n    node_memory_MemAvailable_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}\n    + (\n      clamp_min(node_zfs_arc_size{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"} - node_zfs_arc_c_min{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}, 0)\n      or node_memory_MemAvailable_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"} * 0\n    )\n  )\n    / node_memory_MemTotal_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}\n)",
                         "format": "time_series",
                         "instant": false,
                         "legendFormat": "{{region}}",
@@ -1976,7 +1976,7 @@
         "spec": {
           "id": 5,
           "title": "Memory used",
-          "description": "Fraction of RAM not available to a new allocation. MemAvailable already discounts reclaimable cache, so this is closer to real pressure than used/total.",
+          "description": "Fraction of RAM not available to a new allocation. MemAvailable already discounts reclaimable cache, so this is closer to real pressure than used/total. The ZFS ARC above its minimum counts as available too, since ZFS shrinks it under pressure.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -1995,7 +1995,7 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "1 - node_memory_MemAvailable_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}\n  / node_memory_MemTotal_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}",
+                        "expr": "1 - (\n  node_memory_MemAvailable_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}\n  + (\n    clamp_min(node_zfs_arc_size{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"} - node_zfs_arc_c_min{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}, 0)\n    or node_memory_MemAvailable_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"} * 0\n  )\n)\n  / node_memory_MemTotal_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}",
                         "format": "time_series",
                         "instant": false,
                         "legendFormat": "{{node}}",

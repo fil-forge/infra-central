@@ -178,15 +178,28 @@ locals {
       labels    = local.appliance_labels
       annotations = {
         summary          = "{{ $labels.appliance }} has less than 10% of its memory available"
-        description      = "{{ $labels.node }} has had less than 10% of its memory available for fifteen minutes, so its containers are close to being killed. ${local.shared_host_note}"
+        description      = "{{ $labels.node }} has had less than 10% of its memory available for fifteen minutes, so its containers are close to being killed. The ZFS ARC above its minimum counts as available, since ZFS shrinks it under pressure; `/proc/spl/kstat/zfs/arcstats` on the host shows its size. ${local.shared_host_note}"
         runbook_url      = local.appliance_runbook
         dashboard_url    = "${local.regions_dashboard}&viewPanel=5"
         __dashboardUid__ = "forge-regions"
         __panelId__      = "5"
       }
+      # MemAvailable counts the ZFS ARC as used, but ZFS gives it back under
+      # pressure down to c_min. Hosts that do not export the ARC series fall
+      # back to MemAvailable alone through the `or ... * 0` branch.
       expr = <<-PROMQL
         min by (${local.host_group}) (
-          node_memory_MemAvailable_bytes{${local.appliance_matcher}}
+          (
+            node_memory_MemAvailable_bytes{${local.appliance_matcher}}
+            + (
+              clamp_min(
+                node_zfs_arc_size{${local.appliance_matcher}}
+                - node_zfs_arc_c_min{${local.appliance_matcher}},
+                0
+              )
+              or node_memory_MemAvailable_bytes{${local.appliance_matcher}} * 0
+            )
+          )
           / node_memory_MemTotal_bytes{${local.appliance_matcher}}
         )
       PROMQL

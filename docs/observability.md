@@ -191,6 +191,11 @@ which "Provision Lambda errors" reports.
 | Appliance host memory low                            | Forge capacity           | node exporter                 | FIL-1214 |
 | Appliance host CPU high                              | Forge capacity           | node exporter                 | FIL-1214 |
 
+"Appliance host memory low" and the forge-regions "Memory used" panels count the ZFS ARC above its
+minimum (`node_zfs_arc_size - node_zfs_arc_c_min`) as available memory, because ZFS shrinks the
+ARC under pressure while `MemAvailable` counts all of it as used. A host that does not export the
+ARC series falls back to `MemAvailable` alone.
+
 "Piri's Prove task has not run in 1.5 proving periods" stays paused until Piri's Curio dependency
 parses `PiecesAddedV2` events (FIL-1222). Until then every Prove run fails with "no subpiece found".
 The pull request that deploys the fix removes its `is_paused = true` in
