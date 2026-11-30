@@ -1,9 +1,9 @@
 # Non-secret per-stage configuration. Every secret in this project lives in SSM
 # and is minted by the provision Lambda, so this file is safe to commit.
 #
-# provision_image_digest is absent here on purpose. It lives in
-# image.auto.tfvars, where a promotion copies the digest already deployed to
-# dev; both stages use the same ECR repository.
+# provision_image_digest is absent here on purpose: `make publish` writes it to
+# image.auto.tfvars, so iterating on the Lambda never means editing this file by
+# hand. Dev and staging use the same ECR repository.
 
 # The shared staging zones are delegated to Route53 in the sandbox account.
 zone_name = "staging.fil-forge.com"
@@ -26,7 +26,7 @@ chain = {
   chain_id = 314159
 
   contracts = {
-    fwss                      = "0x0c6875983B20901a7C3c86871f43FdEE77946424"
+    fwss                      = "0x55325AB46CDAB0FbDef559c810cd6bc95cBFEfFd"
     filecoin_pay              = "0x09a0fDc2723fAd1A7b8e3e00eE5DF73841df55a0"
     service_provider_registry = "0x839e5c9988e4e9977d40708d0094103c0839Ac9D"
     usdfc_token               = "0xb3042734b608a1B16e9e86B374A3f3e389B4cDf0"

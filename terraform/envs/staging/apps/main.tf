@@ -30,7 +30,7 @@ variable "region" {
 }
 
 variable "image_digests" {
-  description = "Pinned per service in terraform.tfvars. Staging receives deliberate promotions after dev is healthy, and a digest keeps a replacement task on the reviewed build."
+  description = "Pinned per service in terraform.tfvars. Every published image is bumped here automatically and applied on the push to main, and a digest keeps a replacement task on the build that was merged."
   type = object({
     sprue           = string
     hilt            = string
@@ -78,11 +78,8 @@ module "apps" {
   namespace_id   = local.platform.namespace_id
   namespace_name = local.platform.namespace_name
 
-  bucket_names             = local.platform.bucket_names
-  bucket_arns              = local.platform.bucket_arns
-  allow_list_table_name    = local.platform.allow_list_table_name
-  provider_info_table_name = local.platform.provider_info_table_name
-  dynamodb_table_arns      = local.platform.dynamodb_table_arns
+  bucket_names = local.platform.bucket_names
+  bucket_arns  = local.platform.bucket_arns
 
   openbao_internal_address = local.platform.openbao_internal_address
 
@@ -114,6 +111,19 @@ module "apps" {
   allow_provision_without_payment_plan = false
 
   log_level = "info"
+
+  # At 512 CPU units sprue sat at 100% serving 60 requests/s, which held the
+  # appliance to 12 catalog segments/s in the load test (sc-104). Every other
+  # service keeps the module default, restated here because a map passed in
+  # replaces the default whole.
+  sizes = {
+    sprue           = { cpu = 2048, memory = 4096 }
+    hilt            = { cpu = 512, memory = 1024 }
+    swarf           = { cpu = 256, memory = 512 }
+    delegator       = { cpu = 256, memory = 512 }
+    signing_service = { cpu = 256, memory = 512 }
+    plc             = { cpu = 256, memory = 512 }
+  }
 
   # ucantone runs up to 100 invocations of one request at once, so a single
   # batch can exhaust swarf's default pool of 10.

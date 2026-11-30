@@ -2,6 +2,9 @@
 # underneath a running service, so what dev runs is what was merged rather than
 # whatever a rolling tag pointed at when a task last restarted.
 #
+# Frozen: published images are bumped into staging, and dev keeps these pins
+# until it is torn down.
+#
 # These are the manifest indexes each repository's `main` tag pointed at when
 # the stage was first brought up. Each carries linux/arm64, which the tasks run
 # on. Bump one by reading the digest its tag now names:
@@ -13,15 +16,15 @@
 # adjacent lines, so six consecutive pins made every pair of open bump pull
 # requests a conflict waiting for the second one to merge.
 image_digests = {
-  sprue = "sha256:c3ec713cad406b0375933a4703c97a711f64b501e7ec037f075ace295182ad47"
+  sprue = "sha256:7f551f54b4fe92622eb44d88b82a6b2dd8654546b3da15271ce3025734f00ad1"
 
-  hilt = "sha256:c419bc3208610be1660262d58a4ceae2f9a21576a7de74cd1ce8cfff4b6655c6"
+  hilt = "sha256:147df2619841b3396dc6bb8d3a2c29301a643b8dda1adcaea512c43b9246a512"
 
-  swarf = "sha256:e47a0fe51857195e484f0b6ed5cd1a95e8b0849e76450fb51e851281b00edd04"
+  swarf = "sha256:c1a4cd50c351ab34b58b320d5a3d86a8d30da0b5c12f3b12717c789007f8411d"
 
-  delegator = "sha256:4ac95ed1442a889a0471e778ce9e1e4d2533b5412ce1cb17fff2a7bbb737228e"
+  delegator = "sha256:db87b2f75acaa79b6cfb95c87332268addc916796f75617a03ff0b60f7937384"
 
-  signing_service = "sha256:e15b207903e6d84e97e2766e0cc736a34428c882952a5c4301372e51169d17f4"
+  signing_service = "sha256:8e065b7ab54167b269878bbded56faa3527b744e6d2ba4bf03a773044db0197e"
 
   plc = "sha256:ebb12470f6fc50906c0ed867d009a056e131db1a994b45d7c3f1c8d2eb26dee9"
 }

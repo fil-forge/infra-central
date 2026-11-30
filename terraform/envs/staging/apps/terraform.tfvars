@@ -1,26 +1,26 @@
 # Pinned per service, by digest. A digest names one artifact and cannot move
-# underneath a running service, so staging runs the build that was promoted
+# underneath a running service, so staging runs the build that was merged
 # rather than whatever a rolling tag points at when a task restarts.
 #
-# Seeded from the digests dev ran when staging was created. Later versions
-# arrive by merging the "Promote dev's images to staging" pull request, which
-# scripts/promote.sh keeps open; each digest carries linux/arm64, which the
-# tasks run on.
+# Every image a service publishes from its main branch arrives here through a
+# bump pull request that bump-deployed-image.yml opens and the bot merges. Each
+# digest carries linux/arm64, which the tasks run on. Bump one by hand with
+# scripts/set-pin.sh.
 #
 # The blank lines between the pins are what keeps two services' bumps from
 # conflicting. Each bump rewrites one line, and git conflicts on changes to
 # adjacent lines, so six consecutive pins made every pair of open bump pull
 # requests a conflict waiting for the second one to merge.
 image_digests = {
-  sprue = "sha256:c3ec713cad406b0375933a4703c97a711f64b501e7ec037f075ace295182ad47"
+  sprue = "sha256:e9cd607c5a5e6f40ab893c18d5d8decfe2fd8acb2eb1957348e315712f86153d"
 
-  hilt = "sha256:c419bc3208610be1660262d58a4ceae2f9a21576a7de74cd1ce8cfff4b6655c6"
+  hilt = "sha256:9b48f027c63eecb07377c9fce64b48e69b08e07a5fc0109a3e6c0d9f081bf106"
 
-  swarf = "sha256:e47a0fe51857195e484f0b6ed5cd1a95e8b0849e76450fb51e851281b00edd04"
+  swarf = "sha256:d1c065a8e7cb7f931a2f4baede24f8f9dde73bd22e258a72f89be7751ae292f1"
 
-  delegator = "sha256:4ac95ed1442a889a0471e778ce9e1e4d2533b5412ce1cb17fff2a7bbb737228e"
+  delegator = "sha256:1c52f05005050601cea87b07b7ff071c8ce9d8dcf439de6382a92d0a6aafd654"
 
-  signing_service = "sha256:e15b207903e6d84e97e2766e0cc736a34428c882952a5c4301372e51169d17f4"
+  signing_service = "sha256:6c17e7eb59ce72f082458c4601c3b720d064cfd4319bf122eee449ecc98adf28"
 
-  plc = "sha256:ebb12470f6fc50906c0ed867d009a056e131db1a994b45d7c3f1c8d2eb26dee9"
+  plc = "sha256:5adecd74dc3b5ba523ac070bfcda9b05b3be44cc2f3c2df448f89f8401761e4a"
 }

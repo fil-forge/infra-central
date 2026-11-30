@@ -38,8 +38,8 @@ Lambda rather than on an operator's laptop.
    │       └── AppRole ─┼─────────┼─────────┼───────────────┼───────────┘
    │       │            │         │         │
    ├──────── RDS Postgres (one database per service) ───────┤
-   │                                        │
-   S3                                   DynamoDB
+   │
+   S3
 ```
 
 Regional appliances reach OpenBao at `ssm.<hostname_suffix>` to unseal at boot,
@@ -67,7 +67,7 @@ at `upload`, `auth` and `revoke`, as specified by the
 | **State in S3, one bucket per account**         | The state lives in the account it describes, locked by S3 conditional writes rather than a DynamoDB table. Nothing outside AWS has to be reachable for a deploy to work.                                                                                                                                                             |
 | **OpenTofu, and Terraform refused outright**    | A `versions.tofu` / `versions.tf` pair per root. Terraform stamps a version marker OpenTofu then reads as being from the future, so one stray `terraform apply` would lock OpenTofu out of that state.                                                                                                                               |
 | **Images pinned by digest**                     | A git SHA names the last commit, not the code you just built, so it collides with itself against a dirty tree. A manifest digest is content-derived and cannot move underneath a deploy.                                                                                                                                             |
-| **S3 and DynamoDB through task roles**          | No static access keys anywhere central runs. This is what replaces MinIO's root user and password. Appliances run outside AWS and write their backups with a static key per region: [docs/decisions/2026-11-appliance-backup-target.md](docs/decisions/2026-11-appliance-backup-target.md).                                          |
+| **S3 through task roles**                       | No static access keys anywhere central runs. This is what replaces MinIO's root user and password. Appliances run outside AWS and write their backups with a static key per region: [docs/decisions/2026-11-appliance-backup-target.md](docs/decisions/2026-11-appliance-backup-target.md).                                          |
 
 How a regional appliance is admitted to a stage is decided in
 [docs/decisions/2026-08-region-onboarding.md](docs/decisions/2026-08-region-onboarding.md): the
@@ -76,14 +76,14 @@ registration writes central performs on its behalf.
 
 ## What each service needs
 
-| Service              | Port | Health         | Postgres | Other                        |
-| -------------------- | ---- | -------------- | -------- | ---------------------------- |
-| sprue                | 8080 | `/health`      | yes      | 3 S3 buckets, plc            |
-| hilt                 | 8080 | `/health`      | yes      | OpenBao, plc, calls sprue    |
-| swarf                | 8080 | `/health`      | yes      | plc, serves an SSE stream    |
-| delegator            | 8080 | `/healthcheck` | **no**   | 2 DynamoDB tables, chain RPC |
-| piri-signing-service | 7446 | `/healthcheck` | no       | chain RPC                    |
-| plc                  | 3000 | `/_health`     | yes      | nothing else                 |
+| Service              | Port | Health         | Postgres  | Other                                                 |
+| -------------------- | ---- | -------------- | --------- | ----------------------------------------------------- |
+| sprue                | 8080 | `/health`      | yes       | 3 S3 buckets, plc                                     |
+| hilt                 | 8080 | `/health`      | yes       | OpenBao, plc, calls sprue                             |
+| swarf                | 8080 | `/health`      | yes       | plc, serves an SSE stream                             |
+| delegator            | 8080 | `/healthcheck` | yes       | chain RPC                                             |
+| piri-signing-service | 7446 | `/healthcheck` | no        | chain RPC                                             |
+| plc                  | 3000 | `/_health`     | yes       | nothing else                                          |
 
 Two more names appear among the stage's keys: **indexer** and **etracker**. They
 are not deployed, and they get identities anyway, because the delegator
@@ -106,7 +106,8 @@ These each cost an afternoon to rediscover.
   injects secrets as environment variables, so the `ecs-service` module wraps
   the entrypoint to write them out before exec'ing the process.
 - **Health paths disagree**: `/health`, `/healthcheck` and `/_health` all appear.
-- **Migrations run in-process** via goose for sprue, hilt, swarf and plc.
+- **Migrations run in-process** via goose for sprue, hilt, swarf, plc and the
+  delegator.
   Concurrent starts race on the goose lock, so services run at
   `desired_count = 1` until someone sets the relevant `*_SKIP_MIGRATIONS`.
 - **No service exposes Prometheus metrics.** Observability is JSON logs on
@@ -140,10 +141,11 @@ internal/ssmstore/            the never-overwrite parameter store
 internal/fund/                the three FilecoinPay transactions
 internal/onboard/             the appliance registration writes and their verification
 build/                        Lambda container image
+scripts/compose-bump-title.sh  titles an image bump pull request after its service commit
 scripts/fund-payer.sh         invokes the fund phase, with a confirmation prompt
 scripts/mint-appliance-credentials.sh  issues an appliance's unseal token and backup key, wrapped
 scripts/onboard-appliance.sh  registers an appliance and returns its S3 proof
-scripts/promote.sh            opens or refreshes the pull request promoting into staging or prod
+scripts/promote.sh            opens or refreshes the pull request promoting staging into prod
 scripts/retire-region.sh      removes a region's Ingot identity from hilt and SSM
 scripts/store-appliance-root-credentials.sh  keeps a second copy of an appliance's root token and recovery key
 scripts/refresh-bump-prs.sh   rebuilds every open bump branch on top of main
@@ -155,6 +157,7 @@ scripts/wait-services-stable.sh  waits for a cluster's ECS services to reach ste
 
 # Documentation beyond this file
 docs/appliance-onboarding.md  the runbook for admitting a regional appliance
+docs/jump-host.md             the static-IP SSH jump host, and how to connect through it
 docs/observability.md         what a stage ships to Grafana and the queries that find it
 docs/reset-apps.md            the runbook for wiping a dev or staging stage's app state
 docs/decisions/               why a thing is the way it is, one file per subject
@@ -164,10 +167,11 @@ terraform/
   modules/                                         the wiring; see Stages below
   envs/                                            one directory per root module
     bootstrap/<account>/account/                   state bucket, CI roles
-    bootstrap/<account>/<region>/                  the image registry, telemetry egress to Grafana
+    bootstrap/<account>/<region>/                  the image registry, telemetry egress to Grafana, the provision Lambda's invocation trail
     dev/platform/      dev/apps/                   applied on every push to main
     staging/platform/  staging/apps/               applied on every push to main
     prod/platform/     prod/apps/                  applied on every push to main
+    jump-host/                                     static-IP SSH relay to appliances; applied by hand
 
 # Deployment
 .github/workflows/check-and-deploy.yml    check, then plan on a PR or apply and smoke-test on main
@@ -193,11 +197,11 @@ forge-central out, since nothing there is close to a length limit.
 Files:
 
 ```
-terraform/envs/<stage>/platform/   VPC, RDS, S3, DynamoDB, ALB, OpenBao, provision Lambda
+terraform/envs/<stage>/platform/   VPC, RDS, S3, ALB, OpenBao, provision Lambda
   main.tf                  module "platform" plus what this stage overrides
   terraform.tfvars         committed, non-secret: DNS, chain, contracts
   outputs.tf               re-exported for the apps root
-  image.auto.tfvars        committed Lambda digest; published in dev, copied on promotion
+  image.auto.tfvars        committed Lambda digest, written by `make publish`
   versions.tofu            OpenTofu version, S3 backend, providers
   versions.tf              refuses Terraform; OpenTofu never reads it
 
@@ -230,6 +234,7 @@ terraform/modules/
     constants/             every root, bootstrap included
   ecr/                     regional bootstrap only: the image registry
   telemetry/               regional bootstrap only: the Firehoses and metric stream to Grafana
+  provision-invocations/   regional bootstrap only: the trail of who invoked the provision Lambdas
   tfstate/                 account bootstrap only: the state bucket
   github-actions-iam/      account bootstrap only: the two CI roles
 ```
@@ -627,7 +632,7 @@ bucket that now exists. The regional root beside it comes next.
 
 ### Setting up an AWS region
 
-The regional root, `bootstrap/<account>/<region>/`, holds two things:
+The regional root, `bootstrap/<account>/<region>/`, holds three things:
 
 - `forge-central/provision`, the **ECR repository** for the provision Lambda
   image. Lambda pulls an image only from ECR in the same region as the
@@ -638,6 +643,10 @@ The regional root, `bootstrap/<account>/<region>/`, holds two things:
 - The **telemetry egress** to Grafana Cloud: one log Firehose per stage, from
   the stage list in `terraform/modules/shared/constants`, and one CloudWatch
   metric stream, which covers one account in one region.
+- The **invocation trail**: a CloudTrail trail that records each `Invoke` of
+  the stages' provision Lambdas, to a bucket and to Grafana. It answers who
+  invoked a phase, which OpenBao's audit log cannot; see
+  [docs/observability.md](docs/observability.md#who-invoked-the-provision-lambda).
 
 The first region of an account already has this directory next to the account
 root. For a further region, copy it:
@@ -693,7 +702,7 @@ The bucket already exists, so there is no bootstrap dance here:
 ```bash
 cd terraform/envs/bootstrap/nonprod/us-east-2
 tofu init
-tofu apply                           # the image registry and the telemetry egress
+tofu apply                           # the image registry, the telemetry egress and the trail
 ```
 
 Every image this project publishes to ECR lives under the `forge-central/`
@@ -707,7 +716,7 @@ Docker with buildx and AWS credentials for the target account, and it creates a
 builder cannot push by digest and cannot cross-build for arm64.
 
 ```bash
-make publish STAGE=dev                            # AWS_REGION defaults to us-east-2
+make publish                                      # STAGE=staging, AWS_REGION=us-east-2
 make publish STAGE=<stage> AWS_REGION=us-west-2   # a further region
 ```
 
@@ -897,21 +906,20 @@ cast call "$FILECOIN_PAY_ADDRESS" \
 ### Iterating on the provision Lambda
 
 ```bash
-make publish STAGE=dev
+make publish
 ```
 
-That writes the new digest into the stage's `image.auto.tfvars`, so there is no
-line to edit by hand. **Commit that file and merge it.** The stage is planned by a
-workflow, which sees only what is in version control, so a digest left on your
-machine is applied nowhere.
+The stage defaults to staging. That writes the new digest into
+`terraform/envs/staging/platform/image.auto.tfvars`, so there is no line to edit
+by hand. **Commit that file and merge it.** The stage is planned by a workflow,
+which sees only what is in version control, so a digest left on your machine is
+applied nowhere.
 
-Dev and staging share an ECR repository. Promote the Lambda to staging by
-copying dev's digest into
-`terraform/envs/staging/platform/image.auto.tfvars`. The image is already in
-ECR, so the promotion needs no build or push.
+Dev runs frozen at its current pins until it is torn down, so
+`make publish STAGE=dev` stops with an error before it builds anything.
 
-Prod is a separate account with its own ECR repository, so a dev digest means
-nothing there. Promote the Lambda to prod by publishing into the prod account:
+Prod is a separate account with its own ECR repository, so a staging digest
+means nothing there. Promote the Lambda to prod by publishing into the prod account:
 
 ```bash
 make publish STAGE=prod
@@ -924,18 +932,30 @@ pins its digest. Commit that file and merge it.
 ### Deploying a service
 
 Change its digest in the stage's `image_digests` and merge. Every stage pins
-digests, dev included: dev is applied on every push to `main`, and a rolling tag
-would make what dev runs depend on when a task last restarted rather than on what
-was merged.
+digests, staging included: staging is applied on every push to `main`, and a
+rolling tag would make what staging runs depend on when a task last restarted
+rather than on what was merged.
 
-For dev, the services do this themselves. A publish workflow dispatches a
+For staging, the services do this themselves. A publish workflow dispatches a
 `bump-deployed-image` event carrying the digest it just pushed, and
 [`bump-deployed-image.yml`](.github/workflows/bump-deployed-image.yml) opens a
 pull request that changes the one line, with auto-merge enabled so the deploy
 lands as soon as the required checks pass. Those pull requests come from the
-`fil-forge-bot` GitHub App on the branch `bot/bump-<service>-image-dev`, one
+`fil-forge-bot` GitHub App on the branch `bot/bump-<service>-image-staging`, one
 branch per service, so a second publish updates the open request instead of
 stacking a stale one beside it.
+
+The pull request's title, and so the commit it lands as on `main`, carries the
+subject of the service commit the image was built from, such as `Bump hilt in
+staging: Fix tenant lock race (fil-forge/hilt#212)`. Every `#N` in that subject
+names the service repository, because a bare one would link to, and with a
+closing keyword close, an issue here. An `@` that would mention someone is
+dropped. A second publish rewrites the title from its own commit. A manual run,
+or a dispatch whose commit cannot be read, names the digest instead: `Bump hilt
+in staging to sha256:6c17e7e`.
+[`scripts/compose-bump-title.sh`](scripts/compose-bump-title.sh) looks the
+subject up and builds the title; `scripts/tests/compose-bump-title.test.sh`
+tests it.
 
 Two things keep those pull requests mergeable while several are open at once.
 The pins are spaced a blank line apart, because git conflicts on changes to
@@ -949,8 +969,8 @@ service's first bump the branch is pushed before the pull request exists to be
 found. A rebuild keeps the original commit message, so the link to the pull
 request that published the image survives. A branch whose digest `main` already
 pins is closed instead, and one whose service someone else moved meanwhile is
-left alone: which digest dev should run is then a question rather than an edit,
-and the pull request shows the conflict it has.
+left alone: which digest staging should run is then a question rather than an
+edit, and the pull request shows the conflict it has.
 
 The same workflow bumps any of the six services on demand:
 
@@ -974,12 +994,16 @@ repository the service is published from, so the required `client_payload` is
 `service`, `digest` and `source_repo`; `commit`, `pr_url` and `run_url` are
 provenance links the commit message uses when present.
 
-Staging and prod are promoted by merging a pull request the bot keeps open:
-"Promote dev's images to staging" and "Promote staging's images to prod". Each
-is rebuilt after its source stage passes its smoke test, lists what every
-service brings, and merges only by hand. To hold a service back, push to its
-branch. [The decision record](docs/decisions/2026-10-automated-promotion.md)
-explains how they work.
+Prod is promoted by merging the pull request the bot keeps open, "Promote
+staging's images to prod". It is rebuilt after staging passes its smoke test,
+lists what every service brings, and merges only by hand. To hold a service
+back, push to its branch, `bot/promote-prod`.
+[The decision record](docs/decisions/2026-10-automated-promotion.md) explains
+how it works.
+
+Dev runs frozen at its current pins until it is torn down. It is still applied
+and smoke-tested on every push to `main`, but no bump or promotion moves its
+pins.
 
 ### Confirming nothing was regenerated
 

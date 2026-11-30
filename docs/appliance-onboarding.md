@@ -198,7 +198,8 @@ policy names the mount, so only central's root token reads it.
 
 Reading is break-glass. Use the stage's AWS account and region to fetch central's root token
 from Secrets Manager. CloudTrail records the `GetSecretValue` call, and OpenBao's audit log
-records the read of the region's secret.
+records the read of the region's secret. To find who stored a copy, see
+[Who invoked the provision Lambda](observability.md#who-invoked-the-provision-lambda).
 
 ```bash
 export BAO_ADDR=https://ssm.<hostname_suffix>
@@ -278,7 +279,7 @@ appliance signed with its own Piri key, which central never holds.
 
 ```bash
 make onboard-appliance STAGE=dev REGION=us-east-9 \
-  PIRI_DID=did:key:z6Mk… \
+  PIRI_DID=did:web:piri-0.latest.dev.fil-forge.com \
   PIRI_URL=https://piri-0.latest.dev.fil-forge.com \
   PIRI_PROOF=piri-proof.txt \
   ONBOARD_ARGS="--proof-out ingot-proof.txt"
