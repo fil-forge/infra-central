@@ -11,9 +11,9 @@
 image_digests = {
   sprue = "sha256:e9cd607c5a5e6f40ab893c18d5d8decfe2fd8acb2eb1957348e315712f86153d"
 
-  hilt = "sha256:99d90e7809def7550aab7f20497ac9ebfb17cf04c60cffba3cce268347511871"
+  hilt = "sha256:db87af06bea3444ca8c282efd9852aca353fe137e120611eb7ed273e62dd03d5"
 
-  swarf = "sha256:d1c065a8e7cb7f931a2f4baede24f8f9dde73bd22e258a72f89be7751ae292f1"
+  swarf = "sha256:a6864d9a7c7f57e069ad628ae3def3d11a079e2ded08c9c43f45a68b13b049d6"
 
   delegator = "sha256:1c52f05005050601cea87b07b7ff071c8ce9d8dcf439de6382a92d0a6aafd654"
 
