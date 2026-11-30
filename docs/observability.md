@@ -189,12 +189,18 @@ which "Provision Lambda errors" reports.
 | Appliance container memory high                      | Forge capacity           | cAdvisor, staging             | FIL-1214 |
 | Appliance container CPU high                         | Forge capacity           | cAdvisor, staging             | FIL-1214 |
 | Appliance host memory low                            | Forge capacity           | node exporter                 | FIL-1214 |
+| Appliance ZFS cache squeezed by other memory use     | Forge capacity           | node exporter                 | sc-1280  |
 | Appliance host CPU high                              | Forge capacity           | node exporter                 | FIL-1214 |
 
 "Appliance host memory low" and the forge-regions "Memory used" panels count the ZFS ARC above its
 minimum (`node_zfs_arc_size - node_zfs_arc_c_min`) as available memory, because ZFS shrinks the
 ARC under pressure while `MemAvailable` counts all of it as used. A host that does not export the
 ARC series falls back to `MemAvailable` alone.
+
+"Appliance ZFS cache squeezed by other memory use" is a warning for the case that rule no longer
+sees: free memory plus the ARC has stayed below the ARC's cap (`node_zfs_arc_c_max`) for an hour,
+so processes and the kernel use more than the budget the cap was sized on. A host without the ARC
+series returns nothing, so the rule never fires there.
 
 "Piri's Prove task has not run in 1.5 proving periods" stays paused until Piri's Curio dependency
 parses `PiecesAddedV2` events (FIL-1222). Until then every Prove run fails with "no subpiece found".

@@ -1,10 +1,11 @@
 # CPU and memory headroom, for Central and the appliances (FIL-1214). Each rule
 # fires while there is still time to scale up. They are critical so that they
 # page in production: capacity runs out at any hour, and a service at its
-# limit is throttled or killed before the next working day.
+# limit is throttled or killed before the next working day. The ZFS cache rule
+# is the exception: it is a warning, explained where it is defined.
 #
 # Every rule has the same shape -- one instant query, one threshold -- so they
-# are a list rendered by a dynamic block rather than seven copies of it. The
+# are a list rendered by a dynamic block rather than copies of it. The
 # locals they read (matchers, dashboards, query_defaults) are in alerts.tf.
 locals {
   # The ECS service name is fc-<stage>-<service>. The stage comes from the
@@ -202,6 +203,36 @@ locals {
           )
           / node_memory_MemTotal_bytes{${local.appliance_matcher}}
         )
+      PROMQL
+    },
+    {
+      # Free memory plus the ARC falls below the ARC's cap only when everything
+      # else uses more than MemTotal - c_max. Reading total use rather than the
+      # ARC's size alone keeps it quiet while the ARC refills after a reboot.
+      # Warning, not critical: a squeezed ARC sends more reads to disk, and
+      # "Appliance host memory low" pages if memory actually runs out. Each
+      # term is summed to the host's labels so the arithmetic matches; a host
+      # without the ARC series returns nothing.
+      name      = "Appliance ZFS cache squeezed by other memory use"
+      for       = "1h"
+      operator  = "lt"
+      threshold = 0
+      labels    = merge(local.appliance_labels, { severity = "warning" })
+      annotations = {
+        summary          = "Memory use outside the ZFS cache on {{ $labels.appliance }} has grown into the space reserved for the cache"
+        description      = "For an hour, free memory plus the ZFS ARC on {{ $labels.node }} has been smaller than the ARC's cap, so other memory use has pushed the cache below it and more reads go to disk. The cap was sized on the memory budget in infra-nodes `docs/decisions/2026-11-prod-us-east-2.md`. Check which containers grew (the Containers panel, or `docker stats` on the host), then rein them in or lower the cap."
+        runbook_url      = local.appliance_runbook
+        dashboard_url    = "${local.regions_dashboard}&viewPanel=5"
+        __dashboardUid__ = "forge-regions"
+        __panelId__      = "5"
+      }
+      # In GiB, so the value in a notification reads as the shortfall.
+      expr = <<-PROMQL
+        (
+          sum by (${local.host_group}) (node_memory_MemAvailable_bytes{${local.appliance_matcher}})
+          + sum by (${local.host_group}) (node_zfs_arc_size{${local.appliance_matcher}})
+          - sum by (${local.host_group}) (node_zfs_arc_c_max{${local.appliance_matcher}})
+        ) / 1024 ^ 3
       PROMQL
     },
     {
