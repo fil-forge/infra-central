@@ -969,6 +969,108 @@ resource "grafana_rule_group" "central" {
       })
     }
   }
+
+  # Hilt's grants to access keys last seven days and are renewed three days
+  # before they expire, by an hourly pass on every Hilt instance that queues a
+  # queue-tenant.renew-grants task for each tenant with grants due. Hilt
+  # exports no metrics yet (FIL-1143), so the signal is its log: the pass logs
+  # "renewing grants failed" when it cannot run, and the task runner logs
+  # "task failed" with action renew-grants when a renewal gives up after its
+  # retries. Hilt logs JSON, so the action is matched as its field.
+  #
+  # One failed pass is a passing fault, such as a database failover, and the
+  # next pass tries again. The rule fires when renewal has failed in each of
+  # the last two hours, per stage. A warning: keys keep working on the grants
+  # they hold for about three days after renewal stops.
+  #
+  # no_data_state is OK: no failure lines is the healthy state. An instant
+  # query, so no reduce stage.
+  rule {
+    name           = "Hilt grant renewal is failing"
+    condition      = "B"
+    for            = "5m"
+    no_data_state  = "OK"
+    exec_err_state = "Error"
+
+    annotations = {
+      summary     = "Hilt in {{ $labels.environment }} has failed to renew access-key grants for two hours"
+      description = "Hilt's renewal of access-key grants has failed in each of the last two hours. Grants are renewed three days before they expire, so keys keep working for about three days after renewal stops; after that, every request the gateway cannot answer from its cache is refused. Hilt's log says why, on lines \"renewing grants failed\" or \"task failed\" with action renew-grants: usually the database, or the vault holding a tenant's signing key. Renewal resumes by itself once the cause is fixed, and the next hourly pass renews grants that have already expired too."
+      runbook_url = "${local.central_runbook}#hilt-grant-renewal-is-failing"
+    }
+
+    labels = {
+      team_name = "forge"
+      component = "central"
+      stage     = "{{ $labels.environment }}"
+      severity  = "warning"
+    }
+
+    notification_settings {
+      policy = local.forge_policy
+    }
+
+    data {
+      ref_id         = "A"
+      datasource_uid = var.loki_datasource_uid
+
+      relative_time_range {
+        from = 7200
+        to   = 0
+      }
+
+      model = jsonencode({
+        refId         = "A"
+        editorMode    = "code"
+        queryType     = "instant"
+        intervalMs    = 1000
+        maxDataPoints = 43200
+        expr          = <<-LOGQL
+          sum by (environment) (
+            count_over_time(
+              {${local.hilt_log_matcher}}
+                |~ `renewing grants failed|"msg":"task failed".*"action":"renew-grants"`
+              [1h]
+            )
+          )
+            and
+          sum by (environment) (
+            count_over_time(
+              {${local.hilt_log_matcher}}
+                |~ `renewing grants failed|"msg":"task failed".*"action":"renew-grants"`
+              [1h] offset 1h
+            )
+          )
+        LOGQL
+      })
+    }
+
+    data {
+      ref_id         = "B"
+      query_type     = "expression"
+      datasource_uid = "__expr__"
+
+      relative_time_range {
+        from = 0
+        to   = 0
+      }
+
+      model = jsonencode({
+        refId         = "B"
+        type          = "threshold"
+        expression    = "A"
+        datasource    = { type = "__expr__", uid = "__expr__" }
+        intervalMs    = 1000
+        maxDataPoints = 43200
+        conditions = [{
+          type      = "query"
+          operator  = { type = "and" }
+          query     = { params = ["B"] }
+          reducer   = { type = "last", params = [] }
+          evaluator = { type = "gt", params = [0] }
+        }]
+      })
+    }
+  }
 }
 
 # A group of its own, so the response time rule and its threshold can change
