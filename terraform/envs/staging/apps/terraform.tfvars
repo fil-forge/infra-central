@@ -16,7 +16,7 @@ image_digests = {
 
   hilt = "sha256:db87af06bea3444ca8c282efd9852aca353fe137e120611eb7ed273e62dd03d5"
 
-  swarf = "sha256:175ca5e82b891187abb49d8737ab03537338d8b2431eecbae2eac121c177cf04"
+  swarf = "sha256:a6864d9a7c7f57e069ad628ae3def3d11a079e2ded08c9c43f45a68b13b049d6"
 
   delegator = "sha256:1c52f05005050601cea87b07b7ff071c8ce9d8dcf439de6382a92d0a6aafd654"
 
