@@ -98,6 +98,19 @@ each tunnel's status and the reason it is down. Then the appliance side, as
 Both tunnels are down, so the compatibility server cannot reach the pandora database. Check as for
 [Pandora VPN tunnel down](#pandora-vpn-tunnel-down).
 
+## Hilt grant renewal is failing
+
+Hilt has failed to renew access-key grants in each of the last two hours. A grant lasts seven days
+and is renewed three days before it expires, so keys keep working for about three days after
+renewal stops. After that, the gateway refuses every request for an affected key that it cannot
+answer from its cache.
+
+Check first: Hilt's log for the stage, on lines `renewing grants failed` (the hourly pass could not
+run) or `task failed` with action `renew-grants` (a tenant's renewal gave up after its retries).
+The error says why: usually the database, or the vault holding a tenant's signing key. Renewal
+resumes by itself once the cause is fixed; the next hourly pass renews every tenant with grants
+due, including grants that have already expired.
+
 ## Service response time is high
 
 The service's targets have taken longer than the threshold, on average, to start answering, for
