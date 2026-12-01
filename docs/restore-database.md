@@ -192,3 +192,24 @@ same as step 2 here.
 | Restore to T | 4 min |
 | Members | 9 min |
 | Managed master secret | 2 min |
+
+## Copying the data to the DR region
+
+On 2026-12-01 a snapshot was copied from us-east-2 to eu-central-1 and restored there, in the staging
+account on a throwaway Aurora PostgreSQL 18.6 cluster holding 5243 MB of synthetic data. The key was
+a multi-Region key with a replica in eu-central-1, the shape
+[#355](https://github.com/fil-forge/infra-central/pull/355) gives `alias/fc-prod-aurora`, and the
+copy was encrypted under the replica. Every row matched the source.
+
+| Step | Time |
+|---|---|
+| Snapshot in us-east-2 | 3 min |
+| Copy to eu-central-1 | 6 min |
+| Restore the cluster | 4 min |
+| Add a `db.r8g.large` member | 5 min |
+| Managed master secret | 1 min |
+| Snapshot start to a usable cluster | 19 min |
+
+The restored data stopped 41 seconds after the snapshot was requested, while
+`SnapshotCreateTime` reported a time three minutes later. Judge what a snapshot holds by the newest
+data in the restored copy, not by that field.
