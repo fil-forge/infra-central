@@ -31,12 +31,16 @@ ECR_HOST    = $(AWS_ACCOUNT).dkr.ecr.$(AWS_REGION).amazonaws.com
 IMAGE       = $(ECR_HOST)/$(ECR_REPO)
 
 # Where the digest is recorded. The file is committed: the stage is planned by a
-# workflow, which sees only what is in version control. Dev and staging read
+# workflow, which sees only what is in version control. Staging reads
 # image.auto.tfvars, which `make publish` writes. Prod pins its digest in
 # terraform.tfvars, so for prod `make publish` prints the line to paste there
 # instead. Prod is a separate account with its own ECR repository, so its digest
-# comes from publishing there, not from copying dev's.
-STAGE       ?= dev
+# comes from publishing there, not from copying staging's.
+#
+# Staging is the default for every target, and the scripts they call default to
+# it too when run directly. Dev runs frozen at its current pins until it is torn
+# down, so `make publish` refuses it; the check follows the publish rule below.
+STAGE       ?= staging
 ifeq ($(STAGE),prod)
 TFVARS      := terraform/envs/$(STAGE)/platform/terraform.tfvars
 else
@@ -86,6 +90,16 @@ publish: login builder
 	    echo; \
 	    echo "Commit $(TFVARS) so the deploy workflow for $(STAGE) picks up the new image."; \
 	  fi
+
+# Refuses to publish into dev while make reads this file, before the login and
+# builder prerequisites touch AWS or Docker. Here rather than above the rule so
+# that .DEFAULT_GOAL is set: publish is the first target, so a bare `make`
+# runs it with MAKECMDGOALS empty.
+ifeq ($(STAGE),dev)
+ifneq ($(filter publish,$(or $(MAKECMDGOALS),$(.DEFAULT_GOAL))),)
+$(error make publish STAGE=dev is retired: dev is frozen until it is torn down. Publish into staging, the default)
+endif
+endif
 
 .PHONY: builder
 builder:
@@ -201,6 +215,9 @@ check:
 	go test ./...
 	tofu -chdir=terraform fmt -check -recursive
 	set -euo pipefail; git ls-files -z '*.sh' | xargs -0 -r shellcheck
+# The scripts' own tests, each a plain bash file that runs offline and exits
+# non-zero on a failed case. Tracked files only, as for shellcheck above.
+	set -euo pipefail; git ls-files -z '*.test.sh' | xargs -0 -r -n 1 bash
 # Committed dashboards must be in the form scripts/normalise-dashboard.sh writes,
 # so a raw UI export with its server-side metadata and whoever-last-saved variable
 # selections cannot land. Reads files only: no Grafana credentials, no network.
@@ -216,8 +233,6 @@ check:
 # The appliances map's validations, planned against a mock AWS.
 	tofu -chdir=terraform/modules/platform init -backend=false -input=false >/dev/null
 	tofu -chdir=terraform/modules/platform test
-# Bash script tests are discovered like the scripts above: every scripts/*.test.sh.
-	set -euo pipefail; git ls-files -z 'scripts/*.test.sh' | xargs -0 -r -n1 bash
 # The stale-snapshot rule watches the alert_stages that take appliance backups,
 # which the grafana root lists itself because it cannot read the platform roots
 # that decide it. CI compares the two.

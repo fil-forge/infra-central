@@ -33,13 +33,13 @@
 # created on the spot. The token is bound to the region's address in that map.
 #
 # Usage:
-#   scripts/mint-appliance-credentials.sh --region us-east-9
+#   scripts/mint-appliance-credentials.sh --stage dev --region us-east-9
 #
 # Options:
 #   --region                appliance region label                  (required)
 #   --node-ip               bind to this address instead of the region's in appliances
 #   --node-cidr             bind to this CIDR instead
-#   --stage                 stage holding the transit key            (default: dev)
+#   --stage                 stage holding the transit key            (default: staging)
 #   --period                renewal tolerance                        (default: 72h)
 #   --wrap-ttl              how long the hand-off may sit unclaimed  (default: 24h)
 #   --reissue-unseal-token  replace the region's live unseal token
@@ -51,7 +51,7 @@
 #   - the region and its node's egress address in appliances, merged and applied
 set -euo pipefail
 
-STAGE="${STAGE:-dev}"
+STAGE="${STAGE:-staging}"
 REGION=""
 NODE_IP=""
 NODE_CIDR=""

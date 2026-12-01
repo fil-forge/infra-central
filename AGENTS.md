@@ -11,6 +11,6 @@ do each.
 
 ## Tests
 
-Name a bash script's tests `scripts/<name>.test.sh`, such as
+Name a bash script's tests `<name>.test.sh`, such as
 `scripts/appliance-scripts.test.sh`. `make check` runs every tracked file
 that matches.
