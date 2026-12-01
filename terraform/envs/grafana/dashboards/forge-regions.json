@@ -6044,8 +6044,8 @@
         "kind": "Panel",
         "spec": {
           "id": 46,
-          "title": "Ingot object sizes",
-          "description": "Median and 95th percentile size of the objects uploads committed, for single PutObjects and completed multipart uploads. Buckets are powers of 4, so a percentile is placed within a factor of 4.",
+          "title": "Ingot object sizes, single PutObject",
+          "description": "How many objects single PutObjects committed in the dashboard's time range, by size. Each bar counts the sizes above the bar to its left, up to its own bound; the bounds are powers of 4. Counts come from increase() over the time range, so a small range or a restart can show a fraction.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -6064,112 +6064,99 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "histogram_quantile(0.5, sum by (upload, le) (rate(ingot_s3_object_size_bytes_bucket{service_name=~\"appliance-.*-ingot\", appliance=~\"$stage-.*\", region=~\"($region)\"}[5m])))",
-                        "format": "time_series",
-                        "instant": false,
-                        "legendFormat": "{{upload}} p50",
-                        "range": true
+                        "expr": "sum by (le) (\n  increase(ingot_s3_object_size_bytes_bucket{service_name=~\"appliance-.*-ingot\", appliance=~\"$stage-.*\", region=~\"($region)\", upload=\"single\"}[$__range])\n)",
+                        "format": "heatmap",
+                        "instant": true,
+                        "legendFormat": "{{le}}",
+                        "range": false
                       }
                     },
                     "refId": "A",
                     "hidden": false
                   }
-                },
+                }
+              ],
+              "transformations": [
                 {
-                  "kind": "PanelQuery",
+                  "kind": "organize",
                   "spec": {
-                    "query": {
-                      "kind": "DataQuery",
-                      "group": "prometheus",
-                      "version": "v0",
-                      "datasource": {
-                        "name": "grafanacloud-prom"
-                      },
-                      "spec": {
-                        "editorMode": "code",
-                        "exemplar": false,
-                        "expr": "histogram_quantile(0.95, sum by (upload, le) (rate(ingot_s3_object_size_bytes_bucket{service_name=~\"appliance-.*-ingot\", appliance=~\"$stage-.*\", region=~\"($region)\"}[5m])))",
-                        "format": "time_series",
-                        "instant": false,
-                        "legendFormat": "{{upload}} p95",
-                        "range": true
+                    "id": "organize",
+                    "options": {
+                      "excludeByName": {},
+                      "includeByName": {},
+                      "indexByName": {},
+                      "renameByName": {
+                        "1024": "≤ 1 KiB",
+                        "4096": "≤ 4 KiB",
+                        "16384": "≤ 16 KiB",
+                        "65536": "≤ 64 KiB",
+                        "262144": "≤ 256 KiB",
+                        "1048576": "≤ 1 MiB",
+                        "4194304": "≤ 4 MiB",
+                        "16777216": "≤ 16 MiB",
+                        "67108864": "≤ 64 MiB",
+                        "268435456": "≤ 256 MiB",
+                        "1073741824": "≤ 1 GiB",
+                        "4294967296": "≤ 4 GiB",
+                        "17179869184": "≤ 16 GiB",
+                        "68719476736": "≤ 64 GiB",
+                        "274877906944": "≤ 256 GiB",
+                        "1099511627776": "≤ 1 TiB",
+                        "+Inf": "> 1 TiB"
                       }
-                    },
-                    "refId": "B",
-                    "hidden": false
+                    }
                   }
                 }
               ],
-              "transformations": [],
               "queryOptions": {}
             }
           },
           "vizConfig": {
             "kind": "VizConfig",
-            "group": "timeseries",
+            "group": "bargauge",
             "version": "13.3.0-35049663052",
             "spec": {
               "options": {
+                "displayMode": "basic",
+                "orientation": "vertical",
+                "valueMode": "text",
+                "namePlacement": "auto",
+                "showUnfilled": false,
+                "sizing": "auto",
+                "minVizHeight": 16,
+                "minVizWidth": 8,
+                "maxVizHeight": 300,
                 "legend": {
                   "calcs": [],
                   "displayMode": "list",
                   "placement": "bottom",
-                  "showLegend": true
+                  "showLegend": false
                 },
-                "tooltip": {
-                  "hideZeros": false,
-                  "mode": "multi",
-                  "sort": "desc"
+                "reduceOptions": {
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "fields": "",
+                  "values": false
                 }
               },
               "fieldConfig": {
                 "defaults": {
-                  "unit": "bytes",
+                  "unit": "short",
+                  "decimals": 0,
+                  "min": 0,
                   "thresholds": {
                     "mode": "absolute",
                     "steps": [
                       {
                         "value": 0,
-                        "color": "green"
+                        "color": "blue"
                       }
                     ]
                   },
                   "color": {
-                    "mode": "palette-classic-by-name"
-                  },
-                  "custom": {
-                    "axisBorderShow": false,
-                    "axisCenteredZero": false,
-                    "axisColorMode": "text",
-                    "axisLabel": "",
-                    "axisPlacement": "auto",
-                    "barAlignment": 0,
-                    "barWidthFactor": 0.6,
-                    "drawStyle": "line",
-                    "fillOpacity": 0,
-                    "gradientMode": "none",
-                    "hideFrom": {
-                      "legend": false,
-                      "tooltip": false,
-                      "viz": false
-                    },
-                    "insertNulls": false,
-                    "lineInterpolation": "linear",
-                    "lineWidth": 1,
-                    "pointSize": 5,
-                    "scaleDistribution": {
-                      "type": "linear"
-                    },
-                    "showPoints": "auto",
-                    "showValues": false,
-                    "spanNulls": false,
-                    "stacking": {
-                      "group": "A",
-                      "mode": "none"
-                    },
-                    "thresholdsStyle": {
-                      "mode": "off"
-                    }
+                    "mode": "fixed",
+                    "fixedColor": "blue"
                   }
                 },
                 "overrides": []
@@ -6183,7 +6170,7 @@
         "spec": {
           "id": 47,
           "title": "Ingot multipart part sizes",
-          "description": "Median and 95th percentile size of the parts UploadPart stored. Buckets are powers of 4, so a percentile is placed within a factor of 4.",
+          "description": "How many parts UploadPart stored in the dashboard's time range, by size. Each bar counts the sizes above the bar to its left, up to its own bound; the bounds are powers of 4. Counts come from increase() over the time range, so a small range or a restart can show a fraction.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -6202,112 +6189,90 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "histogram_quantile(0.5, sum by (le) (rate(ingot_multipart_part_size_bytes_bucket{service_name=~\"appliance-.*-ingot\", appliance=~\"$stage-.*\", region=~\"($region)\"}[5m])))",
-                        "format": "time_series",
-                        "instant": false,
-                        "legendFormat": "p50",
-                        "range": true
+                        "expr": "sum by (le) (\n  increase(ingot_multipart_part_size_bytes_bucket{service_name=~\"appliance-.*-ingot\", appliance=~\"$stage-.*\", region=~\"($region)\"}[$__range])\n)",
+                        "format": "heatmap",
+                        "instant": true,
+                        "legendFormat": "{{le}}",
+                        "range": false
                       }
                     },
                     "refId": "A",
                     "hidden": false
                   }
-                },
+                }
+              ],
+              "transformations": [
                 {
-                  "kind": "PanelQuery",
+                  "kind": "organize",
                   "spec": {
-                    "query": {
-                      "kind": "DataQuery",
-                      "group": "prometheus",
-                      "version": "v0",
-                      "datasource": {
-                        "name": "grafanacloud-prom"
-                      },
-                      "spec": {
-                        "editorMode": "code",
-                        "exemplar": false,
-                        "expr": "histogram_quantile(0.95, sum by (le) (rate(ingot_multipart_part_size_bytes_bucket{service_name=~\"appliance-.*-ingot\", appliance=~\"$stage-.*\", region=~\"($region)\"}[5m])))",
-                        "format": "time_series",
-                        "instant": false,
-                        "legendFormat": "p95",
-                        "range": true
+                    "id": "organize",
+                    "options": {
+                      "excludeByName": {},
+                      "includeByName": {},
+                      "indexByName": {},
+                      "renameByName": {
+                        "1048576": "≤ 1 MiB",
+                        "4194304": "≤ 4 MiB",
+                        "16777216": "≤ 16 MiB",
+                        "67108864": "≤ 64 MiB",
+                        "268435456": "≤ 256 MiB",
+                        "1073741824": "≤ 1 GiB",
+                        "4294967296": "≤ 4 GiB",
+                        "+Inf": "> 4 GiB"
                       }
-                    },
-                    "refId": "B",
-                    "hidden": false
+                    }
                   }
                 }
               ],
-              "transformations": [],
               "queryOptions": {}
             }
           },
           "vizConfig": {
             "kind": "VizConfig",
-            "group": "timeseries",
+            "group": "bargauge",
             "version": "13.3.0-35049663052",
             "spec": {
               "options": {
+                "displayMode": "basic",
+                "orientation": "vertical",
+                "valueMode": "text",
+                "namePlacement": "auto",
+                "showUnfilled": false,
+                "sizing": "auto",
+                "minVizHeight": 16,
+                "minVizWidth": 8,
+                "maxVizHeight": 300,
                 "legend": {
                   "calcs": [],
                   "displayMode": "list",
                   "placement": "bottom",
-                  "showLegend": true
+                  "showLegend": false
                 },
-                "tooltip": {
-                  "hideZeros": false,
-                  "mode": "multi",
-                  "sort": "desc"
+                "reduceOptions": {
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "fields": "",
+                  "values": false
                 }
               },
               "fieldConfig": {
                 "defaults": {
-                  "unit": "bytes",
+                  "unit": "short",
+                  "decimals": 0,
+                  "min": 0,
                   "thresholds": {
                     "mode": "absolute",
                     "steps": [
                       {
                         "value": 0,
-                        "color": "green"
+                        "color": "blue"
                       }
                     ]
                   },
                   "color": {
-                    "mode": "palette-classic-by-name"
-                  },
-                  "custom": {
-                    "axisBorderShow": false,
-                    "axisCenteredZero": false,
-                    "axisColorMode": "text",
-                    "axisLabel": "",
-                    "axisPlacement": "auto",
-                    "barAlignment": 0,
-                    "barWidthFactor": 0.6,
-                    "drawStyle": "line",
-                    "fillOpacity": 0,
-                    "gradientMode": "none",
-                    "hideFrom": {
-                      "legend": false,
-                      "tooltip": false,
-                      "viz": false
-                    },
-                    "insertNulls": false,
-                    "lineInterpolation": "linear",
-                    "lineWidth": 1,
-                    "pointSize": 5,
-                    "scaleDistribution": {
-                      "type": "linear"
-                    },
-                    "showPoints": "auto",
-                    "showValues": false,
-                    "spanNulls": false,
-                    "stacking": {
-                      "group": "A",
-                      "mode": "none"
-                    },
-                    "thresholdsStyle": {
-                      "mode": "off"
-                    }
+                    "mode": "fixed",
+                    "fixedColor": "blue"
                   }
                 },
                 "overrides": []
@@ -6446,6 +6411,131 @@
                     "thresholdsStyle": {
                       "mode": "off"
                     }
+                  }
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
+      },
+      "panel-49": {
+        "kind": "Panel",
+        "spec": {
+          "id": 49,
+          "title": "Ingot object sizes, multipart",
+          "description": "How many objects completed multipart uploads committed in the dashboard's time range, by size. Each bar counts the sizes above the bar to its left, up to its own bound; the bounds are powers of 4. Counts come from increase() over the time range, so a small range or a restart can show a fraction.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "datasource": {
+                        "name": "grafanacloud-prom"
+                      },
+                      "spec": {
+                        "editorMode": "code",
+                        "exemplar": false,
+                        "expr": "sum by (le) (\n  increase(ingot_s3_object_size_bytes_bucket{service_name=~\"appliance-.*-ingot\", appliance=~\"$stage-.*\", region=~\"($region)\", upload=\"multipart\"}[$__range])\n)",
+                        "format": "heatmap",
+                        "instant": true,
+                        "legendFormat": "{{le}}",
+                        "range": false
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [
+                {
+                  "kind": "organize",
+                  "spec": {
+                    "id": "organize",
+                    "options": {
+                      "excludeByName": {},
+                      "includeByName": {},
+                      "indexByName": {},
+                      "renameByName": {
+                        "1024": "≤ 1 KiB",
+                        "4096": "≤ 4 KiB",
+                        "16384": "≤ 16 KiB",
+                        "65536": "≤ 64 KiB",
+                        "262144": "≤ 256 KiB",
+                        "1048576": "≤ 1 MiB",
+                        "4194304": "≤ 4 MiB",
+                        "16777216": "≤ 16 MiB",
+                        "67108864": "≤ 64 MiB",
+                        "268435456": "≤ 256 MiB",
+                        "1073741824": "≤ 1 GiB",
+                        "4294967296": "≤ 4 GiB",
+                        "17179869184": "≤ 16 GiB",
+                        "68719476736": "≤ 64 GiB",
+                        "274877906944": "≤ 256 GiB",
+                        "1099511627776": "≤ 1 TiB",
+                        "+Inf": "> 1 TiB"
+                      }
+                    }
+                  }
+                }
+              ],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "bargauge",
+            "version": "13.3.0-35049663052",
+            "spec": {
+              "options": {
+                "displayMode": "basic",
+                "orientation": "vertical",
+                "valueMode": "text",
+                "namePlacement": "auto",
+                "showUnfilled": false,
+                "sizing": "auto",
+                "minVizHeight": 16,
+                "minVizWidth": 8,
+                "maxVizHeight": 300,
+                "legend": {
+                  "calcs": [],
+                  "displayMode": "list",
+                  "placement": "bottom",
+                  "showLegend": false
+                },
+                "reduceOptions": {
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "fields": "",
+                  "values": false
+                }
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "short",
+                  "decimals": 0,
+                  "min": 0,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "value": 0,
+                        "color": "blue"
+                      }
+                    ]
+                  },
+                  "color": {
+                    "mode": "fixed",
+                    "fixedColor": "blue"
                   }
                 },
                 "overrides": []
@@ -6925,7 +7015,7 @@
                                 "spec": {
                                   "x": 0,
                                   "y": 68,
-                                  "width": 12,
+                                  "width": 8,
                                   "height": 8,
                                   "element": {
                                     "kind": "ElementReference",
@@ -6936,9 +7026,22 @@
                               {
                                 "kind": "GridLayoutItem",
                                 "spec": {
-                                  "x": 12,
+                                  "x": 8,
                                   "y": 68,
-                                  "width": 12,
+                                  "width": 8,
+                                  "height": 8,
+                                  "element": {
+                                    "kind": "ElementReference",
+                                    "name": "panel-49"
+                                  }
+                                }
+                              },
+                              {
+                                "kind": "GridLayoutItem",
+                                "spec": {
+                                  "x": 16,
+                                  "y": 68,
+                                  "width": 8,
                                   "height": 8,
                                   "element": {
                                     "kind": "ElementReference",
