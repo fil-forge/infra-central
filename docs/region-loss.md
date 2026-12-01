@@ -1,10 +1,10 @@
 # Region loss: restoring Central in the DR region
 
-What becomes of prod's two KMS keys when us-east-2 is lost, how Central uses them when it is
-restored in the DR region, what the restore must do about SSM parameters and appliances, and how to
-use the key admin role that guards the keys. The rest of the
-region-loss runbook (restoring Aurora in the DR region, rebuilding the services there, moving the
-hostnames) comes with [sc-284](https://app.shortcut.com/filone/story/284).
+What becomes of prod's two KMS keys when the primary region is lost, how Central uses them when it
+is restored in the DR region, what the restore must do about SSM parameters and appliances, and how
+to use the key admin role that guards the keys. The rest of the region-loss runbook (restoring
+Aurora in the DR region, rebuilding the services there, moving the hostnames) comes with
+[sc-284](https://app.shortcut.com/filone/story/284).
 
 ## The keys
 
@@ -13,19 +13,21 @@ hostnames) comes with [sc-284](https://app.shortcut.com/filone/story/284).
 | `alias/fc-prod-aurora`       | the Aurora cluster, its snapshots and, once built, its DR copies |
 | `alias/fc-prod-openbao-seal` | OpenBao's seal, and so all of OpenBao's storage in Aurora        |
 
-Both are multi-region keys created in `terraform/envs/bootstrap/prod/us-east-2`. Each has a
-replica in the DR region under the same alias. The DR region is `dr_region` in
-`terraform/modules/shared/constants`; the commands below read it from `$DR_REGION`. A replica shares
-its primary's key material and works without it, so the replicas are the copies that survive losing
-us-east-2. When us-east-2 is lost, Central is restored in the DR region and runs on the replicas.
+Both are multi-region keys created in `terraform/envs/bootstrap/prod/us-east-2`. Each has a replica
+in the DR region under the same alias. The primary region is the one that bootstrap root is named
+after, and `region` in `terraform/envs/prod/platform`. The DR region is `dr_region` in
+`terraform/modules/shared/constants`. The commands below read them from `$PRIMARY_REGION` and
+`$DR_REGION`. A replica shares its primary's key material and works without it, so the replicas are
+the copies that survive losing the primary region. When the primary region is lost, Central is
+restored in the DR region and runs on the replicas.
 
 ## Restoring Central in the DR region
 
 A replica encrypts and decrypts on its own: it holds the same key material and the same `mrk-…` key
-id as its primary, so whatever the primary encrypted, the replica decrypts, with no call to
-us-east-2. What does need the primary's region is managing the set of keys. Only a primary can be
-replicated, and `UpdatePrimaryRegion` needs the current primary, so while us-east-2 is down no
-replica can be promoted and no new linked key can be made. The restore needs neither.
+id as its primary, so whatever the primary encrypted, the replica decrypts, with no call to the
+primary region. What does need the primary's region is managing the set of keys. Only a primary can
+be replicated, and `UpdatePrimaryRegion` needs the current primary, so while the primary region is
+down no replica can be promoted and no new linked key can be made. The restore needs neither.
 
 ### Aurora
 
@@ -51,10 +53,10 @@ OpenBao 2.6.0 uses).
 
 Step 2 cannot run today, for three reasons:
 
-- The platform root's state is in `forge-central-tfstate-811430801166`, which exists only in
-  us-east-2 and has no replica, so `tofu init` cannot read the state while us-east-2 is down.
-  [sc-1154](https://app.shortcut.com/filone/story/1154) replicates the state buckets to the DR region
-  and adds the steps for pointing each root at the replica.
+- The platform root's state is in `forge-central-tfstate-811430801166`, which exists only in the
+  primary region and has no replica, so `tofu init` cannot read the state while the primary region
+  is down. [sc-1154](https://app.shortcut.com/filone/story/1154) replicates the state buckets to the
+  DR region and adds the steps for pointing each root at the replica.
 - The root sets `backup_replica_region` to `dr_region`, and the provision module rejects a replica
   region equal to `region`. The apply in the DR region needs it set to
   another region or to null. sc-284 covers the change.
@@ -74,19 +76,19 @@ Expect `Enabled` and `REPLICA`, and the same for `alias/fc-prod-aurora`.
 This has not been rehearsed yet. It needs Aurora data in the DR region, so it is part of the sc-284
 rehearsal.
 
-### Rotation while us-east-2 is down
+### Rotation while the primary region is down
 
 Automatic rotation of a multi-region key runs on the primary, which then shares the new key material
 with its replicas. AWS: "A replica key relies on its primary key only for key rotation and updating
-the primary Region." While the us-east-2 primaries are unreachable, neither key rotates. Encryption
+the primary Region." While the primary keys are unreachable, neither key rotates. Encryption
 and decryption are unaffected.
 
 ## SSM parameters and appliances
 
-Central's SSM parameters under `/forge-central/prod/` are not replicated, so they are lost with
-us-east-2. The provision Lambda is their only writer; OpenTofu creates none. Once Aurora and OpenBao
-are restored, one seed and vault run rebuilds most of them, and the rest need an operator. None of
-this has been rehearsed yet; it is part of the sc-284 rehearsal.
+Central's SSM parameters under `/forge-central/prod/` are not replicated, so they are lost with the
+primary region. The provision Lambda is their only writer; OpenTofu creates none. Once Aurora and
+OpenBao are restored, one seed and vault run rebuilds most of them, and the rest need an operator.
+None of this has been rehearsed yet; it is part of the sc-284 rehearsal.
 
 The appliances depend on OpenBao's storage coming back with Aurora. Each region's transit key
 `appliance-unseal-<region>`, its token role and the unseal tokens live there, and the key also wraps
@@ -115,9 +117,10 @@ describes.
 
 `hilt/partner-key` is a random bearer token, so seed mints a new one, and every caller of hilt's
 management API needs the new value. The callers are FilOne stages. Each holds one SST secret per
-Forge network it calls. In the fil-one repository, `packages/backend/src/lib/service-orchestrator-registry.ts`
-pairs each secret with its network's management API URL, which `sst.config.ts` sets per stage. Set
-the new value in the secret of every stage whose URL is prod Central's.
+Forge network it calls. In the fil-one repository,
+`packages/backend/src/lib/service-orchestrator-registry.ts` pairs each secret with its network's
+management API URL, which `sst.config.ts` sets per stage. Set the new value in the secret of every
+stage whose URL is prod Central's.
 
 ### Unseal-token accessors
 
@@ -175,33 +178,33 @@ policy.
 `appliance/<region>/hilt-ingot-s3-proof` and its `.issuer` need nothing. The next onboard run issues
 them again, and the copy on the appliance stays valid because hilt's key and hostname are unchanged.
 
-## When us-east-2 comes back
+## When the primary region comes back
 
-Once the us-east-2 primaries are reachable again, there are two ways to go on.
+Once the primary keys are reachable again, there are two ways to go on.
 
 **Keep Central in the DR region.** Make each DR region replica the primary of its key. The call
 is guarded, so make it as the key admin role ([by hand](#by-hand)), once per key, in the current
 primary's region and with the key id rather than the alias. Both keys must be `Enabled`.
 
 ```bash
-aws kms update-primary-region --profile prod-kms-key-admin --region us-east-2 \
+aws kms update-primary-region --profile prod-kms-key-admin --region "$PRIMARY_REGION" \
   --key-id <mrk-… key id> --primary-region "$DR_REGION"
 ```
 
 Rotation then runs from the DR region. Confirm it is on with `aws kms get-key-rotation-status
---region "$DR_REGION" --key-id <mrk-… key id>`. The us-east-2 keys become replicas, so
+--region "$DR_REGION" --key-id <mrk-… key id>`. The keys in the primary region become replicas, so
 `terraform/envs/bootstrap/prod/us-east-2` no longer matches AWS; reworking the bootstrap roots for
 the new primaries is part of sc-284.
 
-**Move Central back to us-east-2.** The primaries hold the same key material as the replicas, so
-everything written in the DR region decrypts there. The keys need no change. Moving Aurora and the
-services back is part of sc-284.
+**Move Central back to the primary region.** The primaries hold the same key material as the
+replicas, so everything written in the DR region decrypts there. The keys need no change. Moving
+Aurora and the services back is part of sc-284.
 
 Moving Central to a third region later, such as another US region, needs both keys there: replicas
-of the DR region keys once those are primaries, or new keys if the us-east-2 primaries are lost
+of the DR region keys once those are primaries, or new keys if the primary keys are lost
 for good.
 
-### If the us-east-2 primaries are lost for good
+### If the primary keys are lost for good
 
 Then the replicas can never be promoted, and neither key rotates again. Once Central is staying in
 the DR region, migrate OpenBao's seal to a new key created there with OpenBao's seal migration (the
@@ -235,7 +238,7 @@ aws sso login --profile <your prod SSO profile>
 ```
 
 ```bash
-AWS_PROFILE=<your prod SSO profile> AWS_REGION=us-east-2 tofu apply -var key_admin=<your SSO username>
+AWS_PROFILE=<your prod SSO profile> AWS_REGION="$PRIMARY_REGION" tofu apply -var key_admin=<your SSO username>
 ```
 
 With it set, both of the root's AWS providers assume the role before planning and keep its
@@ -248,8 +251,9 @@ or your SSO login has expired.
 
 ### By hand
 
-This root's state lives in us-east-2, so it cannot be applied while us-east-2 is down. For a guarded
-call then, assume the role with the AWS CLI through a profile in `~/.aws/config`:
+This root's state lives in the primary region, so it cannot be applied while the primary region is
+down. For a guarded call then, assume the role with the AWS CLI through a profile in
+`~/.aws/config`:
 
 ```ini
 [profile prod-kms-key-admin]
@@ -262,8 +266,8 @@ role_session_name = <your SSO username>
 aws kms disable-key --profile prod-kms-key-admin --region "$DR_REGION" --key-id <key id>
 ```
 
-Once us-east-2 and its state are back, run a plan of the root and bring the code in line with
-what you changed.
+Once the primary region and its state are back, run a plan of the root and bring the code in line
+with what you changed.
 
 ### If the role cannot be used
 
@@ -274,13 +278,12 @@ The key policy matches the role by ARN in an `aws:PrincipalArn` condition rather
 internal id, so a role created again under the same ARN passes the guard. If the role was deleted
 or its trust policy broke, recreate it from an `AdministratorAccess` SSO session:
 
-- With us-east-2 up, apply `terraform/envs/bootstrap/prod/account`.
-- With us-east-2 down, that root's state is out of reach too. Create the role with
-  `aws iam create-role` and `aws iam attach-role-policy`: the name comes from
-  `prod_kms_key_admin_role_name` in the constants module, the trust policy from
-  `data.aws_iam_policy_document.kms_key_admin_assume` and the permissions from
-  `aws_iam_role_policy_attachment.kms_key_admin`, all in the account root. Once us-east-2 is back,
-  import the role into that root and apply.
+- With the primary region up, apply `terraform/envs/bootstrap/prod/account`.
+- With the primary region down, that root's state is out of reach too. Create the role with `aws iam
+  create-role` and `aws iam attach-role-policy`: the name comes from `prod_kms_key_admin_role_name`
+  in the constants module, the trust policy from `data.aws_iam_policy_document.kms_key_admin_assume`
+  and the permissions from `aws_iam_role_policy_attachment.kms_key_admin`, all in the account root.
+  Once the primary region is back, import the role into that root and apply.
 
 If a key's policy names a wrong ARN, recreating the role under its correct name does not help.
 Create a role at the ARN the policy names, assume it, correct the policy, then delete that role.
@@ -293,6 +296,6 @@ owners, described in [sc-286](https://app.shortcut.com/filone/story/286).
 
 #### When Identity Center is down
 
-Identity Center runs in us-east-1, so losing us-east-2 leaves it up, and the restore in
+Identity Center runs in us-east-1, so losing the primary region leaves it up, and the restore in
 the DR region needs no guarded action. For an outage of Identity Center itself, see
 [sc-286](https://app.shortcut.com/filone/story/286).
