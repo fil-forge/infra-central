@@ -1,9 +1,9 @@
-# Region loss: restoring Central in eu-central-1
+# Region loss: restoring Central in the DR region
 
 What becomes of prod's two KMS keys when us-east-2 is lost, how Central uses them when it is
-restored in eu-central-1, what the restore must do about SSM parameters and appliances, and how to
+restored in the DR region, what the restore must do about SSM parameters and appliances, and how to
 use the key admin role that guards the keys. The rest of the
-region-loss runbook (restoring Aurora in eu-central-1, rebuilding the services there, moving the
+region-loss runbook (restoring Aurora in the DR region, rebuilding the services there, moving the
 hostnames) comes with [sc-284](https://app.shortcut.com/filone/story/284).
 
 ## The keys
@@ -14,12 +14,12 @@ hostnames) comes with [sc-284](https://app.shortcut.com/filone/story/284).
 | `alias/fc-prod-openbao-seal` | OpenBao's seal, and so all of OpenBao's storage in Aurora        |
 
 Both are multi-region keys created in `terraform/envs/bootstrap/prod/us-east-2`. Each has a
-replica in the DR region (`dr_region` in the constants module, eu-central-1) under the same alias.
-A replica shares its primary's key material and works without it, so the replicas are the copies
-that survive losing us-east-2. When us-east-2 is lost, Central is restored in eu-central-1 and runs
-on the replicas.
+replica in the DR region under the same alias. The DR region is `dr_region` in
+`terraform/modules/shared/constants`; the commands below read it from `$DR_REGION`. A replica shares
+its primary's key material and works without it, so the replicas are the copies that survive losing
+us-east-2. When us-east-2 is lost, Central is restored in the DR region and runs on the replicas.
 
-## Restoring Central in eu-central-1
+## Restoring Central in the DR region
 
 A replica encrypts and decrypts on its own: it holds the same key material and the same `mrk-…` key
 id as its primary, so whatever the primary encrypted, the replica decrypts, with no call to
@@ -29,7 +29,7 @@ replica can be promoted and no new linked key can be made. The restore needs nei
 
 ### Aurora
 
-Prod's Aurora data has no copy in eu-central-1 yet, so this restore is not possible today. sc-284
+Prod's Aurora data has no copy in the DR region yet, so this restore is not possible today. sc-284
 adds a Global Database secondary there, and
 [sc-310](https://app.shortcut.com/filone/story/310) adds copies of the backups. Both will be
 encrypted under the replica of `alias/fc-prod-aurora`, so restoring from either will need no
@@ -43,8 +43,8 @@ multi-region set can do this, because the ciphertext names the multi-region key 
 seal's `Decrypt` sends no key id of its own (go-kms-wrapping's `awskms` wrapper v2.4.0, which
 OpenBao 2.6.0 uses).
 
-1. Restore Aurora in eu-central-1 (sc-284). OpenBao's storage comes with it.
-2. Apply `terraform/envs/prod/platform` with `region` set to eu-central-1. It looks up
+1. Restore Aurora in the DR region (sc-284). OpenBao's storage comes with it.
+2. Apply `terraform/envs/prod/platform` with `region` set to the DR region. It looks up
    `alias/fc-prod-openbao-seal` in its own region, finds the replica and points the seal at it, with
    no change to the OpenBao configuration.
 3. OpenBao starts, decrypts its root key through the replica and unseals with no operator step.
@@ -53,19 +53,19 @@ Step 2 cannot run today, for three reasons:
 
 - The platform root's state is in `forge-central-tfstate-811430801166`, which exists only in
   us-east-2 and has no replica, so `tofu init` cannot read the state while us-east-2 is down.
-  [sc-1154](https://app.shortcut.com/filone/story/1154) replicates the state buckets to eu-central-1
+  [sc-1154](https://app.shortcut.com/filone/story/1154) replicates the state buckets to the DR region
   and adds the steps for pointing each root at the replica.
-- The root sets `backup_replica_region` to `dr_region`, which is eu-central-1, and the provision
-  module rejects a replica region equal to `region`. The apply in eu-central-1 needs it set to
+- The root sets `backup_replica_region` to `dr_region`, and the provision module rejects a replica
+  region equal to `region`. The apply in the DR region needs it set to
   another region or to null. sc-284 covers the change.
-- eu-central-1 has no regional bootstrap root, so the provision Lambda's ECR repository and the
+- The DR region has no regional bootstrap root, so the provision Lambda's ECR repository and the
   `fc-prod-logs` Firehose the log subscription filters ship to do not exist there. sc-284 covers
   adding the root.
 
 Before relying on a replica, check that it is enabled:
 
 ```bash
-aws kms describe-key --region eu-central-1 --key-id alias/fc-prod-openbao-seal \
+aws kms describe-key --region "$DR_REGION" --key-id alias/fc-prod-openbao-seal \
   --query 'KeyMetadata.[KeyState,MultiRegionConfiguration.MultiRegionKeyType]'
 ```
 
@@ -99,7 +99,7 @@ runbook is not merged yet ([#379](https://github.com/fil-forge/infra-central/pul
 The run writes:
 
 - each service's `identity.did` and each wallet's `.address`, derived from the keys in Secrets
-  Manager, which have replicas in eu-central-1;
+  Manager, which have replicas in the DR region;
 - each service's `postgres-password`, as a new random value that the restored database accepts,
   because seed sets every role's password on each run;
 - each `postgres-dsn` and `plc/db-creds-json`, from the new host and password;
@@ -143,7 +143,7 @@ Which repair applies depends on what the loop prints:
   accessor back:
 
   ```bash
-  aws ssm put-parameter --region eu-central-1 --type String \
+  aws ssm put-parameter --region "$DR_REGION" --type String \
     --name /forge-central/prod/appliance/<region>/unseal-token.accessor --value <accessor>
   ```
 
@@ -165,7 +165,7 @@ hilt replaces them, so an onboard run against a partial record may drop the miss
 routing. Write back the full set before any onboard run for the region:
 
 ```bash
-aws ssm put-parameter --region eu-central-1 --type String \
+aws ssm put-parameter --region "$DR_REGION" --type String \
   --name /forge-central/prod/appliance/<region>/piri/<host> --value did:web:<host>
 ```
 
@@ -179,32 +179,32 @@ them again, and the copy on the appliance stays valid because hilt's key and hos
 
 Once the us-east-2 primaries are reachable again, there are two ways to go on.
 
-**Keep Central in eu-central-1.** Make each eu-central-1 replica the primary of its key. The call
+**Keep Central in the DR region.** Make each DR region replica the primary of its key. The call
 is guarded, so make it as the key admin role ([by hand](#by-hand)), once per key, in the current
 primary's region and with the key id rather than the alias. Both keys must be `Enabled`.
 
 ```bash
 aws kms update-primary-region --profile prod-kms-key-admin --region us-east-2 \
-  --key-id <mrk-… key id> --primary-region eu-central-1
+  --key-id <mrk-… key id> --primary-region "$DR_REGION"
 ```
 
-Rotation then runs from eu-central-1. Confirm it is on with `aws kms get-key-rotation-status
---region eu-central-1 --key-id <mrk-… key id>`. The us-east-2 keys become replicas, so
+Rotation then runs from the DR region. Confirm it is on with `aws kms get-key-rotation-status
+--region "$DR_REGION" --key-id <mrk-… key id>`. The us-east-2 keys become replicas, so
 `terraform/envs/bootstrap/prod/us-east-2` no longer matches AWS; reworking the bootstrap roots for
 the new primaries is part of sc-284.
 
 **Move Central back to us-east-2.** The primaries hold the same key material as the replicas, so
-everything written in eu-central-1 decrypts there. The keys need no change. Moving Aurora and the
+everything written in the DR region decrypts there. The keys need no change. Moving Aurora and the
 services back is part of sc-284.
 
 Moving Central to a third region later, such as another US region, needs both keys there: replicas
-of the eu-central-1 keys once those are primaries, or new keys if the us-east-2 primaries are lost
+of the DR region keys once those are primaries, or new keys if the us-east-2 primaries are lost
 for good.
 
 ### If the us-east-2 primaries are lost for good
 
 Then the replicas can never be promoted, and neither key rotates again. Once Central is staying in
-eu-central-1, migrate OpenBao's seal to a new key created there with OpenBao's seal migration (the
+the DR region, migrate OpenBao's seal to a new key created there with OpenBao's seal migration (the
 new seal configured beside the old one marked `disabled`, then `bao operator unseal -migrate`). The
 Aurora key has the same limit; moving Aurora to a new key is part of sc-284.
 
@@ -259,7 +259,7 @@ role_session_name = <your SSO username>
 ```
 
 ```bash
-aws kms disable-key --profile prod-kms-key-admin --region eu-central-1 --key-id <key id>
+aws kms disable-key --profile prod-kms-key-admin --region "$DR_REGION" --key-id <key id>
 ```
 
 Once us-east-2 and its state are back, run a plan of the root and bring the code in line with
@@ -294,5 +294,5 @@ owners, described in [sc-286](https://app.shortcut.com/filone/story/286).
 #### When Identity Center is down
 
 Identity Center runs in us-east-1, so losing us-east-2 leaves it up, and the restore in
-eu-central-1 needs no guarded action. For an outage of Identity Center itself, see
+the DR region needs no guarded action. For an outage of Identity Center itself, see
 [sc-286](https://app.shortcut.com/filone/story/286).
