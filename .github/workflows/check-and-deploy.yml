@@ -674,20 +674,9 @@ jobs:
           echo "the prod stage did not come up: 5 attempts over 4 minutes" >&2
           exit 1
 
-  # Rebuild each promotion pull request once its source stage has passed smoke
-  # on this commit. Two jobs rather than a matrix, because each waits on a
-  # different smoke test, and a failure in one chain must not hold the other.
-  promote-staging:
-    if: github.event_name == 'push'
-    needs: smoke-dev
-    permissions:
-      contents: read
-    uses: ./.github/workflows/promote.yml
-    with:
-      target: staging
-    secrets:
-      FORGE_BOT_PRIVATE_KEY: ${{ secrets.FORGE_BOT_PRIVATE_KEY }}
-
+  # Rebuild the promotion pull request into prod once staging has passed smoke
+  # on this commit. Staging takes every published image through the bump pull
+  # requests, so it has no promotion of its own.
   promote-prod:
     if: github.event_name == 'push'
     needs: smoke-staging
@@ -827,7 +816,6 @@ jobs:
       - apply-prod-platform
       - apply-prod-apps
       - smoke-prod
-      - promote-staging
       - promote-prod
       - start-node-tests
       - apply-grafana
@@ -870,11 +858,12 @@ jobs:
           echo "stages=$stages" >> "$GITHUB_OUTPUT"
           echo "line=Failed jobs: $jobs" >> "$GITHUB_OUTPUT"
 
-      # A bump commit says which service image changed and nothing about what
-      # changed inside it, so the alert names a digest nobody recognises. Bump
-      # deployed image writes the source commit into the body as a link, and
-      # that line is what this reads: matching it is the actual precondition for
-      # the lookup, stricter than checking the actor and the subject prefix.
+      # A bump commit's subject quotes the service commit, or names only a
+      # digest when Bump deployed image could not read it, and never says who
+      # wrote it or where it lives. Bump deployed image writes the source
+      # commit into the body as a link, and that line is what this reads:
+      # matching it is the actual precondition for the lookup, stricter than
+      # checking the actor and the subject prefix.
       #
       # Every publisher repository is public, so GITHUB_TOKEN reads it and no
       # app token has to be minted on the failure path.
@@ -927,7 +916,7 @@ jobs:
 
       # Every interpolation goes through toJSON, because the payload is JSON and
       # a commit subject is free to contain a quote or a backslash.
-      - uses: slackapi/slack-github-action@dcb1066f776dd043e64d0e8ba94ca15cc7e1875d # v4.0.0
+      - uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
         with:
           method: chat.postMessage
           token: ${{ secrets.SLACK_BOT_TOKEN }}

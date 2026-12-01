@@ -1234,6 +1234,108 @@ resource "grafana_rule_group" "central" {
       })
     }
   }
+
+  # Hilt's grants to access keys last seven days and are renewed three days
+  # before they expire, by an hourly pass on every Hilt instance that queues a
+  # queue-tenant.renew-grants task for each tenant with grants due. Hilt
+  # exports no metrics yet (FIL-1143), so the signal is its log: the pass logs
+  # "renewing grants failed" when it cannot run, and the task runner logs
+  # "task failed" with action renew-grants when a renewal gives up after its
+  # retries. Hilt logs JSON, so the action is matched as its field.
+  #
+  # One failed pass is a passing fault, such as a database failover, and the
+  # next pass tries again. The rule fires when renewal has failed in each of
+  # the last two hours, per stage. A warning: keys keep working on the grants
+  # they hold for about three days after renewal stops.
+  #
+  # no_data_state is OK: no failure lines is the healthy state. An instant
+  # query, so no reduce stage.
+  rule {
+    name           = "Hilt grant renewal is failing"
+    condition      = "B"
+    for            = "5m"
+    no_data_state  = "OK"
+    exec_err_state = "Error"
+
+    annotations = {
+      summary     = "Hilt in {{ $labels.environment }} has failed to renew access-key grants for two hours"
+      description = "Hilt's renewal of access-key grants has failed in each of the last two hours. Grants are renewed three days before they expire, so keys keep working for about three days after renewal stops; after that, every request the gateway cannot answer from its cache is refused. Hilt's log says why, on lines \"renewing grants failed\" or \"task failed\" with action renew-grants: usually the database, or the vault holding a tenant's signing key. Renewal resumes by itself once the cause is fixed, and the next hourly pass renews grants that have already expired too."
+      runbook_url = "${local.central_runbook}#hilt-grant-renewal-is-failing"
+    }
+
+    labels = {
+      team_name = "forge"
+      component = "central"
+      stage     = "{{ $labels.environment }}"
+      severity  = "warning"
+    }
+
+    notification_settings {
+      policy = local.forge_policy
+    }
+
+    data {
+      ref_id         = "A"
+      datasource_uid = var.loki_datasource_uid
+
+      relative_time_range {
+        from = 7200
+        to   = 0
+      }
+
+      model = jsonencode({
+        refId         = "A"
+        editorMode    = "code"
+        queryType     = "instant"
+        intervalMs    = 1000
+        maxDataPoints = 43200
+        expr          = <<-LOGQL
+          sum by (environment) (
+            count_over_time(
+              {${local.hilt_log_matcher}}
+                |~ `renewing grants failed|"msg":"task failed".*"action":"renew-grants"`
+              [1h]
+            )
+          )
+            and
+          sum by (environment) (
+            count_over_time(
+              {${local.hilt_log_matcher}}
+                |~ `renewing grants failed|"msg":"task failed".*"action":"renew-grants"`
+              [1h] offset 1h
+            )
+          )
+        LOGQL
+      })
+    }
+
+    data {
+      ref_id         = "B"
+      query_type     = "expression"
+      datasource_uid = "__expr__"
+
+      relative_time_range {
+        from = 0
+        to   = 0
+      }
+
+      model = jsonencode({
+        refId         = "B"
+        type          = "threshold"
+        expression    = "A"
+        datasource    = { type = "__expr__", uid = "__expr__" }
+        intervalMs    = 1000
+        maxDataPoints = 43200
+        conditions = [{
+          type      = "query"
+          operator  = { type = "and" }
+          query     = { params = ["B"] }
+          reducer   = { type = "last", params = [] }
+          evaluator = { type = "gt", params = [0] }
+        }]
+      })
+    }
+  }
 }
 
 # A group of its own, so the response time rule and its threshold can change
@@ -4790,6 +4892,104 @@ resource "grafana_rule_group" "appliance" {
           query     = { params = ["B"] }
           reducer   = { type = "last", params = [] }
           evaluator = { type = "gt", params = [0] }
+        }]
+      })
+    }
+  }
+
+  # Ingot has usage counts it has not managed to report to Hilt for over 30
+  # minutes. Ingot counts the bytes GetObject sends by bucket and hour, and
+  # each bucket's objects as they change, keeps the counts in Postgres, and
+  # every 10 minutes sends Hilt the ones that have changed since Hilt last
+  # acknowledged them. Hilt serves them to fil-one as each tenant's egress,
+  # which is what the trial egress limit is checked against, and as its
+  # object count. The value is the age of the count of either kind that has
+  # waited longest, read from Postgres, so every Ingot on an appliance
+  # reports the same figure.
+  #
+  # In normal running it stays under one report interval. Thirty minutes is
+  # three missed reports, which rules out one slow or failed pass.
+  #
+  # A warning: nothing is lost while it fires. The counts stay in Postgres and
+  # go out with the first report that succeeds; what is at risk is a tenant's
+  # egress and object count in Hilt running behind, and with them the trial
+  # limit.
+  #
+  # no_data_state is OK, as for the catalog rule: an Ingot without the
+  # metric, such as one from before usage reporting, is not this rule's
+  # business, and a stopped one is the container rule's.
+  rule {
+    name           = "Ingot is not reporting usage"
+    condition      = "B"
+    for            = "5m"
+    no_data_state  = "OK"
+    exec_err_state = "Error"
+
+    annotations = {
+      summary          = "Ingot on {{ $labels.appliance }} ({{ $labels.node }}) has usage counts waiting over 30 minutes to be reported to Hilt"
+      description      = "Ingot reports the usage counts that have changed to Hilt every 10 minutes (the bytes it sent from each bucket, and each bucket's object count), and the oldest has now waited over 30. Nothing is lost: the counts are in Postgres and go out with the first report that succeeds, but tenants' egress and object counts in Hilt are behind until then. Each failed report logs a 'usage report' line with the error: `{service_name=\"appliance-{{ $labels.appliance }}-ingot\", node=\"{{ $labels.node }}\"} |= \"usage report\"`. 1) A connection error, timeout or 5xx: Hilt is unreachable or unhealthy; check the Forge Central alerts for the stage. 2) 'the issuer of this invocation may not perform this operation': Hilt does not have this Ingot registered as a provider; register it. 3) 'the usage report is not well formed' or 'a usage report may carry at most': escalate to Ingot's maintainers. 4) Any other error from Hilt: this stage's Hilt may predate the `/s3/usage/report` command; check which version is deployed and deploy a current one. 5) No 'usage report' lines at all: Ingot is not reporting, or cannot read its own Postgres; check 'usage flush' lines and Postgres, and escalate if both look healthy. The backlog is `docker exec -it filone-platform-postgres-1 psql -U admin -d ingot -c 'SELECT count(*), min(dirty_since) FROM ingot.egress_usage WHERE bytes_sent <> bytes_reported'` for egress and `docker exec -it filone-platform-postgres-1 psql -U admin -d ingot -c 'SELECT count(*), min(dirty_since) FROM ingot.object_usage WHERE dirty_since IS NOT NULL'` for object counts. Restarting Ingot does not help and loses up to 5 seconds of counts."
+      runbook_url      = local.appliance_runbook
+      dashboard_url    = "${local.regions_dashboard}&viewPanel=39"
+      __dashboardUid__ = "forge-regions"
+      __panelId__      = "39"
+    }
+
+    labels = {
+      team_name = "forge"
+      component = "appliance"
+      stage     = local.appliance_stage_label
+      severity  = "warning"
+    }
+
+    notification_settings {
+      policy = local.forge_policy
+    }
+
+    data {
+      ref_id         = "A"
+      datasource_uid = var.prometheus_datasource_uid
+
+      relative_time_range {
+        from = 900
+        to   = 0
+      }
+
+      model = jsonencode(merge(local.query_defaults, {
+        refId      = "A"
+        instant    = true
+        range      = false
+        intervalMs = 1000
+        expr       = <<-PROMQL
+          max by (appliance, region, node) (
+            {__name__=~"ingot_usage_(egress|object)_oldest_unreported_age_seconds", ${local.ingot_matcher}}
+          )
+        PROMQL
+      }))
+    }
+
+    data {
+      ref_id         = "B"
+      query_type     = "expression"
+      datasource_uid = "__expr__"
+
+      relative_time_range {
+        from = 0
+        to   = 0
+      }
+
+      model = jsonencode({
+        refId         = "B"
+        type          = "threshold"
+        expression    = "A"
+        datasource    = { type = "__expr__", uid = "__expr__" }
+        intervalMs    = 1000
+        maxDataPoints = 43200
+        conditions = [{
+          type      = "query"
+          operator  = { type = "and" }
+          query     = { params = ["B"] }
+          reducer   = { type = "last", params = [] }
+          evaluator = { type = "gt", params = [1800] }
         }]
       })
     }
