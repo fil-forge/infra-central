@@ -15,8 +15,9 @@ The steps are written for prod's Aurora cluster. Dev and staging run an RDS inst
 | staging | RDS PostgreSQL 18, instance `fc-staging` | 7 days | `fc-staging-final` |
 | dev | RDS PostgreSQL 18, instance `fc-dev` | 1 day | none |
 
-When the cluster itself was deleted, there is nothing to restore beside or swap with. Follow
-[Restoring a deleted cluster](#restoring-a-deleted-cluster) instead.
+When the cluster was deleted, its automated backups went with it. Restore its final snapshot with
+`restore-db-cluster-from-snapshot --snapshot-identifier fc-prod-final` in place of the point-in-time
+restore in step 3, and continue from there.
 
 ## What a restore takes back to T
 
@@ -277,69 +278,6 @@ reverse order: the restored members to `fc-prod-failed-$TS-<n>`, the restored cl
 `fc-prod-failed-$TS`, the original cluster back to `fc-prod`, and its members back to `fc-prod-1` and
 `fc-prod-2`. Replace the cluster and members in state as in step 7, and scale up. After the merge
 the vault phase has run against the restored data, and going back takes a second restore.
-
-## Restoring a deleted cluster
-
-A deleted cluster takes its automated backups with it, so the restore starts from its final
-snapshot, `fc-prod-final`, and goes straight to the canonical names. The cluster's subnet group,
-parameter group and security group outlive it. If `aws rds describe-db-subnet-groups
---db-subnet-group-name fc-prod` finds nothing, the stage's network went too, and this runbook does
-not cover the rebuild.
-
-Steps 2, 4, 6 and 8 to 11 are unchanged. The others change as follows.
-
-In step 1, T is the snapshot's creation time:
-
-```bash
-aws rds describe-db-cluster-snapshots --db-cluster-snapshot-identifier fc-prod-final \
-  --query 'DBClusterSnapshots[0].SnapshotCreateTime'
-```
-
-In step 3, restore the snapshot as `fc-prod` and create its members as `fc-prod-1` and `fc-prod-2`.
-The `aurora` module puts member n in the zone of the n-th database subnet, in zone-name order, so
-the zones come from the subnets rather than from the deleted members:
-
-```bash
-key="$(aws kms describe-key --key-id alias/fc-prod-aurora --query KeyMetadata.Arn --output text)"
-sg="$(aws ec2 describe-security-groups --filters Name=group-name,Values=fc-prod-database \
-  --query 'SecurityGroups[0].GroupId' --output text)"
-aws rds restore-db-cluster-from-snapshot \
-  --db-cluster-identifier fc-prod --snapshot-identifier fc-prod-final \
-  --engine aurora-postgresql --kms-key-id "$key" \
-  --db-subnet-group-name fc-prod --vpc-security-group-ids "$sg" \
-  --db-cluster-parameter-group-name fc-prod-aurora-postgresql18 \
-  --copy-tags-to-snapshot --deletion-protection
-aws rds wait db-cluster-available --db-cluster-identifier fc-prod
-azs=($(aws ec2 describe-subnets --filters 'Name=tag:Name,Values=fc-prod-database-*' \
-  --query 'sort(Subnets[].AvailabilityZone)' --output text))
-for n in 1 2; do
-  aws rds create-db-instance --db-cluster-identifier fc-prod \
-    --db-instance-identifier fc-prod-$n --engine aurora-postgresql \
-    --db-instance-class db.r8g.large --availability-zone "${azs[$((n - 1))]}" \
-    --no-publicly-accessible --no-auto-minor-version-upgrade --promotion-tier 0 \
-    --enable-performance-insights --performance-insights-retention-period 7 \
-    --tags Key=Name,Value=fc-prod-$n
-done
-aws rds wait db-instance-available --db-instance-identifier fc-prod-1
-aws rds wait db-instance-available --db-instance-identifier fc-prod-2
-aws rds modify-db-cluster --db-cluster-identifier fc-prod \
-  --manage-master-user-password --apply-immediately
-```
-
-Skip step 5. Once the cluster is `available` and its secret is `active`, scale OpenBao to 3 and
-check its health as step 5 describes.
-
-In step 7, run `tofu state rm` only for the addresses `tofu state list` still shows. A cluster
-deleted outside OpenTofu is still in state; one deleted through it is not. The imports and the plan
-are the same.
-
-There is no rollback: the original cluster is gone. In step 12, lift the freeze; there is no
-pre-restore cluster to delete.
-
-Staging restores the same way from `fc-staging-final` with `restore-db-instance-from-db-snapshot
---db-instance-identifier fc-staging --db-snapshot-identifier fc-staging-final` and the flags of the
-RDS variant's step 3, skipping step 5. Dev keeps no final snapshot, so a deleted dev instance cannot
-be restored.
 
 ## Dev and staging (RDS)
 
