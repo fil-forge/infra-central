@@ -13,7 +13,6 @@ repair is written to it.
 |---|---|---|
 | prod | Aurora PostgreSQL 18, cluster `fc-prod`, members `fc-prod-1` and `fc-prod-2` | 35 days |
 | staging | RDS PostgreSQL 18, instance `fc-staging` | 7 days |
-| dev | RDS PostgreSQL 18, instance `fc-dev` | 1 day |
 
 ## Why the live database is never rolled back
 
@@ -27,8 +26,8 @@ needed, not only the damage:
   after T work again. A transit key created after T is gone for good, and so is every appliance
   disk sealed with it.
 
-The steps are written for prod's Aurora cluster. Dev and staging run an RDS instance and follow
-[the RDS variant](#dev-and-staging-rds) for steps 1, 2 and 6.
+The steps are written for prod's Aurora cluster. Staging runs an RDS instance and follows
+[the RDS variant](#staging-rds) for steps 1, 2 and 6.
 
 ## 1. Choose T
 
@@ -119,7 +118,7 @@ gh run list --repo fil-forge/infra-central --limit 200 --json databaseId,workflo
 Cancel each run that has not started (`queued`, `requested`, `waiting`, `pending` or
 `action_required`) with `gh run cancel <id>`. Let a run that is `in_progress` finish, because
 cancelling an apply partway can leave resources and state disagreeing. Go on once the list is empty.
-One workflow applies all three stages, so the freeze holds dev and staging too.
+One workflow applies both stages, so the freeze holds staging too.
 
 Stop the service whose database the repair touches, apply the repair in one transaction, and start
 the service again:
@@ -148,15 +147,15 @@ aws rds wait db-instance-deleted --db-instance-identifier fc-prod-scratch-$TS-1
 aws rds delete-db-cluster --db-cluster-identifier fc-prod-scratch-$TS --skip-final-snapshot
 ```
 
-## Dev and staging (RDS)
+## Staging (RDS)
 
-Dev and staging run one RDS instance, `fc-$S`. Steps 4 and 5 are the same with `$S` in place of
-`prod`.
+Staging runs one RDS instance, `fc-staging`. Steps 4 and 5 are the same with `staging` in place
+of `prod`.
 
 In step 1, read the window from the instance:
 
 ```bash
-aws rds describe-db-instances --db-instance-identifier fc-$S \
+aws rds describe-db-instances --db-instance-identifier fc-staging \
   --query 'DBInstances[0].[LatestRestorableTime,DBInstanceClass,DBParameterGroups[0].DBParameterGroupName]'
 ```
 
@@ -164,32 +163,32 @@ In step 2, restore under a scratch name with the live instance's class and param
 
 ```bash
 aws rds restore-db-instance-to-point-in-time \
-  --source-db-instance-identifier fc-$S \
-  --target-db-instance-identifier fc-$S-scratch-$TS \
+  --source-db-instance-identifier fc-staging \
+  --target-db-instance-identifier fc-staging-scratch-$TS \
   --restore-time $T \
-  --db-instance-class <class> --db-subnet-group-name fc-$S \
-  --vpc-security-group-ids <fc-$S-database> --db-parameter-group-name <group> \
+  --db-instance-class <class> --db-subnet-group-name fc-staging \
+  --vpc-security-group-ids <fc-staging-database> --db-parameter-group-name <group> \
   --no-multi-az --no-publicly-accessible --storage-type gp3
-aws rds modify-db-instance --db-instance-identifier fc-$S-scratch-$TS \
+aws rds modify-db-instance --db-instance-identifier fc-staging-scratch-$TS \
   --manage-master-user-password --apply-immediately
 ```
 
 RDS refuses `--manage-master-user-password` on a PostgreSQL restore, which is why it is a separate
 call once the instance is available. RDS takes a first automated backup of the restored instance
-before it reports `available`, 14 minutes on dev. `aws rds wait db-instance-available` gives up after
-30 minutes, so poll the status when the restore and the backup together may run longer.
+before it reports `available`. `aws rds wait db-instance-available` gives up after 30 minutes, so
+poll the status when the restore and the backup together may run longer.
 
-In step 6, delete it with `aws rds delete-db-instance --db-instance-identifier fc-$S-scratch-$TS
+In step 6, delete it with `aws rds delete-db-instance --db-instance-identifier fc-staging-scratch-$TS
 --skip-final-snapshot`.
 
 ## Timings
 
-These come from rehearsals of an earlier version of this runbook, which restored in place: on
-2026-11-12 on a throwaway Aurora cluster with `db.r8g.large` members in dev's account, and on
-2026-11-11 on dev's RDS instance. The restore they timed is the same as step 2 here.
+These come from a rehearsal of an earlier version of this runbook, which restored in place, on
+2026-11-12 on a throwaway Aurora cluster with `db.r8g.large` members. The restore it timed is the
+same as step 2 here.
 
-| Step | Aurora, 2026-11-12 | RDS on dev, 2026-11-11 |
-|---|---|---|
-| Restore to T | 4 min | 7 min |
-| Members, or the RDS instance's first backup | 9 min | 14 min |
-| Managed master secret | 2 min | 4 min |
+| Step | Aurora, 2026-11-12 |
+|---|---|
+| Restore to T | 4 min |
+| Members | 9 min |
+| Managed master secret | 2 min |
