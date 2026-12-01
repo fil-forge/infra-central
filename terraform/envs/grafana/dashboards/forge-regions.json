@@ -6117,11 +6117,11 @@
             "version": "13.3.0-35049663052",
             "spec": {
               "options": {
-                "displayMode": "basic",
-                "orientation": "vertical",
+                "displayMode": "lcd",
+                "orientation": "horizontal",
                 "valueMode": "text",
                 "namePlacement": "auto",
-                "showUnfilled": false,
+                "showUnfilled": true,
                 "sizing": "auto",
                 "minVizHeight": 16,
                 "minVizWidth": 8,
@@ -6233,11 +6233,11 @@
             "version": "13.3.0-35049663052",
             "spec": {
               "options": {
-                "displayMode": "basic",
-                "orientation": "vertical",
+                "displayMode": "lcd",
+                "orientation": "horizontal",
                 "valueMode": "text",
                 "namePlacement": "auto",
-                "showUnfilled": false,
+                "showUnfilled": true,
                 "sizing": "auto",
                 "minVizHeight": 16,
                 "minVizWidth": 8,
@@ -6496,11 +6496,11 @@
             "version": "13.3.0-35049663052",
             "spec": {
               "options": {
-                "displayMode": "basic",
-                "orientation": "vertical",
+                "displayMode": "lcd",
+                "orientation": "horizontal",
                 "valueMode": "text",
                 "namePlacement": "auto",
-                "showUnfilled": false,
+                "showUnfilled": true,
                 "sizing": "auto",
                 "minVizHeight": 16,
                 "minVizWidth": 8,
@@ -7016,7 +7016,7 @@
                                   "x": 0,
                                   "y": 68,
                                   "width": 8,
-                                  "height": 8,
+                                  "height": 12,
                                   "element": {
                                     "kind": "ElementReference",
                                     "name": "panel-46"
@@ -7029,7 +7029,7 @@
                                   "x": 8,
                                   "y": 68,
                                   "width": 8,
-                                  "height": 8,
+                                  "height": 12,
                                   "element": {
                                     "kind": "ElementReference",
                                     "name": "panel-49"
@@ -7042,7 +7042,7 @@
                                   "x": 16,
                                   "y": 68,
                                   "width": 8,
-                                  "height": 8,
+                                  "height": 12,
                                   "element": {
                                     "kind": "ElementReference",
                                     "name": "panel-47"
@@ -7053,7 +7053,7 @@
                                 "kind": "GridLayoutItem",
                                 "spec": {
                                   "x": 0,
-                                  "y": 76,
+                                  "y": 80,
                                   "width": 24,
                                   "height": 8,
                                   "element": {
@@ -7066,7 +7066,7 @@
                                 "kind": "GridLayoutItem",
                                 "spec": {
                                   "x": 0,
-                                  "y": 84,
+                                  "y": 88,
                                   "width": 12,
                                   "height": 8,
                                   "element": {
@@ -7079,7 +7079,7 @@
                                 "kind": "GridLayoutItem",
                                 "spec": {
                                   "x": 12,
-                                  "y": 84,
+                                  "y": 88,
                                   "width": 12,
                                   "height": 8,
                                   "element": {
@@ -7092,7 +7092,7 @@
                                 "kind": "GridLayoutItem",
                                 "spec": {
                                   "x": 0,
-                                  "y": 92,
+                                  "y": 96,
                                   "width": 24,
                                   "height": 8,
                                   "element": {
