@@ -21,7 +21,7 @@
 #   scripts/smoke-test.sh <stage>
 #
 # Example:
-#   scripts/smoke-test.sh dev
+#   scripts/smoke-test.sh staging
 #
 # The hostname suffix comes from terraform/envs/<stage>/platform/terraform.tfvars,
 # so the hostnames are the ones the ALB and the certificate were built from.

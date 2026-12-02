@@ -9,12 +9,12 @@ variable "zone_name" {
 }
 
 variable "hostname_suffix" {
-  description = "Suffix every service hostname shares, e.g. dev.fil.one."
+  description = "Suffix every service hostname shares, e.g. staging.fil-forge.com."
   type        = string
 }
 
 variable "ingot_hostname_suffix" {
-  description = "Suffix for region-qualified Ingot identities, e.g. latest.dev.filonecontent.com."
+  description = "Suffix for region-qualified Ingot identities, e.g. staging.filonecontent.com."
   type        = string
 }
 
@@ -29,7 +29,7 @@ variable "provision_image_repository_url" {
 }
 
 variable "provision_image_digest" {
-  description = "Manifest digest from `make publish`. Dev reads it from the committed image.auto.tfvars that command writes; prod pins it in terraform.tfvars."
+  description = "Manifest digest from `make publish`. Staging reads it from the committed image.auto.tfvars that command writes; prod pins it in terraform.tfvars."
   type        = string
 }
 
@@ -202,7 +202,7 @@ variable "enable_global_accelerator" {
 }
 
 variable "enable_log_forwarding" {
-  description = "Ship every log group in the stage to Grafana through the Firehose the regional bootstrap root created for it. That Firehose exists only for stages in the constants module's stage lists, so a personal sandbox stage sets this to false or its first apply fails creating the subscription filters."
+  description = "Ship every log group in the stage to Grafana through the Firehose the regional bootstrap root created for it. That Firehose exists only for stages in the constants module's stage lists, so a stage outside those lists sets this to false or its first apply fails creating the subscription filters."
   type        = bool
   default     = true
 }

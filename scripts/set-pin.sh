@@ -6,7 +6,7 @@
 # through here, so a change to the file's shape lands in one place.
 #
 # Usage:
-#   scripts/set-pin.sh [--stage <dev|staging|prod>] <service> <sha256:...>
+#   scripts/set-pin.sh [--stage <staging|prod>] <service> <sha256:...>
 #
 # The stage defaults to staging. Example:
 #   scripts/set-pin.sh sprue "$(crane digest ghcr.io/fil-forge/sprue:main)"
@@ -24,7 +24,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: scripts/set-pin.sh [--stage <dev|staging|prod>] <service> <sha256:...>" >&2
+  echo "usage: scripts/set-pin.sh [--stage <staging|prod>] <service> <sha256:...>" >&2
   exit 2
 }
 
@@ -44,7 +44,7 @@ shift 2 2>/dev/null || usage
 [ $# -eq 0 ] || { echo "ERROR: unexpected argument: $1" >&2; exit 2; }
 
 case "$STAGE" in
-  dev|staging|prod) ;;
+  staging|prod) ;;
   *) echo "ERROR: unknown stage '$STAGE'" >&2; exit 1 ;;
 esac
 

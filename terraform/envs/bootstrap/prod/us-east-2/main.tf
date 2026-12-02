@@ -130,8 +130,8 @@ resource "aws_kms_alias" "aurora_dr" {
   target_key_id = aws_kms_replica_key.aurora.key_id
 }
 
-# The key prod OpenBao seals its storage with. Dev and staging get theirs from
-# the platform module, which destroys it with the stage. Prod's lives here
+# The key prod OpenBao seals its storage with. Staging gets its own from the
+# platform module, which destroys it with the stage. Prod's lives here
 # because OpenBao's storage, in the Aurora cluster, outlives the platform root in
 # the cluster's final snapshot and its DR copies, and is unreadable without
 # this key.

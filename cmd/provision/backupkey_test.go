@@ -169,9 +169,10 @@ func TestMintBackupKeyNamesTheDeletedKeysWhenTheCreateFails(t *testing.T) {
 	}
 }
 
-// Dev takes no backups, and the mint script runs this phase there too.
+// The mint script runs this phase in every stage, including one that takes no
+// backups.
 func TestApplianceBackupKeyIsNotApplicableWithoutABucket(t *testing.T) {
-	d := &deps{cfg: config{Stage: "dev"}}
+	d := &deps{cfg: config{Stage: "any-stage"}}
 
 	resp, err := d.applianceBackupKey(context.Background(), Request{Phase: "appliance-backup-key", Region: "us-east-9", Confirm: true})
 	if err != nil {

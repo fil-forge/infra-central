@@ -90,7 +90,7 @@ data "aws_iam_policy_document" "plan" {
   # A plan reads state and takes a lock, and use_lockfile keeps the lock in a
   # separate <key>.tflock object. That is what lets the plan role write the lock
   # without being able to write the state file it locks: a pull request that
-  # could PutObject over dev/platform.tfstate could replace the record of a live
+  # could PutObject over staging/platform.tfstate could replace the record of a live
   # stage.
   statement {
     sid       = "ReadState"

@@ -31,7 +31,7 @@ type AppliancePlan struct {
 //
 // It fails on anything it cannot account for, and that is the point of the whole
 // arrangement. Deleting a transit key permanently bricks the node behind it,
-// dev applies on merge with no confirmation, and a mistyped region label in a
+// staging applies on merge with no confirmation, and a mistyped region label in a
 // single list would read as "delete this key and create that one". Requiring
 // every existing key to appear in one list or the other turns that typo into a
 // failed apply.

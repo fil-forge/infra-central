@@ -1657,7 +1657,7 @@
           "label": "Stage",
           "hide": "dontHide",
           "skipUrlSync": false,
-          "query": "dev,staging,prod",
+          "query": "staging,prod",
           "options": [],
           "multi": false,
           "includeAll": false

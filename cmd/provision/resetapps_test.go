@@ -15,16 +15,16 @@ func TestCheckResettableStage(t *testing.T) {
 		allowProduction bool
 		allowed         bool
 	}{
-		{stage: "dev", allowed: true},
 		{stage: "staging", allowed: true},
-		{stage: "dev", allowProduction: true, allowed: true},
+		{stage: "staging", allowProduction: true, allowed: true},
+		{stage: "dev"},
 		{stage: "prod"},
 		{stage: "prod", allowProduction: true, allowed: true},
 		{stage: "production"},
 		{stage: "production", allowProduction: true},
 		{stage: ""},
 		{stage: "", allowProduction: true},
-		{stage: "Dev"},
+		{stage: "Staging"},
 		{stage: "Prod", allowProduction: true},
 	}
 

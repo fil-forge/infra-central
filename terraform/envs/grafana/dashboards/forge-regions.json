@@ -1603,7 +1603,7 @@
         "spec": {
           "id": 21,
           "title": "Containers",
-          "description": "Each appliance container Alloy has labelled, read from cAdvisor's series rather than from a scrape target of its own -- containers have none, which is why the Scrapes panel above cannot show them. Not quite every container on the box: the deny-list drops the one that exits by design, and the host's own containers carry no appliance service_name, so they never appear. Empty on a stage that runs no cAdvisor, which today is dev, and indistinguishable there from a stage whose containers have all been removed. These are the windows `Appliance container is not running` alerts on, but without that rule's cAdvisor-liveness gate, so the two agree except in one case: if cAdvisor itself dies, every row here goes down within five minutes while the alert stays deliberately quiet, because the alternative is every container paging at once. A separate rule on the scrape's own health is what covers that. Each replica gets its own row: the Piris on one node share a service_name, so a row is named after the last segment of its instance (<stage>/<region>/piri-<n>) when there is one, and after its service_name otherwise. A row reads up if any sample landed in the last five minutes, so a container that stops reads up for up to five minutes more, and one that restarts faster than that never reads down at all.",
+          "description": "Each appliance container Alloy has labelled, read from cAdvisor's series rather than from a scrape target of its own -- containers have none, which is why the Scrapes panel above cannot show them. Not quite every container on the box: the deny-list drops the one that exits by design, and the host's own containers carry no appliance service_name, so they never appear. Empty on a stage that runs no cAdvisor, and indistinguishable there from a stage whose containers have all been removed. These are the windows `Appliance container is not running` alerts on, but without that rule's cAdvisor-liveness gate, so the two agree except in one case: if cAdvisor itself dies, every row here goes down within five minutes while the alert stays deliberately quiet, because the alternative is every container paging at once. A separate rule on the scrape's own health is what covers that. Each replica gets its own row: the Piris on one node share a service_name, so a row is named after the last segment of its instance (<stage>/<region>/piri-<n>) when there is one, and after its service_name otherwise. A row reads up if any sample landed in the last five minutes, so a container that stops reads up for up to five minutes more, and one that restarts faster than that never reads down at all.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -7273,7 +7273,7 @@
           "label": "Stage",
           "hide": "dontHide",
           "skipUrlSync": false,
-          "query": "dev,staging,prod",
+          "query": "staging,prod",
           "options": [],
           "multi": false,
           "includeAll": false

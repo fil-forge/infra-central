@@ -3,7 +3,7 @@
 #
 # provision_image_digest is absent here on purpose: `make publish` writes it to
 # image.auto.tfvars, so iterating on the Lambda never means editing this file by
-# hand. Dev and staging use the same ECR repository.
+# hand.
 
 # The shared staging zones are delegated to Route53 in the sandbox account.
 zone_name = "staging.fil-forge.com"

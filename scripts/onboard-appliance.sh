@@ -23,14 +23,14 @@
 #
 # Run it after the appliance has provisioned its keys, so its Piri DID exists.
 # Its Ingot identity is not asked for: central derives the RFC identity
-# did:web:s3.<region>.<stage>.dev.filonecontent.com without an operator being
-# able to mistype it.
+# did:web:s3.<region>.<ingot_hostname_suffix> from the stage's terraform.tfvars
+# without an operator being able to mistype it.
 #
 # Usage:
 #   scripts/onboard-appliance.sh \
-#     --region us-east-9 \
-#     --piri-did did:web:piri-0.latest.dev.fil-forge.com \
-#     --piri-url https://piri-0.latest.dev.fil-forge.com \
+#     --region eu-central-3 \
+#     --piri-did did:web:piri-0.eu-central-3.staging.fil-forge.com \
+#     --piri-url https://piri-0.eu-central-3.staging.fil-forge.com \
 #     --piri-proof-file piri-proof.txt
 #
 # Options:

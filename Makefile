@@ -38,8 +38,7 @@ IMAGE       = $(ECR_HOST)/$(ECR_REPO)
 # comes from publishing there, not from copying staging's.
 #
 # Staging is the default for every target, and the scripts they call default to
-# it too when run directly. Dev runs frozen at its current pins until it is torn
-# down, so `make publish` refuses it; the check follows the publish rule below.
+# it too when run directly.
 STAGE       ?= staging
 ifeq ($(STAGE),prod)
 TFVARS      := terraform/envs/$(STAGE)/platform/terraform.tfvars
@@ -84,20 +83,20 @@ publish: login builder
 	    echo; \
 	    echo "Commit $(TFVARS) so the deploy workflow for $(STAGE) picks up the new image."; \
 	  else \
-	    mkdir -p $(dir $(TFVARS)); \
 	    echo "$$line" > $(TFVARS); \
 	    echo "  wrote  $(TFVARS)"; \
 	    echo; \
 	    echo "Commit $(TFVARS) so the deploy workflow for $(STAGE) picks up the new image."; \
 	  fi
 
-# Refuses to publish into dev while make reads this file, before the login and
-# builder prerequisites touch AWS or Docker. Here rather than above the rule so
-# that .DEFAULT_GOAL is set: publish is the first target, so a bare `make`
-# runs it with MAKECMDGOALS empty.
-ifeq ($(STAGE),dev)
+# Refuses to publish into a stage that has no platform root, such as a mistyped
+# one. The check runs while make reads this file, before the login and builder
+# prerequisites touch AWS or Docker. Here rather than above the rule so that
+# .DEFAULT_GOAL is set: publish is the first target, so a bare `make` runs it
+# with MAKECMDGOALS empty.
+ifeq ($(wildcard terraform/envs/$(STAGE)/platform),)
 ifneq ($(filter publish,$(or $(MAKECMDGOALS),$(.DEFAULT_GOAL))),)
-$(error make publish STAGE=dev is retired: dev is frozen until it is torn down. Publish into staging, the default)
+$(error make publish STAGE=$(STAGE): terraform/envs/$(STAGE)/platform does not exist. Publish into staging, the default, or prod)
 endif
 endif
 
@@ -116,7 +115,7 @@ login:
 # provision Lambda, so the payer key never leaves AWS.
 #
 # Amounts are overridable:
-#   make fund-payer STAGE=dev DEPOSIT=5
+#   make fund-payer STAGE=staging DEPOSIT=5
 #   make fund-payer FUND_ARGS="--rate-allowance 0.2 --force-deposit"
 FUND_ARGS ?=
 DEPOSIT   ?= 3
@@ -132,9 +131,9 @@ fund-payer:
 # token is bound to the region's address there; MINT_ARGS='--node-ip <address>'
 # binds it elsewhere.
 #
-#   make mint-appliance-credentials STAGE=dev REGION=us-east-9
-#   make mint-appliance-credentials STAGE=dev REGION=us-east-9 MINT_ARGS=--reissue-unseal-token
-#   make mint-appliance-credentials STAGE=dev REGION=us-east-9 MINT_ARGS=--reissue-backup-key
+#   make mint-appliance-credentials STAGE=staging REGION=eu-central-3
+#   make mint-appliance-credentials STAGE=staging REGION=eu-central-3 MINT_ARGS=--reissue-unseal-token
+#   make mint-appliance-credentials STAGE=staging REGION=eu-central-3 MINT_ARGS=--reissue-backup-key
 REGION     ?=
 MINT_ARGS  ?=
 
@@ -145,7 +144,7 @@ mint-appliance-credentials:
 # Keep a second copy of an appliance OpenBao's root token and recovery key in
 # central's OpenBao. The script prompts for both; neither is passed here.
 #
-#   make store-appliance-root-credentials STAGE=staging REGION=us-east-9
+#   make store-appliance-root-credentials STAGE=staging REGION=eu-central-3
 .PHONY: store-appliance-root-credentials
 store-appliance-root-credentials:
 	AWS_REGION=$(AWS_REGION) scripts/store-appliance-root-credentials.sh --stage $(STAGE) --region $(REGION)
@@ -153,9 +152,9 @@ store-appliance-root-credentials:
 # Register an appliance with sprue, hilt and the delegator, and return the
 # delegation its Ingot needs. Run it once the appliance has provisioned its keys.
 #
-#   make onboard-appliance REGION=us-east-9 \
-#     PIRI_DID=did:web:piri-0.latest.dev.fil-forge.com \
-#     PIRI_URL=https://piri-0.latest.dev.fil-forge.com \
+#   make onboard-appliance REGION=eu-central-3 \
+#     PIRI_DID=did:web:piri-0.eu-central-3.staging.fil-forge.com \
+#     PIRI_URL=https://piri-0.eu-central-3.staging.fil-forge.com \
 #     PIRI_PROOF=piri-proof.txt
 PIRI_DID      ?=
 PIRI_URL      ?=
@@ -172,14 +171,14 @@ onboard-appliance:
 # again under a different DID. Run it before re-onboarding, or the onboard phase
 # returns the delegation it issued the first time.
 #
-#   make retire-region STAGE=dev REGION=us-east-9
+#   make retire-region STAGE=staging REGION=eu-central-3
 RETIRE_ARGS ?=
 
 .PHONY: retire-region
 retire-region:
 	AWS_REGION=$(AWS_REGION) scripts/retire-region.sh --stage $(STAGE) --region $(REGION) $(RETIRE_ARGS)
 
-# Wipe the apps' state on dev or staging and keep the platform. Reset the
+# Wipe the apps' state on staging and keep the platform. Reset the
 # appliance first; docs/reset-apps.md has the whole order.
 #
 #   make reset-apps STAGE=staging
@@ -222,9 +221,9 @@ check:
 # so a raw UI export with its server-side metadata and whoever-last-saved variable
 # selections cannot land. Reads files only: no Grafana credentials, no network.
 	scripts/normalise-dashboard.sh --check terraform/envs/grafana/dashboards/*.json
-# The stage picker is alert_stages with dev in front. They live in two files
-# because the dashboards carry Grafana's own ${...} interpolation and so cannot
-# be generated, so CI compares them rather than trusting anyone to edit both.
+# The stage picker lists alert_stages. They live in two files because the
+# dashboards carry Grafana's own ${...} interpolation and so cannot be
+# generated, so CI compares them rather than trusting anyone to edit both.
 	scripts/check-stage-picker.sh
 # The rules that read absence watch the live appliances, which the grafana root
 # lists itself because metrics cannot tell a retired appliance from a dead one.

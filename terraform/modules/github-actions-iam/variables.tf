@@ -22,7 +22,7 @@ variable "state_bucket_name" {
 variable "state_key_prefixes" {
   description = "Key prefixes in the state bucket the roles may touch: one per stage the workflow deploys, plus any stageless root it also applies. Bootstrap state is deliberately excluded: it is applied by an operator from a laptop, so no CI role needs to write it."
   type        = list(string)
-  default     = ["dev"]
+  default     = ["staging"]
 }
 
 variable "name_prefix" {
@@ -32,7 +32,7 @@ variable "name_prefix" {
 }
 
 variable "allow_emptying_stage_buckets" {
-  description = "Whether the apply role may delete objects in the fc-* buckets, which destroying a bucket with force_destroy set requires. True in the non-prod account, so a CI apply can remove a dev or staging bucket and whatever it still holds. False in prod, where no bucket sets force_destroy and the role then holds no object action on an fc-* bucket."
+  description = "Whether the apply role may delete objects in the fc-* buckets, which destroying a bucket with force_destroy set requires. True in the non-prod account, so a CI apply can remove a staging bucket and whatever it still holds. False in prod, where no bucket sets force_destroy and the role then holds no object action on an fc-* bucket."
   type        = bool
   default     = false
 }

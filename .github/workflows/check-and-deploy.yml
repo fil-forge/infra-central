@@ -151,15 +151,6 @@ jobs:
             root: prod/platform
           - name: prod-apps
             root: prod/apps
-          # The dev stage is being removed, so its roots are planned as a
-          # destroy: the plan a reviewer sees is the one destroy-dev-apps and
-          # destroy-dev-platform carry out on main.
-          - name: destroy-dev-platform
-            root: dev/platform
-            destroy: true
-          - name: destroy-dev-apps
-            root: dev/apps
-            destroy: true
     defaults:
       run:
         working-directory: terraform/envs/${{ matrix.root }}
@@ -197,111 +188,7 @@ jobs:
       # A lock timeout rather than failing the moment the lock is held: the state
       # lock is an S3 object, and one left behind by a killed run is worth
       # waiting on briefly before a human gets involved.
-      - if: ${{ !matrix.destroy }}
-        run: tofu plan -input=false -lock-timeout=5m
-
-      # An empty state has nothing to plan, and the apps root cannot be
-      # evaluated once the platform outputs it reads are gone.
-      - if: ${{ matrix.destroy }}
-        run: |
-          if [[ -z "$(tofu state list)" ]]; then
-            echo "The state of ${{ matrix.root }} is empty. Nothing to destroy."
-            exit 0
-          fi
-          tofu plan -destroy -input=false -lock-timeout=5m
-
-  # The dev stage is being removed. Nothing deploys to it, and each push to
-  # main destroys what its two roots still hold. apps goes first, because it
-  # reads platform's state and its services run inside platform's network.
-  #
-  # A root whose state is empty is skipped, so the jobs keep passing after the
-  # stage is gone. The apps root cannot be evaluated by then: the platform
-  # outputs it reads no longer exist.
-  #
-  # The provision Lambda wrote the parameters under /forge-central/dev and the
-  # secrets under forge-central/dev/. They are in no state, so they survive,
-  # and the CI role may not delete them. A person deletes them by hand.
-  destroy-dev-apps:
-    if: github.event_name == 'push'
-    needs: check
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
-    defaults:
-      run:
-        working-directory: terraform/envs/dev/apps
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
-        with:
-          tofu_version: ${{ env.TOFU_VERSION }}
-          tofu_wrapper: false
-
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
-        with:
-          role-to-assume: ${{ env.APPLY_ROLE }}
-          aws-region: ${{ env.AWS_REGION }}
-          role-session-name: gha-destroy-${{ github.run_id }}
-
-      - run: mkdir -p "$TF_PLUGIN_CACHE_DIR"
-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.TF_PLUGIN_CACHE_DIR }}
-          key: tofu-providers-${{ hashFiles('terraform/envs/dev/apps/.terraform.lock.hcl') }}
-
-      - run: tofu init -input=false
-
-      # -auto-approve, and the log is the audit trail: destroy prints the whole
-      # plan to stdout before it deletes anything.
-      - run: |
-          if [[ -z "$(tofu state list)" ]]; then
-            echo "The state of dev/apps is empty. Nothing to destroy."
-            exit 0
-          fi
-          tofu destroy -auto-approve -input=false -lock-timeout=5m
-
-  destroy-dev-platform:
-    if: github.event_name == 'push'
-    needs: destroy-dev-apps
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
-    defaults:
-      run:
-        working-directory: terraform/envs/dev/platform
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
-        with:
-          tofu_version: ${{ env.TOFU_VERSION }}
-          tofu_wrapper: false
-
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
-        with:
-          role-to-assume: ${{ env.APPLY_ROLE }}
-          aws-region: ${{ env.AWS_REGION }}
-          role-session-name: gha-destroy-${{ github.run_id }}
-
-      - run: mkdir -p "$TF_PLUGIN_CACHE_DIR"
-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.TF_PLUGIN_CACHE_DIR }}
-          key: tofu-providers-${{ hashFiles('terraform/envs/dev/platform/.terraform.lock.hcl') }}
-
-      - run: tofu init -input=false
-
-      - run: |
-          if [[ -z "$(tofu state list)" ]]; then
-            echo "The state of dev/platform is empty. Nothing to destroy."
-            exit 0
-          fi
-          tofu destroy -auto-approve -input=false -lock-timeout=5m
+      - run: tofu plan -input=false -lock-timeout=5m
 
   # apply-staging-apps waits for apply-staging-platform because apps reads
   # platform's state and must not plan against outputs an in-flight platform
@@ -797,8 +684,6 @@ jobs:
     if: failure() && github.event_name == 'push'
     needs:
       - check
-      - destroy-dev-apps
-      - destroy-dev-platform
       - apply-staging-platform
       - apply-staging-apps
       - smoke-staging

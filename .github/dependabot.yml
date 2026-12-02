@@ -120,7 +120,6 @@ updates:
   # root, which is the same diff in every one of them.
   - package-ecosystem: opentofu
     directories:
-      - /terraform/envs/dev/*
       - /terraform/envs/staging/*
       - /terraform/envs/prod/*
       - /terraform/envs/bootstrap/*/*

@@ -18,7 +18,7 @@
 # in docs/appliance-onboarding.md.
 #
 # Usage:
-#   scripts/store-appliance-root-credentials.sh --region us-east-9
+#   scripts/store-appliance-root-credentials.sh --region eu-central-3
 #
 # Options:
 #   --region   appliance region label                    (required)

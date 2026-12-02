@@ -15,8 +15,8 @@
 #
 # Safe to re-run. A credential the region already holds is skipped, so running
 # this for an appliance that is already set up mints only what it lacks, and a
-# second run mints nothing. Dev takes no backups, so there the backup key is
-# reported as not applicable.
+# second run mints nothing. In a stage that takes no backups, the backup key
+# is reported as not applicable.
 #
 # After a run that failed while minting, re-run with the reissue flag the
 # failure names. The failed call may have created a credential before its
@@ -33,7 +33,7 @@
 # created on the spot. The token is bound to the region's address in that map.
 #
 # Usage:
-#   scripts/mint-appliance-credentials.sh --stage dev --region us-east-9
+#   scripts/mint-appliance-credentials.sh --stage staging --region eu-central-3
 #
 # Options:
 #   --region                appliance region label                  (required)
