@@ -117,12 +117,6 @@ module "platform" {
   # and swarf 20 each, hilt, plc and the delegator 10 each.
   openbao_max_parallel = 8
 
-  # OpenBao 2.7.3 ahead of prod, which stays on the module default until its
-  # own change. 2.7 ships the awskms seal as a plugin, downloaded from ghcr.io
-  # by each task at startup.
-  openbao_image            = "openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9"
-  openbao_kms_plugin_image = "ghcr.io/openbao/openbao-plugin-kms-aws:v0.1.1@sha256:24a0a1294385a34224848d0d6ff2c9287f9c9b0ded1de953cc539dc76ced160c"
-
   # Both invocations re-run only when their input changes, so replacing the
   # RDS instance does not run them on its own: the fresh instance would get no
   # databases and OpenBao would never be initialised. Bump both together when

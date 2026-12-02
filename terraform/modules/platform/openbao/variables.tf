@@ -12,8 +12,8 @@ variable "account_id" {
 
 variable "image" {
   description = <<-EOT
-    OpenBao image, pinned by digest. 2.6.x is the series fil-one/RFC#21
-    benchmarked.
+    OpenBao image, pinned by digest. fil-one/RFC#21 benchmarked the 2.6.x
+    series; 2.7 needs kms_plugin_image alongside it.
 
     The digest for the same reason this project's own images are deployed by
     digest: a task ECS replaces at three in the morning has to pull the bytes
@@ -23,7 +23,7 @@ variable "image" {
     silently.
   EOT
   type        = string
-  default     = "openbao/openbao:2.6.0@sha256:900bb64d0671cd1d82b693c56206f7263b582445f3a3bb6ba6e5213f524a6653"
+  default     = "openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9"
 
   validation {
     condition     = can(regex("@sha256:[0-9a-f]{64}$", var.image))
@@ -34,7 +34,7 @@ variable "image" {
 variable "kms_plugin_image" {
   description = <<-EOT
     The awskms seal plugin's OCI image, pinned by digest, for OpenBao 2.7 and
-    later. Null for 2.6, which builds the awskms seal in.
+    later. Set it to null for a 2.6 image, which builds the awskms seal in.
 
     2.7 ships the cloud KMS seals only as plugins from openbao/openbao-plugins.
     Set, it makes every task download the plugin into /tmp at startup and run
@@ -42,7 +42,7 @@ variable "kms_plugin_image" {
     default for PostgreSQL storage.
   EOT
   type        = string
-  default     = null
+  default     = "ghcr.io/openbao/openbao-plugin-kms-aws:v0.1.1@sha256:24a0a1294385a34224848d0d6ff2c9287f9c9b0ded1de953cc539dc76ced160c"
 
   validation {
     condition     = var.kms_plugin_image == null || can(regex("@sha256:[0-9a-f]{64}$", var.kms_plugin_image))
