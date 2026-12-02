@@ -201,6 +201,12 @@ same as step 2 here.
 
 ## Copying the data to the DR region
 
+This copy is for when the stage's region is unavailable, not for repairs: the services come up in
+the DR region against it, which the region-loss runbook
+([FIL-1297](https://linear.app/filecoin-foundation/issue/FIL-1297)) covers. The snapshot and the
+copy need the stage's region, so they must have run before it went down; during the outage only
+the restore runs.
+
 To get a copy of the cluster's data into the DR region (`dr_region` in
 `terraform/modules/shared/constants`), take a snapshot in the stage's region, copy it across, and
 restore the copy there as a new cluster with one member, as the commands below do. `$REGION` is the
@@ -239,11 +245,6 @@ aws rds modify-db-cluster --region $DR --db-cluster-identifier fc-prod-dr-$TS \
 The copy holds the data as it was shortly after the snapshot was requested, not at
 `SnapshotCreateTime`, which reports when the snapshot finished, minutes later. Judge what the copy
 holds by its newest data.
-
-The restored cluster is a scratch cluster like the one [step 2](#2-restore-into-a-scratch-cluster)
-creates. To repair the live database from it, go on from
-[step 3](#3-open-a-session-to-both-databases), and delete it as
-[step 6](#6-delete-the-scratch-cluster) does once the repair is done.
 
 A rehearsal on a throwaway cluster with about 5 GB of data timed it at 19 minutes from the snapshot
 to a usable cluster, and every row matched the source:
