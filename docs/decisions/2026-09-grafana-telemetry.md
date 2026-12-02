@@ -1,5 +1,10 @@
 # Logs and AWS metrics ship to Grafana Cloud from the bootstrap layer
 
+> **Update 2026-12-02:** Personal sandbox stages were removed along with the dev stage, and
+> `nonprod_stages` lists staging only. Every stage is in a committed list and has a log Firehose.
+> The platform module keeps the `enable_log_forwarding` switch, and no stage turns it off. See
+> [Continuous Deployment to Staging](https://github.com/fil-one/RFC/pull/43).
+
 Every stage's CloudWatch log groups and the AWS metrics for its ECS services, load balancer, RDS
 instance, NAT gateway and Firehoses reach the filecoinfoundation Grafana Cloud stack.
 

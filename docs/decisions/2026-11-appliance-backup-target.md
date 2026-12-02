@@ -1,5 +1,8 @@
 # Appliance backups go to a compliance-locked bucket in central
 
+> **Update 2026-12-02:** The dev stage was removed. Staging and prod remain and both take backups,
+> so the exemption for dev described below applies to no stage.
+
 Regional appliances push their Postgres WAL and base backups
 ([FIL-1599](https://linear.app/filecoin-foundation/issue/FIL-1599)) and their OpenBao raft snapshots
 ([FIL-1745](https://linear.app/filecoin-foundation/issue/FIL-1745)) off the host. [RFC 37]'s

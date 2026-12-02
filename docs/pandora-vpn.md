@@ -40,7 +40,7 @@ address. Add the site to the stage's map, keyed by its region label:
 
 ```hcl
 prod = {
-  us-east-9 = {
+  us-west-9 = {
     public_ip  = "203.0.113.7"
     private_ip = "10.21.0.2/32"
   }

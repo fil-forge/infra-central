@@ -2,7 +2,7 @@
 
 Deployment configuration for Forge central services on AWS ECS/Fargate.
 
-Six services plus their dependencies, across as many stages as you need:
+Six services plus their dependencies, in each of two stages, staging and prod:
 **sprue**, **hilt**, **swarf**, **piri-signing-service**, **delegator** and
 **plc**, each on its own public hostname. All of them are backed by a shared RDS
 Postgres instance and an OpenBao that also serves as the root of trust for
@@ -30,7 +30,7 @@ Lambda rather than on an operator's laptop.
 ## How it fits together
 
 ```
-                              ALB  (*.latest.dev.fil-forge.com in dev)
+                              ALB  (*.staging.fil-forge.com in staging)
                                   │
    ┌───────┬────────────┬─────────┼─────────┬───────────────┬───────────┐
  upload   auth       revoke      plc    delegator       signer        ssm
@@ -43,8 +43,8 @@ Lambda rather than on an operator's laptop.
 ```
 
 Regional appliances reach OpenBao at `ssm.<hostname_suffix>` to unseal at boot,
-and the Ingot on an appliance reaches plc at `plc.<hostname_suffix>`. In dev
-these end in `latest.dev.fil-forge.com`. sprue, hilt and swarf reach plc over
+and the Ingot on an appliance reaches plc at `plc.<hostname_suffix>`. In staging
+these end in `staging.fil-forge.com`. sprue, hilt and swarf reach plc over
 private DNS instead, which keeps the call inside the VPC.
 
 `piri-signing-service` is spelled `signing-service` in AWS resource names and
@@ -149,7 +149,7 @@ scripts/promote.sh            opens or refreshes the pull request promoting stag
 scripts/retire-region.sh      removes a region's Ingot identity from hilt and SSM
 scripts/store-appliance-root-credentials.sh  keeps a second copy of an appliance's root token and recovery key
 scripts/refresh-bump-prs.sh   rebuilds every open bump branch on top of main
-scripts/reset-apps.sh         wipes a dev or staging stage's app state and keeps the platform
+scripts/reset-apps.sh         wipes staging's app state and keeps the platform
 scripts/set-pin.sh            pins one service of one stage at one image digest
 scripts/smoke-test.sh         checks a deployed stage over public HTTPS
 scripts/tail-logs.sh          prints the tail of every log group a stage owns
@@ -159,7 +159,7 @@ scripts/wait-services-stable.sh  waits for a cluster's ECS services to reach ste
 docs/appliance-onboarding.md  the runbook for admitting a regional appliance
 docs/jump-host.md             the static-IP SSH jump host, and how to connect through it
 docs/observability.md         what a stage ships to Grafana and the queries that find it
-docs/reset-apps.md            the runbook for wiping a dev or staging stage's app state
+docs/reset-apps.md            the runbook for wiping staging's app state
 docs/region-loss.md           restoring prod in the DR region: KMS replicas, SSM, appliances, key admin role
 docs/decisions/               why a thing is the way it is, one file per subject
 
@@ -169,7 +169,6 @@ terraform/
   envs/                                            one directory per root module
     bootstrap/<account>/account/                   state bucket, CI roles
     bootstrap/<account>/<region>/                  the image registry, telemetry egress to Grafana, the provision Lambda's invocation trail
-    dev/platform/      dev/apps/                   applied on every push to main
     staging/platform/  staging/apps/               applied on every push to main
     prod/platform/     prod/apps/                  applied on every push to main
     jump-host/                                     static-IP SSH relay to appliances; applied by hand
@@ -187,7 +186,7 @@ AWS account without colliding:
 - `fc-<stage>-*` resources
 - `/forge-central/<stage>/*` parameters
 - RFC service identities under the stage's `hostname_suffix` (for example,
-  `upload.latest.dev.fil-forge.com` in dev)
+  `upload.staging.fil-forge.com` in staging)
 
 `fc` is short for forge-central, this repository's own deployment (as opposed to
 deployments of regional nodes). It is kept short because a target group name is
@@ -252,15 +251,11 @@ two copies to keep in step. That mirrors smelt's shared `smart-contracts.env`.
 ## DNS
 
 The public Forge domains delegate the zones used by this deployment to Route53.
-Dev stages share `dev.fil-forge.com`, staging uses `staging.fil-forge.com`, and
-production uses `fil-forge.com` directly.
+Staging uses `staging.fil-forge.com`, and production uses `fil-forge.com`
+directly.
 
 ```
 fil-forge.com DNS
-  ├── NS dev  ──►  Route53 zone dev.fil-forge.com  (non-prod account)
-  │                 ├── upload.latest.dev.fil-forge.com
-  │                 ├── ssm.latest.dev.fil-forge.com
-  │                 └── upload.<STAGE>.dev.fil-forge.com
   ├── NS staging ─► Route53 zone staging.fil-forge.com  (non-prod account)
   │                 ├── upload.staging.fil-forge.com
   │                 └── ssm.staging.fil-forge.com
@@ -269,25 +264,22 @@ fil-forge.com DNS
   └── …            one zone per public service name
 ```
 
-Adding a personal stage beneath `dev.fil-forge.com` requires no change to the
-DNS project. Shared domain roots such as staging are delegated once before a
-stage uses them.
+A non-prod domain root such as `staging.fil-forge.com` is delegated once, before
+the first stage uses it.
 
-Production carries no stage label: `upload.fil-forge.com`. Ephemeral and
-personal stages use `<STAGE>.dev.fil-forge.com`; this repository's dev stage is
-the long-lived `latest` stage, so Sprue is `upload.latest.dev.fil-forge.com`.
-The shared staging deployment is the RFC's separate
-`<service>.staging.fil-forge.com` namespace; it is not a stage label beneath
-`dev.fil-forge.com`.
+Production carries no stage label: `upload.fil-forge.com`. Staging is the RFC's
+separate `<service>.staging.fil-forge.com` namespace, so Sprue is
+`upload.staging.fil-forge.com`.
 
 Public labels are stable identities rather than implementation names: Sprue is
 `upload`, Hilt is `auth`, Swarf is `revoke`, piri-signing-service is `signer`,
 and Delegator and Indexer use `delegator` and `indexer`.
 
-Two per-stage settings follow, and this is where they diverge:
+Three per-stage settings follow:
 
-- **`zone_name`** is the delegated Route53 zone records are written into. Dev
-  stages share `dev.fil-forge.com`; staging uses `staging.fil-forge.com`.
+- **`zone_name`** is the delegated Route53 zone records are written into.
+  Staging uses `staging.fil-forge.com`, the same name as its `hostname_suffix`.
+  Prod sets none, as described below.
 - **`hostname_suffix`** is what that stage's hostnames end with, which for
   non-prod includes the stage label.
 - **`ingot_hostname_suffix`** is the corresponding suffix in the
@@ -296,7 +288,7 @@ Two per-stage settings follow, and this is where they diverge:
 
 The delegation itself lives in
 [fil-one/infrastructure](https://github.com/fil-one/infrastructure) and is added
-once per dev/staging domain root: an `aws_route53_zone` for the delegated name, plus a
+once per non-prod domain root: an `aws_route53_zone` for the delegated name, plus a
 Cloudflare `NS` record carrying that zone's four name servers.
 
 Production has no domain root to delegate, because its service names sit
@@ -322,8 +314,8 @@ cannot be one central certificate:
 
 - An ALB needs its certificate in the ALB's own region. A `us-east-1`
   certificate, which is what CloudFront requires, cannot be attached.
-- A wildcard covers exactly one label, so `*.dev.fil-forge.com` does not match
-  `upload.latest.dev.fil-forge.com`. Each stage needs its own.
+- A wildcard covers exactly one label, so `*.fil-forge.com` does not match
+  `upload.staging.fil-forge.com`. Each stage needs its own.
 
 ## What survives a destroy
 
@@ -379,9 +371,9 @@ That is usually what you want, and it is occasionally a surprise, so check befor
 assuming a rebuilt stage is fresh:
 
 ```bash
-aws ssm get-parameters-by-path --path /forge-central/dev --recursive \
+aws ssm get-parameters-by-path --path /forge-central/staging --recursive \
   --query 'Parameters[].Name' --output text
-aws secretsmanager list-secrets --filters Key=name,Values=forge-central/dev/ \
+aws secretsmanager list-secrets --filters Key=name,Values=forge-central/staging/ \
   --query 'SecretList[].Name' --output text
 ```
 
@@ -390,15 +382,15 @@ first confirmed the wallets hold no funds:
 
 ```bash
 # Check the balances first. This is not reversible.
-aws ssm get-parameter --name /forge-central/dev/signing-service/payer-key.address
-aws ssm get-parameter --name /forge-central/dev/delegator/transactor-key.address
+aws ssm get-parameter --name /forge-central/staging/signing-service/payer-key.address
+aws ssm get-parameter --name /forge-central/staging/delegator/transactor-key.address
 
-aws ssm get-parameters-by-path --path /forge-central/dev --recursive \
+aws ssm get-parameters-by-path --path /forge-central/staging --recursive \
   --query 'Parameters[].Name' --output text \
   | xargs -n 10 aws ssm delete-parameters --names
 # A secret with a DR replica cannot be deleted until the replica is removed.
 # list-secrets does not report replicas, so ask each secret.
-for name in $(aws secretsmanager list-secrets --filters Key=name,Values=forge-central/dev/ \
+for name in $(aws secretsmanager list-secrets --filters Key=name,Values=forge-central/staging/ \
   --query 'SecretList[].Name' --output text); do
   regions=$(aws secretsmanager describe-secret --secret-id "$name" \
     --query 'ReplicationStatus[].Region' --output text)
@@ -407,23 +399,23 @@ for name in $(aws secretsmanager list-secrets --filters Key=name,Values=forge-ce
       --remove-replica-regions $regions
   fi
 done
-aws secretsmanager list-secrets --filters Key=name,Values=forge-central/dev/ \
+aws secretsmanager list-secrets --filters Key=name,Values=forge-central/staging/ \
   --query 'SecretList[].Name' --output text \
   | xargs -n 1 aws secretsmanager delete-secret --force-delete-without-recovery --secret-id
 ```
 
-Appliance backups survive a destroy too. In staging and prod each region's
-backups go to `forge-nodes-backups-<stage>-<account id>`, which is locked in
+Appliance backups survive a destroy too. Each region's backups go to
+`forge-nodes-backups-<stage>-<account id>`, which is locked in
 compliance mode: S3 refuses to delete a backup, or the bucket holding it, until
 35 days after it was written, whoever asks. The bucket carries `prevent_destroy`,
 so a plan that would destroy it fails first. The writer users go with the stage,
 and with them every appliance's ability to add a backup.
 
-In staging and prod, the platform root refuses to destroy at all. Sprue's buckets
-are versioned there, and their versioning and lifecycle resources carry
-`prevent_destroy`, so the plan fails before anything is deleted. Destroying such
-a stage starts with removing that guard in `terraform/modules/platform/storage`
-and purging every object version from both buckets, since `force_destroy` is off.
+The platform root refuses to destroy at all. Sprue's buckets are versioned, and
+their versioning and lifecycle resources carry `prevent_destroy`, so the plan
+fails before anything is deleted. Destroying a stage starts with removing that
+guard in `terraform/modules/platform/storage` and purging every object version
+from both buckets, since `force_destroy` is off.
 
 ## Runbook
 
@@ -449,19 +441,18 @@ check`. CI pins 0.11.0, so that build is the one that decides a merge; an
 | -------------------------- | -------------------------------------------------------------- |
 | `bootstrap` roots          | `tofu apply` run locally, always                               |
 | provision image            | `make publish` run locally, pushed to ECR by hand              |
-| dev `platform`, `apps`     | GitHub Actions, on every push to `main`, with no approval step |
 | staging `platform`, `apps` | GitHub Actions, on every push to `main`, with no approval step |
 | prod `platform`, `apps`    | GitHub Actions, on every push to `main`, with no approval step |
 
-The dev, staging and prod stages deploy themselves after their initial bootstrap.
+The staging and prod stages deploy themselves after their initial bootstrap.
 `.github/workflows/check-and-deploy.yml` runs `make check` on every pull request
-and every push to `main`; a pull request then plans all six roots, and a push
-applies and smoke-tests all three stages. The OpenTofu version is pinned in the
+and every push to `main`; a pull request then plans all four stage roots, and a
+push applies and smoke-tests both stages. The OpenTofu version is pinned in the
 workflow rather than taken from an operator's machine.
 
 `apps` reads `platform`'s state through `terraform_remote_state`, so ordering
-matters: `apply-dev-apps` waits on `apply-dev-platform`, and the corresponding
-staging and prod jobs have the same edge. An apps job therefore never plans against
+matters: `apply-staging-apps` waits on `apply-staging-platform`, and the
+corresponding prod jobs have the same edge. An apps job therefore never plans against
 outputs an in-flight platform apply is about to change. Every root is applied
 on every push, even one that touched only one of them. An empty plan costs about
 a minute, and it means there is no path-filter list to forget to update when a
@@ -483,17 +474,17 @@ names the services it is still waiting on as it polls, and every two minutes
 prints their task counts, their deployments and their recent ECS events, so a
 long wait says whether a rollout is slow or has stopped moving.
 
-`smoke-dev`, `smoke-staging` and `smoke-prod` then call `make smoke` for their
+`smoke-staging` and `smoke-prod` then call `make smoke` for their
 stage and retry for four minutes. Steady state covers the task; a newly created
 Route53 record or listener rule in front of it can take a moment longer. The
 smoke checks need no credentials because every request goes over public HTTPS.
 See [Smoke-testing a stage](#smoke-testing-a-stage).
 
-Once `smoke-dev`, `smoke-staging` and `smoke-prod` have finished,
+Once `smoke-staging` and `smoke-prod` have finished,
 `start-node-tests` asks infra-nodes to test the nodes of every stage whose
 central smoke test passed, through `.github/workflows/start-node-tests.yml`. The
 node tests run there, in `test-nodes.yml`: a smoke test of each node, then, on
-dev and staging nodes, an end-to-end test that creates a tenant through Hilt and
+staging nodes, an end-to-end test that creates a tenant through Hilt and
 stores and reads back objects on the node, so it covers the write path through
 central that `make smoke` does not. One push starts one
 run there, which alerts from infra-nodes at most once, naming this repository's
@@ -721,6 +712,10 @@ make publish                                      # STAGE=staging, AWS_REGION=us
 make publish STAGE=<stage> AWS_REGION=us-west-2   # a further region
 ```
 
+`make publish` stops before it touches AWS or Docker when
+`terraform/envs/<stage>/platform` does not exist, so a mistyped stage publishes
+nothing.
+
 It pushes by digest and writes no tag, so the digest a stage pins is the only
 reference to the image. That is why the repository rejects tags and carries no
 expiry rule: an untagged image is indistinguishable from one a stage is running,
@@ -736,32 +731,34 @@ digest an existing stage already runs.
 
 ### Adding a stage
 
+Start from staging, the non-prod stage:
+
 ```bash
-cp -r terraform/envs/dev terraform/envs/bajtos
+cp -r terraform/envs/staging terraform/envs/<stage>
 ```
 
 Then, in the copy:
 
-1. Set the `key` in both `versions.tofu` files to `bajtos/platform.tfstate` and
-   `bajtos/apps.tfstate`, and the `key` in the apps root's
+1. Set the `key` in both `versions.tofu` files to `<stage>/platform.tfstate` and
+   `<stage>/apps.tfstate`, and the `key` in the apps root's
    `terraform_remote_state` block to match the platform one. The bucket is
-   already right: it is per account, and personal stages share the non-prod account.
-2. Change `stage = "dev"` to `"bajtos"` in `platform/main.tf`, and the `Stage`
-   default tag in both roots.
-3. In `platform/terraform.tfvars`, set `hostname_suffix` to
-   `<STAGE>.dev.fil-forge.com` and `ingot_hostname_suffix` to
-   `<STAGE>.dev.filonecontent.com`. Leave `zone_name` as `dev.fil-forge.com`:
-   the zone is already delegated and shared by every dev stage, so the DNS
-   project needs no change. Point the `chain` block at the network this stage
-   transacts against.
+   already right for a stage in the non-prod account: there is one per account.
+2. Change `stage = "staging"` to `"<stage>"` in `platform/main.tf`, and the
+   `Stage` default tag in both roots.
+3. In `platform/terraform.tfvars`, set `zone_name`, `hostname_suffix` and
+   `ingot_hostname_suffix` to domain roots delegated for the new stage. The
+   delegation lives in fil-one/infrastructure and has to exist before the first
+   apply; see [DNS](#dns). Point the `chain` block at the network this stage
+   transacts against, and empty `appliances` and `retired_appliance_regions`:
+   staging's appliances belong to staging.
 4. Add the stage to `.github/workflows/check-and-deploy.yml`: two more entries in
-   the `plan` matrix, named `bajtos-platform` and `bajtos-apps`, two more
-   apply jobs copied from dev's, with `apply-bajtos-apps` needing
-   `apply-bajtos-platform`, a smoke job for the new stage, and a diagnose job
-   copied from dev's, which names the stage whose logs it tails. Add both apply
-   jobs and the smoke job to `notify-failure`'s `needs`; a failure in a job it
-   does not name announces nothing.
-5. Add `"bajtos"` to `nonprod_stages` in
+   the `plan` matrix, named `<stage>-platform` and `<stage>-apps`, two more
+   apply jobs copied from staging's, with `apply-<stage>-apps` needing
+   `apply-<stage>-platform`, a smoke job for the new stage, and a diagnose job
+   copied from staging's, which names the stage whose logs it tails. Add both
+   apply jobs and the smoke job to `notify-failure`'s `needs`; a failure in a job
+   it does not name announces nothing.
+5. Add `"<stage>"` to `nonprod_stages` in
    `terraform/modules/shared/constants/outputs.tf` and apply both bootstrap
    roots for the account. The account root grants the CI roles state access by
    stage prefix and the regional root creates the stage's log Firehose, so a
@@ -772,9 +769,9 @@ Then, in the copy:
    platform's remote state, so its first CI plan cannot run until that state
    exists. Do not apply the apps root yet; the workflow will do that after the
    change merges.
-7. Update the branch protection rule on `main`. The new stage adds two required
-   checks, `plan-bajtos-platform` and `plan-bajtos-apps`, and a rule that does
-   not name them will merge a pull request whose stage plan failed.
+7. Update the ruleset on `main`. The new stage adds two required checks,
+   `plan-<stage>-platform` and `plan-<stage>-apps`, and a ruleset that does not
+   name them will merge a pull request whose stage plan failed.
 8. Merge. The stage's platform job reconciles the VPC, RDS, OpenBao and
    secrets, its apps job applies the six services, and its smoke job tests the
    public endpoints. Nothing in the apps root needs starting by hand.
@@ -784,7 +781,7 @@ before it can initialise it, inside a synchronous Lambda call that Lambda caps a
 15 minutes. If it times out there, re-run the job. The seed phase regenerates
 nothing that already exists, which is what protects funded wallets.
 
-Prod differs from dev inside `main.tf` rather than by being a different
+Prod differs from staging inside `main.tf` rather than by being a different
 shape: an Aurora cluster with a writer and a reader in its own subnets,
 deletion protection on, KMS keys for the cluster and for OpenBao's seal from
 the regional bootstrap, a larger OpenBao connection budget, a zone per public
@@ -794,39 +791,11 @@ in [the first prod stack decision](docs/decisions/2026-10-prod-first-stack.md),
 and staging's in [the staging environment
 decision](docs/decisions/2026-09-staging-environment.md).
 
-### A personal sandbox stage
-
-Stage names are not limited to dev and prod. Copy `envs/dev` to `envs/<you>`, give
-it its own state key in the same bucket, and apply it from your machine: no
-commit, no merge, no workflow run to wait for, which is the fastest loop for
-iterating on the provision Lambda. Leave it out of `check-and-deploy.yml`; that is what
-makes it yours.
-
-Set `enable_log_forwarding = false` in the copied `platform/main.tf`. The
-regional bootstrap root creates a log Firehose only for the stages in
-`nonprod_stages`, and a platform apply that forwards to a Firehose that does
-not exist fails creating its first subscription filter. The stage's logs stay
-in CloudWatch, where `scripts/tail-logs.sh` reads them. A sandbox that needs
-its logs in Grafana follows step 5 of [adding a stage](#adding-a-stage)
-instead, at the cost of a commit.
-
-A sandbox seeded before the identity and wallet keys moved to Secrets Manager
-fails its apps plan, because its seed result lists none of their secrets. Bump
-`seed_trigger` in its `platform/main.tf` and apply the platform root, which
-runs the current seed phase and moves the keys; a new Lambda image alone does
-not re-run it (see [forcing a provision phase to
-re-run](#forcing-a-provision-phase-to-re-run)).
-
-What it costs is everything the dev stage gets from the workflow: a plan on every
-pull request, applies that cannot disagree with `main`, and an OpenTofu and
-provider version that is the same for everyone. Use it to iterate, not to host
-anything anyone depends on.
-
 ### Onboarding a regional appliance
 
 A stage seals the appliances named in its `appliances`, and
-`make mint-appliance-credentials` issues a node's unseal credential and, in staging and
-prod, the access key it writes its backups with. The ordering across
+`make mint-appliance-credentials` issues a node's unseal credential and the
+access key it writes its backups with. The ordering across
 both repositories, how the credential is delivered to a node operator, and what
 retiring a region destroys are in
 [docs/appliance-onboarding.md](docs/appliance-onboarding.md).
@@ -837,7 +806,7 @@ The seed phase mints two secp256k1 wallets and reports their addresses. Both
 start empty, and nothing works until they hold funds:
 
 ```bash
-tofu -chdir=terraform/envs/dev/platform output wallet_addresses
+tofu -chdir=terraform/envs/staging/platform output wallet_addresses
 ```
 
 **Gas, for both wallets.** The delegator's transactor sends provider approvals.
@@ -856,7 +825,7 @@ on funds _deposited into_ the FilecoinPay contract, so a freshly faucet-funded
 wallet still fails with `InsufficientLockupFunds(..., Available=0)`.
 
 ```bash
-make fund-payer STAGE=dev
+make fund-payer STAGE=staging
 ```
 
 That runs three transactions, the same ones as smelt's
@@ -877,9 +846,9 @@ Amounts default to smelt's, which stay under the faucet's daily cap. Override
 them per run:
 
 ```bash
-make fund-payer STAGE=dev DEPOSIT=5
+make fund-payer STAGE=staging DEPOSIT=5
 make fund-payer FUND_ARGS="--rate-allowance 0.2 --lockup-allowance 5"
-scripts/fund-payer.sh --stage dev --deposit 3 --force-deposit
+scripts/fund-payer.sh --stage staging --deposit 3 --force-deposit
 ```
 
 Terraform never invokes this phase. An apply must not move money, so funding is
@@ -892,7 +861,7 @@ deposit amount. Neither is recoverable by this tooling, so both fail loudly.
 To read the balances without invoking anything:
 
 ```bash
-PAYER=$(aws ssm get-parameter --name /forge-central/dev/signing-service/payer-key.address \
+PAYER=$(aws ssm get-parameter --name /forge-central/staging/signing-service/payer-key.address \
   --query Parameter.Value --output text)
 
 cast call "$USDFC_TOKEN_ADDRESS" "balanceOf(address)(uint256)" "$PAYER" \
@@ -915,9 +884,6 @@ The stage defaults to staging. That writes the new digest into
 by hand. **Commit that file and merge it.** The stage is planned by a workflow,
 which sees only what is in version control, so a digest left on your machine is
 applied nowhere.
-
-Dev runs frozen at its current pins until it is torn down, so
-`make publish STAGE=dev` stops with an error before it builds anything.
 
 Prod is a separate account with its own ECR repository, so a staging digest
 means nothing there. Promote the Lambda to prod by publishing into the prod account:
@@ -1002,18 +968,13 @@ back, push to its branch, `bot/promote-prod`.
 [The decision record](docs/decisions/2026-10-automated-promotion.md) explains
 how it works.
 
-Dev runs frozen at its current pins until it is torn down. It is still applied
-and smoke-tested on every push to `main`, but no bump or promotion moves its
-pins.
-
 ### Confirming nothing was regenerated
 
 The most important check after any apply. Read `created_parameters` from the
-stage's platform apply job, such as `apply-dev-platform` or
-`apply-staging-platform`, or from a shell:
+stage's platform apply job, such as `apply-staging-platform`, or from a shell:
 
 ```bash
-tofu -chdir=terraform/envs/dev/platform output created_parameters
+tofu -chdir=terraform/envs/staging/platform output created_parameters
 ```
 
 Empty means every key already existed and was reused. A non-empty list after
@@ -1029,7 +990,7 @@ leaves the list empty and `service_dids` and `wallet_addresses` unchanged.
 A stage that sets `backup_replica_region` in its platform root, normally to
 `module.constants.dr_region`, keeps a replica of every identity and wallet key
 there. It must differ from the stage's own region, or the plan fails. Staging
-and prod set it; dev keeps no replicas. Pin a provision image built with
+and prod set it. Pin a provision image built with
 replication before setting it: an older image ignores the setting, and the seed
 invocation then fails the apply.
 
@@ -1059,7 +1020,7 @@ aws secretsmanager describe-secret --secret-id forge-central/prod/openbao/recove
 ### Smoke-testing a stage
 
 ```bash
-make smoke STAGE=dev
+make smoke STAGE=staging
 ```
 
 Every public service is checked over public HTTPS, needing no AWS credentials.
@@ -1078,7 +1039,7 @@ request omits the `uninitcode=200` its ALB health check passes: ECS has to keep 
 fresh task alive long enough for the provision Lambda to initialise it, but a
 stage that has finished deploying and is still uninitialised is a failure.
 
-The same command runs in CI for dev and staging after every push to `main`. See
+The same command runs in CI for staging and prod after every push to `main`. See
 [How each part is deployed](#how-each-part-is-deployed).
 
 The script reads `hostname_suffix` from the stage's
@@ -1164,7 +1125,7 @@ hilt's proof is a `base64+gzip` container, already text, and travels as it is.
 ### Rotating hilt's OpenBao credential
 
 ```bash
-aws ssm delete-parameter --name /forge-central/dev/hilt/vault-secret-id
+aws ssm delete-parameter --name /forge-central/staging/hilt/vault-secret-id
 ```
 
 Then force the vault phase to run again. There is no way to do that from a
@@ -1186,6 +1147,9 @@ Both run offline against no deployed stage, which is why `make smoke` is
 separate: it needs a stage to be up. See [Smoke-testing a
 stage](#smoke-testing-a-stage).
 
+Every merge to `main` deploys to staging. Try a change on a local
+[smelt](https://github.com/fil-forge/smelt) network before merging it.
+
 ### Dependency updates
 
 Dependabot opens the pull requests, `.github/dependabot.yml` says which and how
@@ -1193,8 +1157,8 @@ often, and
 [`auto-merge-dependabot.yml`](.github/workflows/auto-merge-dependabot.yml)
 merges the ones that are minor or patch bumps. The merge is squashed and armed
 through `fil-forge-bot`, so `main` moves only after `make check` and all required
-plans have passed. The push that lands applies both shared non-prod stages the
-same way any other merge to `main` does.
+plans have passed. The push that lands applies staging and prod the same way
+any other merge to `main` does.
 
 A major bump stays open for someone to read. So does a group whose highest
 change is a major, and so does any Dependabot branch whose first commit

@@ -1,10 +1,8 @@
 # Finding a stage's logs and metrics in Grafana
 
 Every Forge Central stage the deploy workflow applies ships its CloudWatch logs and its AWS
-service metrics to the Filecoin Foundation Grafana Cloud stack. A personal sandbox stage applied
-with `enable_log_forwarding = false` ships no logs, and its metrics arrive only because the
-account's metric stream cannot tell stages apart. This page says what arrives, under which labels, and the queries
-that find it. How the pipeline is built and why it is shaped that way is in [the telemetry
+service metrics to the Filecoin Foundation Grafana Cloud stack. This page says what arrives, under
+which labels, and the queries that find it. How the pipeline is built and why it is shaped that way is in [the telemetry
 decision](decisions/2026-09-grafana-telemetry.md).
 
 ## What ships
@@ -269,23 +267,23 @@ live here.
 One service:
 
 ```logql
-{aws_log_group="/forge-central/dev/hilt"}
+{aws_log_group="/forge-central/staging/hilt"}
 ```
 
 Everything a stage writes, services and OpenBao and the Lambda together:
 
 ```logql
-{service_name="forge-central-dev"}
+{service_name="forge-central-staging"}
 ```
 
 Only errors, across the stage:
 
 ```logql
-{service_name="forge-central-dev"} | json | level=~"(?i)error|fatal"
+{service_name="forge-central-staging"} | json | level=~"(?i)error|fatal"
 ```
 
-Everything Forge Central ships from the non-prod account, across stages (the constants module
-lists both account ids):
+Everything Forge Central ships from the non-prod account (the constants module lists both account
+ids):
 
 ```logql
 {account_id="654654381893", aws_log_group=~"/forge-central/.*"}
@@ -294,7 +292,7 @@ lists both account ids):
 The provision Lambda, which uses the AWS-defined log group format:
 
 ```logql
-{aws_log_group="/aws/lambda/fc-dev-provision"}
+{aws_log_group="/aws/lambda/fc-staging-provision"}
 ```
 
 A key the seed phase could not replicate to the DR region, or whose replica did not reach InSync
@@ -327,13 +325,13 @@ server log. Secret values and tokens are HMACed; paths, operations and the calle
 not. The log driver drops entries rather than block OpenBao when CloudWatch falls behind:
 
 ```logql
-{aws_log_group="/forge-central/dev/openbao"} | json | type=~"request|response"
+{aws_log_group="/forge-central/staging/openbao"} | json | type=~"request|response"
 ```
 
 Hilt's AppRole logins:
 
 ```logql
-{aws_log_group="/forge-central/dev/openbao"} | json | type="response" | request_path="auth/approle/login"
+{aws_log_group="/forge-central/staging/openbao"} | json | type="response" | request_path="auth/approle/login"
 ```
 
 ### Who invoked the provision Lambda
@@ -377,10 +375,9 @@ The invocation, and who made it:
 ```
 
 `detail_userIdentity_arn` names the caller. CI's apply role shows as
-`assumed-role/forge-central-ci-apply/gha-apply-prod-<run_id>` (`gha-apply-<run_id>` on dev,
-`gha-apply-staging-<run_id>` on staging), and the run id finds the workflow run. An operator shows
-as their SSO role session. `detail_sourceIPAddress` and `detail_userAgent` say where the call came
-from.
+`assumed-role/forge-central-ci-apply/gha-apply-prod-<run_id>` (`gha-apply-staging-<run_id>` on
+staging), and the run id finds the workflow run. An operator shows as their SSO role session.
+`detail_sourceIPAddress` and `detail_userAgent` say where the call came from.
 
 ### Checking the invocation trail on staging
 
@@ -438,16 +435,16 @@ CI makes, which name the function's `$LATEST` version, before prod relies on the
 
 ### Log labels
 
-| Label            | Example                   | Set by                                                                  |
-| ---------------- | ------------------------- | ----------------------------------------------------------------------- |
-| `aws_log_group`  | `/forge-central/dev/hilt` | Grafana, from the CloudWatch envelope. The one that names a service.    |
-| `service_name`   | `forge-central-dev`       | Loki, derived from `service`. One value per stage.                      |
-| `service`        | `forge-central-dev`       | The stage's Firehose.                                                   |
-| `environment`    | `dev`                     | The stage's Firehose.                                                   |
-| `account_id`     | `654654381893`            | Grafana, from the envelope.                                             |
-| `origin`, `job`  | `cloudwatch`, `cloud/aws` | Grafana. Every Firehose-delivered line carries both.                    |
-| `detected_level` | `info`                    | Loki, parsed from the line.                                             |
-| `aws_log_stream` | `hilt/hilt/3f9c…`         | Grafana. Structured metadata, so it is shown on a line but not indexed. |
+| Label            | Example                       | Set by                                                                  |
+| ---------------- | ----------------------------- | ----------------------------------------------------------------------- |
+| `aws_log_group`  | `/forge-central/staging/hilt` | Grafana, from the CloudWatch envelope. The one that names a service.    |
+| `service_name`   | `forge-central-staging`       | Loki, derived from `service`. One value per stage.                      |
+| `service`        | `forge-central-staging`       | The stage's Firehose.                                                   |
+| `environment`    | `staging`                     | The stage's Firehose.                                                   |
+| `account_id`     | `654654381893`                | Grafana, from the envelope.                                             |
+| `origin`, `job`  | `cloudwatch`, `cloud/aws`     | Grafana. Every Firehose-delivered line carries both.                    |
+| `detected_level` | `info`                        | Loki, parsed from the line.                                             |
+| `aws_log_stream` | `hilt/hilt/3f9c…`             | Grafana. Structured metadata, so it is shown on a line but not indexed. |
 
 A few lines per stage carry no `aws_log_group` and read
 `CWL CONTROL MESSAGE: Checking health of destination Firehose.` CloudWatch Logs sends one when a
@@ -473,21 +470,21 @@ CloudWatch dimensions arrive as labels prefixed `dimension_`, and every series c
 CPU across a stage's services:
 
 ```promql
-aws_ecs_cpuutilization_average{dimension_ClusterName="fc-dev"}
+aws_ecs_cpuutilization_average{dimension_ClusterName="fc-staging"}
 ```
 
-Postgres connections on each of the stage's database instances. Dev and staging run one RDS
-instance named `fc-<stage>`; prod runs an Aurora cluster whose instances are `fc-prod-1` and
+Postgres connections on each of the stage's database instances. Staging runs one RDS instance
+named `fc-staging`; prod runs an Aurora cluster whose instances are `fc-prod-1` and
 `fc-prod-2`:
 
 ```promql
-aws_rds_database_connections_average{dimension_DBInstanceIdentifier=~"fc-dev(-[0-9]+)?"}
+aws_rds_database_connections_average{dimension_DBInstanceIdentifier=~"fc-staging(-[0-9]+)?"}
 ```
 
 Server errors returned by the stage's services, per target group:
 
 ```promql
-sum by (dimension_TargetGroup) (aws_applicationelb_httpcode_target_5_xx_count_sum{dimension_LoadBalancer=~"app/fc-dev.*", dimension_AvailabilityZone="", dimension_TargetGroup!=""})
+sum by (dimension_TargetGroup) (aws_applicationelb_httpcode_target_5_xx_count_sum{dimension_LoadBalancer=~"app/fc-staging.*", dimension_AvailabilityZone="", dimension_TargetGroup!=""})
 ```
 
 Server errors per minute, per service, over a five-minute window:
@@ -495,8 +492,8 @@ Server errors per minute, per service, over a five-minute window:
 ```promql
 sum by (service) (
   label_replace(
-    sum_over_time(aws_applicationelb_httpcode_target_5_xx_count_sum{dimension_LoadBalancer=~"app/fc-dev.*", dimension_AvailabilityZone="", dimension_TargetGroup!=""}[5m]),
-    "service", "$1", "dimension_TargetGroup", "targetgroup/fc-dev-(.*)/.*"
+    sum_over_time(aws_applicationelb_httpcode_target_5_xx_count_sum{dimension_LoadBalancer=~"app/fc-staging.*", dimension_AvailabilityZone="", dimension_TargetGroup!=""}[5m]),
+    "service", "$1", "dimension_TargetGroup", "targetgroup/fc-staging-(.*)/.*"
   )
 ) / 5
 ```
@@ -510,7 +507,7 @@ count, so the query adds samples with `sum_over_time`.
 Provision Lambda errors, arriving through fil-one/infra's stream:
 
 ```promql
-aws_lambda_errors_sum{dimension_FunctionName="fc-dev-provision"}
+aws_lambda_errors_sum{dimension_FunctionName="fc-staging-provision"}
 ```
 
 The compatibility server's VPN tunnels, through this repo's stream. Each VPN connection's series
@@ -570,11 +567,11 @@ means nothing. Compare the two over a window longer than the buffer; a stream th
 requests while accepting none, window after window, is the same fault seen from the other side:
 
 ```promql
-sum_over_time(aws_firehose_incoming_put_requests_sum{dimension_DeliveryStreamName="fc-dev-logs"}[10m])
+sum_over_time(aws_firehose_incoming_put_requests_sum{dimension_DeliveryStreamName="fc-staging-logs"}[10m])
 ```
 
 ```promql
-sum_over_time(aws_firehose_delivery_to_http_endpoint_success_sum{dimension_DeliveryStreamName="fc-dev-logs"}[10m])
+sum_over_time(aws_firehose_delivery_to_http_endpoint_success_sum{dimension_DeliveryStreamName="fc-staging-logs"}[10m])
 ```
 
 A batch Grafana refuses is written to the `forge-central-firehose-backup-<account id>-<region>` bucket under
