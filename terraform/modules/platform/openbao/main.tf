@@ -18,7 +18,16 @@ locals {
   config_path = "/tmp/forge/openbao.hcl"
 
   # Where OpenBao downloads the KMS seal plugin when kms_plugin_image is set.
+  # The entrypoint creates it, as OpenBao's plugin installation guide asks.
   plugin_directory = "${dirname(local.config_path)}/plugins"
+
+  # What the entrypoint creates under /tmp before writing the config. The
+  # plugin directory is added only with a plugin, so a 2.6 stage renders the
+  # same command and keeps its task definition.
+  writable_dirs = concat(
+    [dirname(local.config_path)],
+    var.kms_plugin_image == null ? [] : [local.plugin_directory],
+  )
 
   # Where standbys forward requests to the active task, beside the API port.
   cluster_port = var.port + 1
@@ -171,7 +180,7 @@ module "service" {
   shell_command = join("\n", [
     local.task_ip_command,
     "umask 077",
-    "mkdir -p ${dirname(local.config_path)}",
+    "mkdir -p ${join(" ", local.writable_dirs)}",
     "cat > ${local.config_path} <<EOF",
     local.config,
     "EOF",

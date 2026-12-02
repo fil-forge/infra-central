@@ -319,7 +319,7 @@ old tasks. The apps apply's wait for every service in the cluster to reach stead
 out, and `notify-failure` reports the failed job in Slack. The task log names the cause:
 
 ```logql
-{aws_log_group="/forge-central/staging/openbao"} |= "Error downloading plugins"
+{aws_log_group=~"/forge-central/.+/openbao"} |= "Error downloading plugins"
 ```
 
 OpenBao's audit log, one JSON entry per request and one per response, in the same group as its
