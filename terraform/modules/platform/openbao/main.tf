@@ -58,6 +58,11 @@ locals {
 
   HCL
 
+  # Fargate gives a task no way to lock memory, so 2.6 has to be told not to
+  # try. 2.7 dropped the setting and warns about it at every start. Spliced in
+  # the same way as kms_plugin_config.
+  disable_mlock_config = var.kms_plugin_image == null ? "disable_mlock = true\n" : ""
+
   # Written by the entrypoint rather than baked into the image because the
   # connection URL carries a password, the cluster address is known only once
   # the task has an IP, and OpenBao's HCL does not interpolate environment
@@ -123,8 +128,7 @@ locals {
     # TLS with certificates OpenBao issues itself.
     api_addr      = "https://${var.hostname}"
     cluster_addr  = "https://$OPENBAO_TASK_IP:${local.cluster_port}"
-    disable_mlock = true
-    ui            = ${var.enable_ui}
+    ${local.disable_mlock_config}ui            = ${var.enable_ui}
   HCL
 
   # The task's own address, from the ECS task metadata endpoint. A task that

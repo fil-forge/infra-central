@@ -210,13 +210,13 @@ variable "enable_log_forwarding" {
 variable "openbao_image" {
   description = "OpenBao image, pinned by digest so a replacement task can never pull different bytes. The openbao module requires the digest."
   type        = string
-  default     = "openbao/openbao:2.6.0@sha256:900bb64d0671cd1d82b693c56206f7263b582445f3a3bb6ba6e5213f524a6653"
+  default     = "openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9"
 }
 
 variable "openbao_kms_plugin_image" {
   description = "The awskms seal plugin's OCI image, pinned by digest. Required with an openbao_image of 2.7 or later, which no longer builds the seal in; null for 2.6. See the openbao module's kms_plugin_image."
   type        = string
-  default     = null
+  default     = "ghcr.io/openbao/openbao-plugin-kms-aws:v0.1.1@sha256:24a0a1294385a34224848d0d6ff2c9287f9c9b0ded1de953cc539dc76ced160c"
 }
 
 variable "openbao_max_parallel" {
