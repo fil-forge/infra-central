@@ -38,8 +38,9 @@ variable "kms_plugin_image" {
 
     2.7 ships the cloud KMS seals only as plugins from openbao/openbao-plugins.
     Set, it makes every task download the plugin into /tmp at startup and run
-    it from there, and it turns standby reads off, which 2.7 enables by
-    default for PostgreSQL storage.
+    it from there. It also turns standby reads off, which 2.7 enables by
+    default for PostgreSQL storage, and leaves out disable_mlock, which 2.7
+    no longer accepts.
   EOT
   type        = string
   default     = "ghcr.io/openbao/openbao-plugin-kms-aws:v0.1.1@sha256:24a0a1294385a34224848d0d6ff2c9287f9c9b0ded1de953cc539dc76ced160c"
