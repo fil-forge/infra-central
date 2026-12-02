@@ -384,6 +384,26 @@ and the four `/s3/bucket/*` commands. Hand it to the appliance as the proof its 
 not a secret: a delegation is useless without the audience's own key. The `--proof-out` in the
 example above writes it to a file; without that flag it goes to stdout.
 
+## Changing a node's address
+
+The unseal token is bound to the address the node had when it was minted, and an apply never mints
+one. So changing the region's entry in `appliances` admits the new address at the signing service
+but leaves the node unable to renew or unseal until it gets a token for that address:
+
+1. Change the region's address in `appliances`, then merge. The signing service admits the new
+   address once the platform and then the apps root have applied, and stops admitting the old one.
+2. Mint a token bound to the new address:
+
+   ```bash
+   make mint-appliance-credentials STAGE=staging REGION=eu-central-3 MINT_ARGS=--reissue-unseal-token
+   ```
+
+3. Deliver it as in [Delivering them](#delivering-them).
+
+The node keeps its old token until step 3, and that token stops renewing once the node's traffic
+leaves from the new address. Do all three steps together, well inside the 72-hour renewal period.
+The backup key is not bound to the address, so it needs no change.
+
 ## Changing an appliance's Ingot DID
 
 When the derived Ingot DID changes, retire the region's old identity before re-onboarding:
