@@ -15,8 +15,7 @@ the CloudWatch group `/forge-central/<stage>/<service>`, which reaches Grafana a
 ```
 
 `scripts/tail-logs.sh <stage>` prints the same lines from CloudWatch. The AWS commands below need
-credentials for the stage's account: the non-prod account for dev and staging, the prod account for
-prod.
+credentials for the stage's account: the non-prod account for staging, the prod account for prod.
 
 ## Service has no healthy hosts
 
@@ -224,8 +223,8 @@ staging's writes may fail.
 Outside that window:
 
 - **At the ceiling:** raise `max_allocated_storage` in `modules/platform/database` and apply the
-  stage's platform root. The platform root does not pass it through, so the default changes for dev
-  too.
+  stage's platform root. The platform root does not pass it through, so the change is to the
+  module's default.
 - **Below the ceiling:** grow it now, then bring the platform root's `db_allocated_storage` up to
   match. RDS rejects an increase of less than 10% of the current allocation.
 

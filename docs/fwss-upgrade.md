@@ -185,15 +185,14 @@ make fund-payer STAGE=<stage> \
 
 Copy all three limits of the payer's approval for the FWSS it leaves, which FilecoinPay's
 `operatorApprovals(token, payer, operator)` returns: the rate and lockup allowances and the maximum lockup period.
-The defaults (3 USDFC lockup, 0.1 USDFC per epoch, 86,400 epochs) suit dev only, and a shorter period than the old
+The defaults (3 USDFC lockup, 0.1 USDFC per epoch, 86,400 epochs) are smelt's, and a shorter period than the old
 approval's can make new proof sets fail to lock up. The old proof sets keep their lockup, and the fund phase skips the
 deposit whenever the account's total funds exceed it, so pass `--force-deposit` when little of that total is
 available. The script prints its plan and asks before it signs.
 
 ### 4. Reset the node, then central
 
-Follow [reset-apps.md](reset-apps.md) steps 1 and 2. Dev's node has no SSH; run its reset through Systems Manager
-with `aws ssm send-command` and `scripts/host/reset-apps.sh --yes`.
+Follow [reset-apps.md](reset-apps.md) steps 1 and 2.
 
 ### 5. Point the node at it
 

@@ -12,7 +12,7 @@ it is: [decisions/2026-08-region-onboarding.md](decisions/2026-08-region-onboard
 This is a conversation, not a pipeline. Someone at Forge Central runs the two commands below and the
 node's operator runs the node; each side sends the other what it cannot produce itself. Central needs
 the node's egress address, then its Piri DID and proof. The operator needs the wrapped unseal token
-and, in staging and prod, the wrapped backup key, then the S3 delegation that comes back.
+and the wrapped backup key, then the S3 delegation that comes back.
 
 ## The order
 
@@ -34,7 +34,7 @@ Add the appliance's region label and its node's egress address to `appliances` i
 
 ```hcl
 appliances = {
-  us-east-9 = "203.0.113.7"
+  eu-central-3 = "203.0.113.7"
 }
 ```
 
@@ -45,23 +45,23 @@ bound to it, and the signing service admits only it for this node (see
 address has to be known before its region is committed.
 
 The region label is the appliance's S3 region. In a non-production stage it is a name that does not
-exist in AWS: `us-east-9` in dev, `eu-central-3` in staging. A production appliance carries a real
+exist in AWS, such as staging's `eu-central-3`. A production appliance carries a real
 AWS region name, as `prod/us-east-2` does. In every stage it has to match the node's Ingot `region:`
 config and what clients sign with, or requests fail without naming the cause.
 
-In staging and prod, add `<stage>-<region>` to `live_appliances` in
+Add `<stage>-<region>` to `live_appliances` in
 `terraform/envs/grafana/terraform.tfvars` in the same commit; `make check` fails until you do.
 "Appliance has stopped reporting" reads that list and pages for the new region from about 25
 minutes after the grafana apply until its node first reports, so bring the node up promptly or
 silence the rule for that appliance.
 
-The apply creates the transit key `appliance-unseal-us-east-9` and a policy of the same name
-granting `update` on exactly that key's encrypt and decrypt paths. In staging and prod it also
-creates the IAM user `forge-nodes-backup-<stage>-us-east-9`, which can write under `us-east-9/` in
-the stage's backup bucket. Confirm the key:
+The apply creates the transit key `appliance-unseal-eu-central-3` and a policy of the same name
+granting `update` on exactly that key's encrypt and decrypt paths. It also creates the IAM user
+`forge-nodes-backup-<stage>-eu-central-3`, which can write under `eu-central-3/` in the stage's
+backup bucket. Confirm the key:
 
 ```bash
-tofu -chdir=terraform/envs/dev/platform output appliance_keys
+tofu -chdir=terraform/envs/staging/platform output appliance_keys
 ```
 
 That list is reconciled against the committed one on every apply. A key in OpenBao that no list
@@ -77,8 +77,8 @@ hostname:
 https://plc.<hostname suffix>
 ```
 
-So `https://plc.latest.dev.fil-forge.com` in dev. The name follows from the stage, and
-`tofu -chdir=terraform/envs/dev/apps output service_urls` prints it alongside the rest. The route
+So `https://plc.staging.fil-forge.com` in staging. The name follows from the stage, and
+`tofu -chdir=terraform/envs/staging/apps output service_urls` prints it alongside the rest. The route
 carries no authentication, because a `did:plc` operation is signed by the DID's own rotation key:
 anyone can create a DID there, and nobody but the holder can move one.
 
@@ -91,14 +91,14 @@ The unseal token is bound to the region's address in `appliances`, which the scr
 committed `terraform.tfvars`, so this waits until the region is merged.
 
 ```bash
-make mint-appliance-credentials STAGE=dev REGION=us-east-9
+make mint-appliance-credentials STAGE=staging REGION=eu-central-3
 ```
 
 `MINT_ARGS='--node-ip <address>'` or `MINT_ARGS='--node-cidr <cidr>'` binds the token elsewhere,
 which no stage needs today.
 
-The script mints two credentials: the unseal token, and in staging and prod the access key the node
-writes its backups with. It reads first and prints what it would do for each, as `make fund-payer`
+The script mints two credentials: the unseal token, and the access key the node writes its backups
+with. It reads first and prints what it would do for each, as `make fund-payer`
 does, and mints after you confirm. What it prints at the end is a **wrapping token** per credential
 it minted:
 
@@ -116,8 +116,7 @@ Each credential stays inside central OpenBao until the node claims it, so neithe
 unseal token only the accessor is stored, at
 `/forge-central/<stage>/appliance/<region>/unseal-token.accessor`, which is enough to revoke the
 token later and not enough to use it. For the backup key only IAM holds it, and the script prints
-its ID with the bucket, key prefix and AWS region for your record. In dev, which takes no backups, the
-script reports the backup key as not applicable.
+its ID with the bucket, key prefix and AWS region for your record.
 
 The script is safe to re-run. It skips a credential the region already holds and mints only what is
 missing, so it is also how an appliance that predates the backup key gets one: a plain run skips
@@ -154,7 +153,7 @@ A region that already holds a credential is skipped, because two standing creden
 is a state nothing can reason about. If the unseal token was never delivered, or leaked:
 
 ```bash
-make mint-appliance-credentials STAGE=dev REGION=us-east-9 MINT_ARGS=--reissue-unseal-token
+make mint-appliance-credentials STAGE=staging REGION=eu-central-3 MINT_ARGS=--reissue-unseal-token
 ```
 
 That mints a replacement and then revokes the old token. A node still using it stops being able to
@@ -194,7 +193,7 @@ restore from a snapshot older than their 72-hour period, or after a rebuild. The
 a new root token is generated. Both go in 1Password, and a second copy goes in central's OpenBao:
 
 ```bash
-make store-appliance-root-credentials STAGE=staging REGION=us-east-9
+make store-appliance-root-credentials STAGE=staging REGION=eu-central-3
 ```
 
 The script reports whether central already holds a copy, asks for both values at a prompt that does
@@ -240,8 +239,8 @@ about a minute:
 
 ## What the node does with the backup key
 
-Staging and prod keep each appliance's backups in `forge-nodes-backups-<stage>-<account id>`, under
-the region's own key prefix. Why it is built this way is in
+Each stage keeps its appliances' backups in `forge-nodes-backups-<stage>-<account id>`, under
+each region's own key prefix. Why it is built this way is in
 [decisions/2026-11-appliance-backup-target.md](decisions/2026-11-appliance-backup-target.md). The
 node's backup jobs ([FIL-1599](https://linear.app/filecoin-foundation/issue/FIL-1599) for Postgres,
 [FIL-1745](https://linear.app/filecoin-foundation/issue/FIL-1745) for OpenBao) depend on the
@@ -300,9 +299,9 @@ Run this once the appliance has provisioned its keys, so its Piri DID exists. It
 appliance signed with its own Piri key, which central never holds.
 
 ```bash
-make onboard-appliance STAGE=dev REGION=us-east-9 \
-  PIRI_DID=did:web:piri-0.latest.dev.fil-forge.com \
-  PIRI_URL=https://piri-0.latest.dev.fil-forge.com \
+make onboard-appliance STAGE=staging REGION=eu-central-3 \
+  PIRI_DID=did:web:piri-0.eu-central-3.staging.fil-forge.com \
+  PIRI_URL=https://piri-0.eu-central-3.staging.fil-forge.com \
   PIRI_PROOF=piri-proof.txt \
   ONBOARD_ARGS="--proof-out ingot-proof.txt"
 ```
@@ -310,7 +309,7 @@ make onboard-appliance STAGE=dev REGION=us-east-9 \
 The Ingot identity is not asked for. Central derives the RFC identity
 `did:web:s3.<REGION>.<ingot_hostname_suffix>` from the region being onboarded
 and the stage configuration. For the example above it is
-`did:web:s3.us-east-9.latest.dev.filonecontent.com`. The node operator therefore
+`did:web:s3.eu-central-3.staging.filonecontent.com`. The node operator therefore
 has nothing to send or mistype, and multiple regions in one stage receive
 distinct identities. The appliance can rotate its key afterwards because its
 DID document publishes the current one without changing the DID.
@@ -409,7 +408,7 @@ The backup key is not bound to the address, so it needs no change.
 When the derived Ingot DID changes, retire the region's old identity before re-onboarding:
 
 ```bash
-make retire-region STAGE=dev REGION=us-east-9
+make retire-region STAGE=staging REGION=eu-central-3
 ```
 
 It deletes hilt's provider row for the region, the buckets that region served, the delegations
@@ -454,12 +453,12 @@ same commit, and merge:
 
 ```hcl
 appliances                = {}
-retired_appliance_regions = ["us-east-9"]
+retired_appliance_regions = ["pilot-mad", "eu-central-3"]
 ```
 
 The plan refuses a label that is in both.
 
-In staging and prod, remove `<stage>-<region>` from `live_appliances` in
+Remove `<stage>-<region>` from `live_appliances` in
 `terraform/envs/grafana/terraform.tfvars` in the same commit; `make check` fails until you do.
 Metrics cannot tell a retired appliance from a dead one, since both stop reporting, so that list is
 what keeps "Appliance has stopped reporting" from paging when the retired node goes dark.
@@ -469,7 +468,7 @@ central's copy of its root credentials and destroys its transit key. Delete the 
 and recovery key from 1Password yourself. **This is not reversible.** The node behind that key can never unseal
 again, and everything on its disks stays encrypted with a key that no longer exists.
 
-In staging and prod the same apply deletes the region's backup writer user and its access key, so
+The same apply deletes the region's backup writer user and its access key, so
 the node stops writing backups within seconds, even while it keeps running. The backups it already
 wrote stay locked and expire on schedule, 36 days after each was written; nothing can remove them
 sooner.

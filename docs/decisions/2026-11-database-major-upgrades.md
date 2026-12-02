@@ -1,5 +1,11 @@
 # Central's databases take major PostgreSQL upgrades in place
 
+> **Update 2026-12-02:** The dev stage was removed, and staging is where a major upgrade is
+> rehearsed. Staging keeps `db_allow_major_version_upgrade` and `db_apply_immediately` on, as dev
+> did, so "The inputs after the upgrade" no longer holds for staging. Prod is unchanged and turns
+> both on only in the pull request that upgrades it. See [Continuous Deployment to
+> Staging](https://github.com/fil-one/RFC/pull/43).
+
 Each stage's own database moves to a new PostgreSQL major version through an in-place upgrade that
 Terraform applies: the RDS instances in dev and staging, and the Aurora cluster in prod. A stage
 allows the upgrade with `db_allow_major_version_upgrade` in its platform root, which also has the
