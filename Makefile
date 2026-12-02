@@ -83,12 +83,22 @@ publish: login builder
 	    echo; \
 	    echo "Commit $(TFVARS) so the deploy workflow for $(STAGE) picks up the new image."; \
 	  else \
-	    mkdir -p $(dir $(TFVARS)); \
 	    echo "$$line" > $(TFVARS); \
 	    echo "  wrote  $(TFVARS)"; \
 	    echo; \
 	    echo "Commit $(TFVARS) so the deploy workflow for $(STAGE) picks up the new image."; \
 	  fi
+
+# Refuses to publish into a stage that has no platform root, such as a mistyped
+# one. The check runs while make reads this file, before the login and builder
+# prerequisites touch AWS or Docker. Here rather than above the rule so that
+# .DEFAULT_GOAL is set: publish is the first target, so a bare `make` runs it
+# with MAKECMDGOALS empty.
+ifeq ($(wildcard terraform/envs/$(STAGE)/platform),)
+ifneq ($(filter publish,$(or $(MAKECMDGOALS),$(.DEFAULT_GOAL))),)
+$(error make publish STAGE=$(STAGE): terraform/envs/$(STAGE)/platform does not exist. Publish into staging, the default, or prod)
+endif
+endif
 
 .PHONY: builder
 builder:
