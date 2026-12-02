@@ -45,9 +45,11 @@ those.
 ## 2. Restore into a scratch cluster
 
 Restore the cluster to T under a scratch name, give it one member, and give it a managed master
-secret. Nothing points at it, and the services keep running on the live cluster throughout.
+secret. Nothing points at it, and the services keep running on the live cluster throughout. `TS`
+names the scratch cluster; step 6 deletes it by the same name, so note its value.
 
 ```bash
+TS="$(date -u +%Y%m%d%H%M)"
 key="$(aws kms describe-key --key-id alias/fc-prod-aurora --query KeyMetadata.Arn --output text)"
 sg="$(aws ec2 describe-security-groups --filters Name=group-name,Values=fc-prod-database \
   --query 'SecurityGroups[0].GroupId' --output text)"
@@ -152,23 +154,27 @@ aws rds delete-db-cluster --db-cluster-identifier fc-prod-scratch-$TS --skip-fin
 Staging runs one RDS instance, `fc-staging`. Steps 4 and 5 are the same with `staging` in place
 of `prod`.
 
-In step 1, read the window from the instance:
+In step 1, read the window from the instance's automated backups:
+
+```bash
+aws rds describe-db-instance-automated-backups --db-instance-identifier fc-staging \
+  --query 'DBInstanceAutomatedBackups[0].RestoreWindow.[EarliestTime,LatestTime]'
+```
+
+In step 2, restore under a scratch name with the live instance's class and parameter group, which
+`describe-db-instances` shows:
 
 ```bash
 aws rds describe-db-instances --db-instance-identifier fc-staging \
-  --query 'DBInstances[0].[LatestRestorableTime,DBInstanceClass,DBParameterGroups[0].DBParameterGroupName]'
-```
-
-In step 2, restore under a scratch name with the live instance's class and parameter group:
-
-```bash
+  --query 'DBInstances[0].[DBInstanceClass,DBParameterGroups[0].DBParameterGroupName]'
+TS="$(date -u +%Y%m%d%H%M)"
 aws rds restore-db-instance-to-point-in-time \
   --source-db-instance-identifier fc-staging \
   --target-db-instance-identifier fc-staging-scratch-$TS \
   --restore-time $T \
   --db-instance-class <class> --db-subnet-group-name fc-staging \
   --vpc-security-group-ids <fc-staging-database> --db-parameter-group-name <group> \
-  --no-multi-az --no-publicly-accessible --storage-type gp3
+  --no-multi-az --no-publicly-accessible
 aws rds modify-db-instance --db-instance-identifier fc-staging-scratch-$TS \
   --manage-master-user-password --apply-immediately
 ```
@@ -204,6 +210,7 @@ under the DR region's replica of `alias/fc-prod-aurora`, which
 The restore needs a DB subnet group and a security group in the DR region.
 
 ```bash
+TS="$(date -u +%Y%m%d%H%M)"
 aws rds create-db-cluster-snapshot --region $REGION \
   --db-cluster-identifier fc-prod --db-cluster-snapshot-identifier fc-prod-dr-$TS
 aws rds wait db-cluster-snapshot-available --region $REGION \
