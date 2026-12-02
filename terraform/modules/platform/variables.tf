@@ -178,9 +178,15 @@ variable "pitr_window_days" {
 }
 
 variable "protect_stateful_resources" {
-  description = "Deletion protection on the database and the ALB, versioning on Sprue's buckets, and a final snapshot on destroy. Losing the database means losing OpenBao's storage and with it every appliance's ability to unseal."
+  description = "Deletion protection on the database and the ALB, a final snapshot on destroy, buckets that refuse to be destroyed while they hold objects, and, unless sprue_bucket_versioning says otherwise, versioning on Sprue's buckets. Losing the database means losing OpenBao's storage and with it every appliance's ability to unseal."
   type        = bool
   default     = true
+}
+
+variable "sprue_bucket_versioning" {
+  description = "Versioning on Sprue's buckets, which keeps previous object versions for pitr_window_days. Null follows protect_stateful_resources. Set it to true on a stage that can be rebuilt and still restores its buckets to the point in time its database is restored to."
+  type        = bool
+  default     = null
 }
 
 variable "az_count" {

@@ -100,19 +100,25 @@ module "platform" {
 
   # Staging keeps one database instance, while giving the shared Postgres and
   # OpenBao workload twice dev's memory and connection budget. RDS takes the
-  # major version and applies minors on its own. db_allow_major_version_upgrade
-  # and db_apply_immediately stay off here, as in prod: a major upgrade turns
-  # both on in the pull request that changes db_engine_version; see
+  # major version and applies minors on its own. Staging is where a major
+  # upgrade is rehearsed, so it keeps major upgrades allowed and applies every
+  # database change at once; see
   # docs/decisions/2026-11-database-major-upgrades.md.
-  db_engine_version    = "18"
-  db_instance_class    = "db.t4g.small"
-  db_allocated_storage = 20
-  db_multi_az          = false
-  pitr_window_days     = 7
+  db_engine_version              = "18"
+  db_allow_major_version_upgrade = true
+  db_apply_immediately           = true
+  db_instance_class              = "db.t4g.small"
+  db_allocated_storage           = 20
+  db_multi_az                    = false
+  pitr_window_days               = 7
 
-  # Staging holds the root of trust for an appliance. Protect its RDS instance
-  # and ALB from deletion, and retain a final database snapshot.
-  protect_stateful_resources = true
+  # Staging holds test data only and has to be rebuildable for a network
+  # reset, so its RDS instance and ALB can be deleted, no final snapshot is
+  # taken and its buckets are emptied on destroy. Its backups stay: the
+  # database keeps its recovery window, and Sprue's buckets stay versioned so
+  # they can be read as of any point the database is restored to.
+  protect_stateful_resources = false
+  sprue_bucket_versioning    = true
 
   # A db.t4g.small allows roughly 225 connections. OpenBao takes up to 16 per
   # task, 48 across its three, leaving ample headroom for the application

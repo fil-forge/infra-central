@@ -167,7 +167,7 @@ module "storage" {
 
   stage            = var.stage
   force_destroy    = !var.protect_stateful_resources
-  versioning       = var.protect_stateful_resources
+  versioning       = coalesce(var.sprue_bucket_versioning, var.protect_stateful_resources)
   pitr_window_days = var.pitr_window_days
 }
 

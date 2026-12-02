@@ -20,10 +20,10 @@ resource "aws_s3_bucket" "this" {
 
   bucket = "${local.name}-${each.key}-${data.aws_caller_identity.current.account_id}"
 
-  # A stage meant to be thrown away empties its buckets on destroy rather than
+  # A stage that can be rebuilt empties its buckets on destroy rather than
   # failing the apply and leaving them behind for someone to purge by hand.
-  # Staging and prod keep it off, so destroying either means purging every
-  # object version first.
+  # Prod keeps it off, so destroying it means purging every object version
+  # first.
   force_destroy = var.force_destroy
 
   tags = { Name = "${local.name}-${each.key}" }
