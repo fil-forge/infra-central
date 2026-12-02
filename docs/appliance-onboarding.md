@@ -291,8 +291,8 @@ its node once the platform and then the apps root have applied; there is no sepa
 
 Any other address gets a `403` from the load balancer saying the host does not accept requests from
 it, so a Piri that fails to sign with that error is calling from an address other than its entry in
-`appliances`. The service takes up to 27 distinct addresses, the most its listener priorities hold,
-and a stage with no appliances gives it no public route.
+`appliances`. The service takes up to 100 distinct addresses, and a stage with no appliances gives
+it no public route.
 
 ## Registering the node
 

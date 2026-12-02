@@ -230,9 +230,12 @@ check:
 # lists itself because metrics cannot tell a retired appliance from a dead one.
 # CI compares the list with the keys of the stages' appliances.
 	scripts/check-appliance-regions.sh
-# The appliances map's validations, planned against a mock AWS.
-	tofu -chdir=terraform/modules/platform init -backend=false -input=false >/dev/null
-	tofu -chdir=terraform/modules/platform test
+# Each module's tofu tests, planned against a mock AWS: the appliances map's
+# validations and the signing service's address limit and listener priorities.
+	set -euo pipefail; for module in platform apps shared/ecs-service; do \
+		tofu -chdir=terraform/modules/$$module init -backend=false -input=false >/dev/null; \
+		tofu -chdir=terraform/modules/$$module test; \
+	done
 # The stale-snapshot rule watches the alert_stages that take appliance backups,
 # which the grafana root lists itself because it cannot read the platform roots
 # that decide it. CI compares the two.

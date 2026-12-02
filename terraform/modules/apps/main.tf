@@ -448,7 +448,7 @@ module "signing_service" {
   allowed_source_cidrs = local.signer_routed ? local.signer_cidrs : null
   listener_arn         = var.listener_arn
   listener_priority    = 150
-  refusal_priority     = 159
+  refusal_priority     = 199
   route53_zone_id      = local.zone_id[local.host["signing-service"]]
   alb_dns_name         = var.alb_dns_name
   alb_zone_id          = var.alb_zone_id
@@ -498,7 +498,7 @@ module "plc" {
   # here and nobody but the holder can move one. This is what plc.directory does.
   hostname          = local.plc_host
   listener_arn      = var.listener_arn
-  listener_priority = 160
+  listener_priority = 200
   route53_zone_id   = local.zone_id[local.plc_host]
   alb_dns_name      = var.alb_dns_name
   alb_zone_id       = var.alb_zone_id
