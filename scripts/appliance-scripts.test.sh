@@ -80,6 +80,13 @@ status=0
 out="$(PATH="$tree/bin:$PATH" "$tree/scripts/mint-appliance-credentials.sh" --stage any-stage --region any-region --node-cidr 192.0.2.0/29 --yes 2>&1)" || status=$?
 expect "mint binds to --node-cidr over the map" 1 "$status" "$out" "Bound to: 192.0.2.0/29"
 
+# mint: a reissue after an address change binds the new token to the map's address.
+tree="$(new_tree)"
+platform_tfvars "$tree" any-stage "$two_appliances"
+status=0
+PATH="$tree/bin:$PATH" "$tree/scripts/mint-appliance-credentials.sh" --stage any-stage --region other-region --reissue-unseal-token --yes >/dev/null 2>&1 || status=$?
+expect "mint asks the Lambda to reissue the unseal token for the map's address" 1 "$status" "$(cat "$tree/bin/aws-calls")" '"reissue":true,"node_cidr":"198.51.100.9/32"'
+
 # check-appliance-regions: live_appliances matches every stage's map keys.
 tree="$(new_tree)"
 platform_tfvars "$tree" any-stage "$two_appliances"

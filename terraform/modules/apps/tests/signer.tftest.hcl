@@ -89,3 +89,21 @@ run "rejects_a_101st_distinct_appliance_address" {
 
   expect_failures = [var.signer_allowed_sources]
 }
+
+run "admits_only_the_current_address_of_a_region_whose_address_changed" {
+  command = plan
+
+  plan_options {
+    target = [module.signing_service]
+  }
+
+  variables {
+    # The region's entry after its address moved; nothing else names the old one.
+    signer_allowed_sources = { any-region = "198.51.100.9" }
+  }
+
+  assert {
+    condition     = local.signer_cidrs == ["198.51.100.9/32"]
+    error_message = "The signing service should admit the region's current address and nothing else."
+  }
+}

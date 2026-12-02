@@ -60,3 +60,26 @@ run "rejects_more_forwarding_rules_than_fit_below_the_refusal" {
 
   expect_failures = [aws_lb_listener_rule.refuse]
 }
+
+run "admits_exactly_the_given_addresses" {
+  command = plan
+
+  plan_options {
+    target = [aws_lb_listener_rule.this, aws_lb_listener_rule.refuse]
+  }
+
+  variables {
+    allowed_source_cidrs = ["192.0.2.1/32", "192.0.2.2/32", "192.0.2.3/32", "192.0.2.4/32"]
+    listener_priority    = 150
+    refusal_priority     = 159
+  }
+
+  assert {
+    condition = toset(flatten([
+      for rule in aws_lb_listener_rule.this : [
+        for condition in rule.condition : condition.source_ip[0].values if length(condition.source_ip) > 0
+      ]
+    ])) == toset(["192.0.2.1/32", "192.0.2.2/32", "192.0.2.3/32", "192.0.2.4/32"])
+    error_message = "The forwarding rules should admit every given address and no other."
+  }
+}

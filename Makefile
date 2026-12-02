@@ -230,9 +230,9 @@ check:
 # lists itself because metrics cannot tell a retired appliance from a dead one.
 # CI compares the list with the keys of the stages' appliances.
 	scripts/check-appliance-regions.sh
-# Each module's tofu tests, planned against a mock AWS: the appliances map's
-# validations and the signing service's address limit and listener priorities.
-	set -euo pipefail; for module in platform apps shared/ecs-service; do \
+# Each module's tofu tests, planned against a mock AWS: the appliances map, the
+# signing service's admitted addresses, and the backup writer's policy.
+	set -euo pipefail; for module in platform platform/appliance-backups apps shared/ecs-service; do \
 		tofu -chdir=terraform/modules/$$module init -backend=false -input=false >/dev/null; \
 		tofu -chdir=terraform/modules/$$module test; \
 	done

@@ -3,6 +3,39 @@
 # the module would reject. A target leaves out the validations of variables it
 # does not read, so it has to be one that reads appliances.
 mock_provider "aws" {
+  mock_data "aws_region" {
+    defaults = { region = "us-east-2", name = "us-east-2" }
+  }
+  mock_data "aws_availability_zones" {
+    defaults = { names = ["us-east-2a", "us-east-2b", "us-east-2c"] }
+  }
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::000000000000:role/any" }
+  }
+  mock_resource "aws_lb" {
+    defaults = { arn = "arn:aws:elasticloadbalancing:us-east-2:000000000000:loadbalancer/app/any/0" }
+  }
+  mock_resource "aws_acm_certificate" {
+    defaults = { arn = "arn:aws:acm:us-east-2:000000000000:certificate/any" }
+  }
+  mock_resource "aws_db_instance" {
+    defaults = { master_user_secret = [{ kms_key_id = "any-key", secret_arn = "arn:aws:secretsmanager:us-east-2:000000000000:secret:any", secret_status = "active" }] }
+  }
+  mock_resource "aws_lb_listener" {
+    defaults = { arn = "arn:aws:elasticloadbalancing:us-east-2:000000000000:listener/app/any/0/0" }
+  }
+  mock_resource "aws_lb_target_group" {
+    defaults = { arn = "arn:aws:elasticloadbalancing:us-east-2:000000000000:targetgroup/any/0" }
+  }
+  mock_resource "aws_lambda_invocation" {
+    defaults = { result = "{}" }
+  }
+  mock_resource "aws_service_discovery_service" {
+    defaults = { arn = "arn:aws:servicediscovery:us-east-2:000000000000:service/srv-any" }
+  }
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "000000000000" }
+  }
   mock_data "aws_iam_policy_document" {
     defaults = { json = "{}" }
   }
@@ -85,4 +118,24 @@ run "rejects_an_appliance_whose_region_is_also_retired" {
   }
 
   expect_failures = [var.appliances]
+}
+
+run "leaves_the_vault_phase_input_free_of_appliance_addresses" {
+  command = plan
+
+  plan_options {
+    target = [aws_lambda_invocation.vault]
+  }
+
+  variables {
+    appliances            = { any-region = "203.0.113.7" }
+    enable_log_forwarding = false
+  }
+
+  # An address change must not re-invoke the vault phase, which never mints a
+  # token anyway; reissuing one is the operator's step.
+  assert {
+    condition     = !strcontains(aws_lambda_invocation.vault.input, "203.0.113.7")
+    error_message = "The vault phase input should name the appliance regions and not their addresses."
+  }
 }
