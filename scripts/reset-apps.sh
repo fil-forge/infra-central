@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Wipe the app state central holds for a dev or staging stage, and keep the
+# Wipe the app state central holds for the staging stage, and keep the
 # platform: the RDS instance and its roles, OpenBao, every identity and wallet.
 # The prod stage is refused unless --production is given, for a production
 # stage that holds nothing worth keeping.
@@ -40,11 +40,11 @@
 # purge without touching anything else.
 #
 # Usage:
-#   scripts/reset-apps.sh --stage dev
-#   scripts/reset-apps.sh --stage dev --purge-agent-messages-before 2026-11-13T09:41:07Z
+#   scripts/reset-apps.sh --stage staging
+#   scripts/reset-apps.sh --stage staging --purge-agent-messages-before 2026-11-13T09:41:07Z
 #
 # Options:
-#   --stage    stage to reset, dev or staging             (default: staging)
+#   --stage    stage to reset                             (default: staging)
 #   --yes      skip the interactive prompt
 #   --production
 #              allow --stage prod; the prompt is always shown there, so --yes
@@ -76,7 +76,7 @@ done
 # The Lambda refuses other stages too. Checking here as well fails before the
 # script scales anything down.
 case "$STAGE" in
-  dev|staging)
+  staging)
     [ "$ALLOW_PRODUCTION" != true ] \
       || { echo "ERROR: --production is for --stage prod, not '$STAGE'" >&2; exit 2; }
     ;;
@@ -86,7 +86,7 @@ case "$STAGE" in
     [ "$ASSUME_YES" != true ] \
       || { echo "ERROR: --yes is refused with --production; the prompt is always shown for prod" >&2; exit 2; }
     ;;
-  *) echo "ERROR: refusing to reset stage '$STAGE'; only dev, staging and prod can be reset" >&2; exit 2 ;;
+  *) echo "ERROR: refusing to reset stage '$STAGE'; only staging and prod can be reset" >&2; exit 2 ;;
 esac
 
 # What a printed rerun command needs besides the stage.
@@ -170,7 +170,7 @@ wait_stable() {
 # marker last modified before <cutoff>, a page of up to 1000 at a time, and keep
 # the newer ones. Staging's buckets are versioned, and aws s3 rm would only
 # stack delete markers on top of the old versions. An unversioned bucket lists
-# each object once, with version ID "null", so the same call covers dev.
+# each object once, with version ID "null", so the same call covers one.
 # A bucket with a long history takes minutes, so a line after each page shows
 # the running total.
 #

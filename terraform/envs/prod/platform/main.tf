@@ -1,6 +1,6 @@
 # Prod platform.
 #
-# Differs from dev in the ways that matter: the database is an Aurora cluster
+# Differs from staging in the ways that matter: the database is an Aurora cluster
 # with a writer and a reader, protected from deletion, OpenBao gets a larger
 # connection budget, every public hostname is a Route53 zone of its own, and the
 # provision image digest is pinned in terraform.tfvars, published to this
@@ -112,8 +112,8 @@ module "platform" {
   # asks of the appliance backup target.
   appliance_backups = { retention_days = 35 }
 
-  # Three availability zones with a NAT gateway in each, where dev accepts two
-  # and a single shared gateway. Appliances depend on this stage being
+  # Three availability zones with a NAT gateway in each, where staging accepts
+  # two and a single shared gateway. Appliances depend on this stage being
   # reachable, so losing a zone must not cost it egress.
   #
   # az_count is fixed when the stage is created. Changing it later renumbers
@@ -168,7 +168,7 @@ module "platform" {
   container_insights = true
 
   # Two static addresses an appliance operator can allowlist once, and an edge
-  # that takes a flood before the load balancer does. Dev has neither need.
+  # that takes a flood before the load balancer does.
   enable_global_accelerator = true
 
   # Keep a replica of every identity and wallet key in the DR region. The

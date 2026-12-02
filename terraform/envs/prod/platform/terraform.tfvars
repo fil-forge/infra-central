@@ -11,7 +11,7 @@ ingot_hostname_suffix = "filonecontent.com"
 # deploy. `make publish STAGE=prod` prints the line to paste here.
 provision_image_digest = "sha256:4cdc766712c069e47770e212e231c3f3330024fd0a5cba2329d28e6d6c2a4f4c"
 
-# Calibration testnet, with the proxy addresses dev and staging use, for the
+# Calibration testnet, with the proxy addresses staging uses, for the
 # first prod stack's test run. Prod moves to mainnet with the Forge contracts
 # from FIL-1277; see docs/decisions/2026-10-prod-first-stack.md.
 #

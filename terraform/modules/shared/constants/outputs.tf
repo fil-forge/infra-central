@@ -40,7 +40,7 @@ output "public_hostname_labels" {
 # cannot read a module output; that copy is the one to keep in step by hand.
 output "nonprod_stages" {
   description = "Stages deployed into the non-prod account."
-  value       = ["dev", "staging"]
+  value       = ["staging"]
 }
 
 output "prod_stages" {
@@ -82,7 +82,6 @@ output "prod_kms_key_admin_role_name" {
 output "pandora_sites" {
   description = "Compatibility server appliances by stage, then by region label."
   value = {
-    dev     = {}
     staging = {}
     prod = {
       # Bare metal on IST-1.

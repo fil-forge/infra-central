@@ -15,10 +15,10 @@ type config struct {
 	Region string
 
 	// HostnameSuffix builds the did:web identities the proofs are addressed
-	// to, e.g. dev.fil.one.
+	// to, e.g. staging.fil-forge.com.
 	HostnameSuffix string
 	// IngotHostnameSuffix builds region-qualified Ingot identities, e.g.
-	// latest.dev.filonecontent.com.
+	// staging.filonecontent.com.
 	IngotHostnameSuffix string
 
 	DBHost          string

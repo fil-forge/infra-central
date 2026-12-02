@@ -65,7 +65,7 @@ locals {
   plc_directory = "http://plc.${var.namespace_name}:3000"
   plc_host      = "${module.constants.public_hostname_labels.plc}.${var.hostname_suffix}"
 
-  # Dev and staging write every record into one shared zone. Each of prod's
+  # Staging writes every record into one shared zone. Each of prod's
   # hostnames has a zone of its own.
   zone_id = {
     for hostname in concat(values(local.host), [local.plc_host]) : hostname => (

@@ -21,7 +21,7 @@
 #   2. after you approve it, with confirmation, which deletes
 #
 # Usage:
-#   scripts/retire-region.sh --region us-east-9
+#   scripts/retire-region.sh --region eu-central-3
 #
 # Options:
 #   --region   appliance region label                    (required)

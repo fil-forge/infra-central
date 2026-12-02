@@ -141,8 +141,8 @@ locals {
   # service.name, forge/piri since Piri reports the forge namespace, and the
   # remote writer's external_labels stamp appliance, region and node on every
   # series it sends, target_info included (infra-nodes
-  # nodes/dev/platform/config/alloy/config.alloy). appliance_matcher cannot be
-  # reused: its service_name is the host exporter's.
+  # nodes/prod/us-east-2/platform/config/alloy/config.alloy). appliance_matcher
+  # cannot be reused: its service_name is the host exporter's.
   piri_metric_matcher = "appliance=~\"(${local.stages})-.*\", job=\"forge/piri\""
 
   # Piri's container log stream, same scheme as Postgres's below. Each Piri on
@@ -153,8 +153,8 @@ locals {
   # Postgres's container log stream. Alloy names each container's stream
   # appliance-<stage>-<region>-<service> from the Compose service and stamps
   # appliance, region and node on it (infra-nodes
-  # nodes/dev/platform/config/alloy/config.alloy). Anchored, so this is the
-  # postgres service and not postgres-init.
+  # nodes/prod/us-east-2/platform/config/alloy/config.alloy). Anchored, so this
+  # is the postgres service and not postgres-init.
   postgres_log_matcher = "appliance=~\"(${local.stages})-.*\", service_name=~\"appliance-.*-postgres\""
 
   # OpenBao's container log stream, same scheme.
@@ -224,10 +224,8 @@ locals {
   # labels, which `up` does not have, so its `up` carries no service_name. It
   # does carry the appliance label that remote_write puts on everything from
   # the box, plus job, and the node, region and instance that the cAdvisor
-  # relabel component sets as static rules of its own. That is the appliance's
-  # mechanism; dev runs no cAdvisor, and takes node and region from
-  # remote_write's external_labels as the piri_metric_matcher comment above
-  # describes. Observed on staging once those rules landed:
+  # relabel component sets as static rules of its own. Observed on staging
+  # once those rules landed:
   # up{appliance="staging-eu-central-3", instance="staging/eu-central-3",
   # job="cadvisor", node="staging/eu-central-3", region="eu-central-3"}.
   #
@@ -5015,10 +5013,8 @@ resource "grafana_rule_group" "appliance_containers" {
   # rule has nothing left to evaluate. So no_data_state = OK is what lets the
   # rule clear, as well as what keeps it quiet where cAdvisor does not run.
   #
-  # Only staging is watched, because only staging runs cAdvisor -- the dev EC2
-  # node's Alloy container has no cgroup mount
-  # (infra-nodes/docs/observability.md). Where it does not run every clause is
-  # absent, so the rule is silent rather than firing for every container.
+  # Where cAdvisor does not run every clause is absent, so the rule is silent
+  # rather than firing for every container.
   #
   # Known blind spot: a node whose cAdvisor dies is deliberately not watched by
   # this rule (see the `and on (node)` gate). "Appliance has stopped reporting"
@@ -5190,10 +5186,9 @@ resource "grafana_rule_group" "appliance_containers" {
   # Grouped by region and node as well as appliance, though today all three
   # say the same thing. `appliance` is <stage>-<region>, set through external
   # labels on remote_write, and region is a function of it. node is the node's
-  # name in infra-nodes -- dev for the dev node, staging/eu-central-3 for this
-  # appliance, which the host's own Alloy sets as a literal rather than from
-  # FILONE_NODE. Either way it names a stage and at most a region, never a
-  # machine. So the three partition identically: one group per appliance,
+  # name in infra-nodes, staging/eu-central-3 for this appliance, which the
+  # host's own Alloy sets as a literal rather than from FILONE_NODE. It names a
+  # stage and a region, never a machine. So the three partition identically: one group per appliance,
   # however this is written.
   #
   # region is in the grouping because the dashboard link below reads

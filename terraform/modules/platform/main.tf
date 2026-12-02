@@ -79,7 +79,7 @@ module "database" {
 }
 
 # The database module had no count before db_engine existed. This keeps the
-# instance in dev and staging where it is instead of replacing it.
+# instance in staging where it is instead of replacing it.
 moved {
   from = module.database
   to   = module.database[0]
@@ -209,8 +209,8 @@ resource "aws_ecs_cluster" "this" {
 # and the ARN of the Firehose it ships them to. The Firehose is created by the
 # regional bootstrap root; this only names it. Every module below that owns a
 # log group takes the pair, and the apps root reads it from this root's outputs.
-# A stage without a Firehose, which is what a personal sandbox is, turns the
-# module off and every consumer receives null instead of the pair.
+# A stage without a Firehose turns the module off and every consumer receives
+# null instead of the pair.
 module "log_forwarding" {
   source = "./log-forwarding"
   count  = var.enable_log_forwarding ? 1 : 0
