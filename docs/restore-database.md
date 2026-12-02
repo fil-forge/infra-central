@@ -195,21 +195,50 @@ same as step 2 here.
 
 ## Copying the data to the DR region
 
-On 2026-12-01 a snapshot was copied from us-east-2 to eu-central-1 and restored there, in the staging
-account on a throwaway Aurora PostgreSQL 18.6 cluster holding 5243 MB of synthetic data. The key was
-a multi-Region key with a replica in eu-central-1, the shape
-[#355](https://github.com/fil-forge/infra-central/pull/355) gives `alias/fc-prod-aurora`, and the
-copy was encrypted under the replica. Every row matched the source.
+To get a copy of the cluster's data into the DR region (`dr_region` in
+`terraform/modules/shared/constants`), take a snapshot in the stage's region, copy it across, and
+restore it there. `$REGION` is the stage's region and `$DR` the DR region. The copy is encrypted
+under the DR region's replica of `alias/fc-prod-aurora`, which
+[#355](https://github.com/fil-forge/infra-central/pull/355) adds, so it needs no re-encryption step.
+The restore needs a DB subnet group and a security group in the DR region.
+
+```bash
+aws rds create-db-cluster-snapshot --region $REGION \
+  --db-cluster-identifier fc-prod --db-cluster-snapshot-identifier fc-prod-dr-$TS
+aws rds wait db-cluster-snapshot-available --region $REGION \
+  --db-cluster-snapshot-identifier fc-prod-dr-$TS
+key="$(aws kms describe-key --region $DR --key-id alias/fc-prod-aurora \
+  --query KeyMetadata.Arn --output text)"
+aws rds copy-db-cluster-snapshot --region $DR --source-region $REGION \
+  --source-db-cluster-snapshot-identifier \
+    "arn:aws:rds:$REGION:<account>:cluster-snapshot:fc-prod-dr-$TS" \
+  --target-db-cluster-snapshot-identifier fc-prod-dr-$TS --kms-key-id "$key"
+aws rds wait db-cluster-snapshot-available --region $DR \
+  --db-cluster-snapshot-identifier fc-prod-dr-$TS
+aws rds restore-db-cluster-from-snapshot --region $DR \
+  --db-cluster-identifier fc-prod-dr-$TS --snapshot-identifier fc-prod-dr-$TS \
+  --engine aurora-postgresql --kms-key-id "$key" \
+  --db-subnet-group-name <subnet group> --vpc-security-group-ids <security group>
+aws rds wait db-cluster-available --region $DR --db-cluster-identifier fc-prod-dr-$TS
+aws rds create-db-instance --region $DR --db-cluster-identifier fc-prod-dr-$TS \
+  --db-instance-identifier fc-prod-dr-$TS-1 --engine aurora-postgresql \
+  --db-instance-class db.r8g.large --no-publicly-accessible
+aws rds wait db-instance-available --region $DR --db-instance-identifier fc-prod-dr-$TS-1
+aws rds modify-db-cluster --region $DR --db-cluster-identifier fc-prod-dr-$TS \
+  --manage-master-user-password --apply-immediately
+```
+
+The copy holds the data as it was shortly after the snapshot was requested, not at
+`SnapshotCreateTime`, which reports when the snapshot finished, minutes later. Judge what the copy
+holds by its newest data.
+
+A rehearsal on a throwaway cluster with about 5 GB of data timed it at 19 minutes from the snapshot
+to a usable cluster, and every row matched the source:
 
 | Step | Time |
 |---|---|
-| Snapshot in us-east-2 | 3 min |
-| Copy to eu-central-1 | 6 min |
+| Snapshot | 3 min |
+| Copy to the DR region | 6 min |
 | Restore the cluster | 4 min |
 | Add a `db.r8g.large` member | 5 min |
 | Managed master secret | 1 min |
-| Snapshot start to a usable cluster | 19 min |
-
-The restored data stopped 41 seconds after the snapshot was requested, while
-`SnapshotCreateTime` reported a time three minutes later. Judge what a snapshot holds by the newest
-data in the restored copy, not by that field.
