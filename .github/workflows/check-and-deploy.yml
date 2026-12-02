@@ -219,8 +219,8 @@ jobs:
   # outputs it reads no longer exist.
   #
   # The provision Lambda wrote the parameters under /forge-central/dev and the
-  # secrets under forge-central/dev/. They are in no state, so they survive.
-  # scripts/delete-dev-secrets.sh deletes them, run by hand.
+  # secrets under forge-central/dev/. They are in no state, so they survive,
+  # and the CI role may not delete them. A person deletes them by hand.
   destroy-dev-apps:
     if: github.event_name == 'push'
     needs: check
