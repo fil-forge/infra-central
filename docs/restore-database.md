@@ -197,7 +197,8 @@ same as step 2 here.
 
 To get a copy of the cluster's data into the DR region (`dr_region` in
 `terraform/modules/shared/constants`), take a snapshot in the stage's region, copy it across, and
-restore it there. `$REGION` is the stage's region and `$DR` the DR region. The copy is encrypted
+restore the copy there as a new cluster with one member, as the commands below do. `$REGION` is the
+stage's region and `$DR` the DR region. The copy is encrypted
 under the DR region's replica of `alias/fc-prod-aurora`, which
 [#355](https://github.com/fil-forge/infra-central/pull/355) adds, so it needs no re-encryption step.
 The restore needs a DB subnet group and a security group in the DR region.
@@ -231,6 +232,11 @@ aws rds modify-db-cluster --region $DR --db-cluster-identifier fc-prod-dr-$TS \
 The copy holds the data as it was shortly after the snapshot was requested, not at
 `SnapshotCreateTime`, which reports when the snapshot finished, minutes later. Judge what the copy
 holds by its newest data.
+
+The restored cluster is a scratch cluster like the one [step 2](#2-restore-into-a-scratch-cluster)
+creates. To repair the live database from it, go on from
+[step 3](#3-open-a-session-to-both-databases), and delete it as
+[step 6](#6-delete-the-scratch-cluster) does once the repair is done.
 
 A rehearsal on a throwaway cluster with about 5 GB of data timed it at 19 minutes from the snapshot
 to a usable cluster, and every row matched the source:
