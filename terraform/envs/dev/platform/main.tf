@@ -58,10 +58,10 @@ variable "chain" {
   })
 }
 
-variable "appliance_regions" {
-  description = "Region labels of the appliances this stage serves, in terraform.tfvars. See docs/appliance-onboarding.md."
-  type        = list(string)
-  default     = []
+variable "appliances" {
+  description = "The appliances this stage serves, each region label with its node's egress IPv4 address, in terraform.tfvars. See docs/appliance-onboarding.md."
+  type        = map(string)
+  default     = {}
 }
 
 variable "retired_appliance_regions" {
@@ -92,7 +92,7 @@ module "platform" {
 
   chain = var.chain
 
-  appliance_regions         = var.appliance_regions
+  appliances                = var.appliances
   retired_appliance_regions = var.retired_appliance_regions
 
   # Dev runs small and single-AZ. The appliance availability argument that
@@ -116,6 +116,12 @@ module "platform" {
   # task, 24 across its three, and the application pools up to 70 more: sprue
   # and swarf 20 each, hilt, plc and the delegator 10 each.
   openbao_max_parallel = 8
+
+  # OpenBao 2.7.3 ahead of prod, which stays on the module default until its
+  # own change. 2.7 ships the awskms seal as a plugin, downloaded from ghcr.io
+  # by each task at startup.
+  openbao_image            = "openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9"
+  openbao_kms_plugin_image = "ghcr.io/openbao/openbao-plugin-kms-aws:v0.1.1@sha256:24a0a1294385a34224848d0d6ff2c9287f9c9b0ded1de953cc539dc76ced160c"
 
   # Both invocations re-run only when their input changes, so replacing the
   # RDS instance does not run them on its own: the fresh instance would get no
