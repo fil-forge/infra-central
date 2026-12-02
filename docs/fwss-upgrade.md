@@ -69,6 +69,10 @@ B1. `josuke deploy` builds the modules that changed since the `current` deployme
 proxy, deploys them, and records them and the migration under `proposed`. `josuke verify` rebuilds them from source
 and checks the migration installs exactly those routes.
 
+`josuke deploy` deploys for every proxy `josuke.json` records on the chain, and the fork also records FilOzone's
+proxies. Run it on a copy of the ledger that holds only the proxy you upgrade (`josuke deploy -f <file>`), then copy
+that proxy's `proposed` entry into `josuke.json`.
+
 Set the signing wallet for `josuke deploy` only. Foundry unlocks a configured keystore even for read-only calls, so
 keep it out of the environment for every other step. Any funded account can deploy the modules; only the announcement
 and the migration need the owner. `josuke deploy` reserves its nonces before it builds and sends minutes later, so
