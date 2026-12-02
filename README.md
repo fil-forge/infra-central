@@ -712,6 +712,10 @@ make publish                                      # STAGE=staging, AWS_REGION=us
 make publish STAGE=<stage> AWS_REGION=us-west-2   # a further region
 ```
 
+`make publish` stops before it touches AWS or Docker when
+`terraform/envs/<stage>/platform` does not exist, so a mistyped stage publishes
+nothing.
+
 It pushes by digest and writes no tag, so the digest a stage pins is the only
 reference to the image. That is why the repository rejects tags and carries no
 expiry rule: an untagged image is indistinguishable from one a stage is running,
