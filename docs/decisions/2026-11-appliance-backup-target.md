@@ -1,9 +1,6 @@
 # Appliance backups go to a compliance-locked bucket in central
 
-> **Update 2026-12-02:** The dev stage was removed, so every stage takes backups. Staging lost the
-> deletion protection on its RDS instance and ALB so that it can be rebuilt, and its backup bucket
-> keeps the compliance lock and `prevent_destroy`. See [Continuous Deployment to
-> Staging](https://github.com/fil-one/RFC/pull/43).
+> **Update 2026-12-02:** The dev stage was removed, so every stage takes backups.
 
 Regional appliances push their Postgres WAL and base backups
 ([FIL-1599](https://linear.app/filecoin-foundation/issue/FIL-1599)) and their OpenBao raft snapshots

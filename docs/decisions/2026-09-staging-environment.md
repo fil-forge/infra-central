@@ -5,12 +5,8 @@
 > digest to staging directly. See [the continuous deployment to staging RFC](https://github.com/fil-one/RFC/blob/main/rfcs/2026-11-continuous-deployment-to-staging.md).
 
 > **Update 2026-12-02:** The dev stage was removed, and every merged change deploys to staging.
-> Staging holds test data only and can be rebuilt: `protect_stateful_resources` is off, so RDS and
-> the ALB have no deletion protection, no final snapshot is taken and Sprue's buckets are emptied on
-> destroy. Its backups stay, with the 7-day database recovery window, versioned Sprue buckets,
-> 35-day appliance backups and key replicas in the DR region. Staging also keeps major database
-> upgrades allowed and applies database changes at once, as [Continuous Deployment to
-> Staging](https://github.com/fil-one/RFC/pull/43) describes.
+> Staging keeps the protections this record describes and stays as close to prod as its smaller
+> footprint allows.
 
 The shared staging environment runs in `us-east-2` in the sandbox AWS account. It uses the
 delegated `staging.fil-forge.com` and `staging.filonecontent.com` zones and deploys on every merge

@@ -411,16 +411,11 @@ compliance mode: S3 refuses to delete a backup, or the bucket holding it, until
 so a plan that would destroy it fails first. The writer users go with the stage,
 and with them every appliance's ability to add a backup.
 
-The platform root refuses to destroy at all. Sprue's buckets are versioned in
-both stages, and their versioning and lifecycle resources carry
-`prevent_destroy`, so the plan fails before anything is deleted. Destroying a
-stage starts with removing that guard in `terraform/modules/platform/storage`.
-
-Past that guard, staging can be rebuilt. Its RDS instance and ALB have no
-deletion protection, its database takes no final snapshot, and the destroy
-empties Sprue's buckets because `force_destroy` is on. Prod keeps deletion
-protection and a final snapshot, and its `force_destroy` is off, so destroying
-prod also means purging every object version from both buckets first.
+The platform root refuses to destroy at all. Sprue's buckets are versioned, and
+their versioning and lifecycle resources carry `prevent_destroy`, so the plan
+fails before anything is deleted. Destroying a stage starts with removing that
+guard in `terraform/modules/platform/storage` and purging every object version
+from both buckets, since `force_destroy` is off.
 
 ## Runbook
 

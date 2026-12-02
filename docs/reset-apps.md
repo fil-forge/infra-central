@@ -186,54 +186,6 @@ make smoke STAGE=staging
 
 Then run the node's own smoke test from infra-nodes.
 
-## Appendix: rebuilding the RDS instance
-
-When OpenBao itself is broken, wiping the apps is not enough, and the whole
-instance has to go. This works on staging, where `protect_stateful_resources =
-false` leaves the instance without deletion protection or a final snapshot. It
-loses OpenBao along with everything else, so the vault phase runs again, each
-region needs a new unseal token, and hilt's AppRole is reissued.
-
-Each appliance loses three things with central's OpenBao: its transit key
-`appliance-unseal-<region>`, its unseal token, and the copy of its root token
-and recovery key under `forge-central/appliance-root`. The node's OpenBao
-cannot unseal against the new transit key, so the node is rebuilt. Its OpenBao
-snapshots in the backup bucket are wrapped by the old key and do not restore.
-They stay locked until their 35 days run out.
-
-1. Have a pull request open that bumps both `seed_trigger` and `vault_trigger`
-   in `terraform/envs/staging/platform/main.tf`. Neither invocation re-runs on
-   its own when the instance is replaced.
-2. Delete the instance out of band, so Terraform state is left alone, and wait:
-
-   ```bash
-   aws rds delete-db-instance --db-instance-identifier fc-staging \
-     --skip-final-snapshot --delete-automated-backups
-   aws rds wait db-instance-deleted --db-instance-identifier fc-staging
-   ```
-
-3. Merge the trigger bump. `apply-staging-platform` recreates the instance,
-   runs seed, waits for OpenBao and runs vault, which overwrites the root token
-   and recovery keys in Secrets Manager with the new OpenBao's. If it fails on
-   "waiting for openbao to serve", force a new OpenBao deployment and rerun the
-   job:
-
-   ```bash
-   aws ecs update-service --cluster fc-staging --service fc-staging-openbao --force-new-deployment
-   ```
-
-4. Force a new deployment of every service, because hilt still holds the old
-   secret_id, then run `make reset-apps STAGE=staging` for the stores outside
-   RDS.
-5. Mint each region's credentials again with
-   `make mint-appliance-credentials MINT_ARGS=--reissue-backup-key`. The plan
-   says `Action: mint` for the unseal token, which central's new OpenBao has no
-   record of. The backup key's secret was stored in the node's OpenBao, which
-   the rebuild loses, so the flag replaces the key IAM still holds. Rebuild the
-   node, store its new root token and recovery key with
-   `make store-appliance-root-credentials`, and continue from step 4 of the
-   procedure above.
-
 ## Resetting production
 
 Only for a production stage that holds nothing worth keeping: no customer
