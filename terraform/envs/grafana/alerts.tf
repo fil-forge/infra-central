@@ -5033,7 +5033,7 @@ resource "grafana_rule_group" "appliance_containers" {
     exec_err_state = "Alerting"
 
     annotations = {
-      summary          = "{{ $labels.service_name }} is not running on {{ $labels.node }}"
+      summary          = "{{ $labels.service_name }} ({{ $labels.instance }}) is not running on {{ $labels.node }}"
       description      = "cAdvisor reported this container within the last day and not within the last five minutes, so it has stopped. Container logs: {service_name=\"{{ $labels.service_name }}\"}."
       runbook_url      = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#when-something-is-wrong"
       dashboard_url    = "${local.regions_dashboard}&viewPanel=21"
@@ -5072,12 +5072,17 @@ resource "grafana_rule_group" "appliance_containers" {
             # from a Compose project falls out of both sides and stops alerting
             # with no edit here. The cost is that a container down longer than a
             # day stops alerting too, the same trade the node rule makes.
-            max by (node, region, appliance, service_name) (
+            #
+            # instance is in the grouping because the Piris on one node share a
+            # service_name and differ only in instance (<stage>/<region>/piri-<n>);
+            # without it one Piri down while another runs would stay quiet.
+            # Every other container carries the node as its instance.
+            max by (node, region, appliance, instance, service_name) (
               present_over_time(container_cpu_usage_seconds_total{${local.container_matcher}}[24h])
             )
             unless
             # Recovery clears the alert as soon as one sample lands in this window.
-            max by (node, region, appliance, service_name) (
+            max by (node, region, appliance, instance, service_name) (
               present_over_time(container_cpu_usage_seconds_total{${local.container_matcher}}[5m])
             )
           )
