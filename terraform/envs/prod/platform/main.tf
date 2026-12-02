@@ -165,6 +165,11 @@ module "platform" {
   # outlives this root, so the key it seals with has to as well.
   openbao_kms_key_arn = data.aws_kms_alias.openbao_seal.target_key_arn
 
+  # OpenBao 2.7.3. 2.7 ships the awskms seal as a plugin, downloaded from
+  # ghcr.io by each task at startup.
+  openbao_image            = "openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9"
+  openbao_kms_plugin_image = "ghcr.io/openbao/openbao-plugin-kms-aws:v0.1.1@sha256:24a0a1294385a34224848d0d6ff2c9287f9c9b0ded1de953cc539dc76ced160c"
+
   container_insights = true
 
   # Two static addresses an appliance operator can allowlist once, and an edge

@@ -120,7 +120,7 @@ resource "aws_ecs_task_definition" "this" {
           tmpfs = [{
             containerPath = "/tmp"
             size          = var.tmp_size_mib
-            mountOptions  = ["mode=1777"]
+            mountOptions  = concat(["mode=1777"], var.tmp_exec ? ["exec"] : [])
           }]
         }
 
