@@ -50,7 +50,7 @@ variable "kms_plugin_image" {
   }
 
   validation {
-    condition     = var.kms_plugin_image != null || can(regex("^openbao/openbao:2\\.[0-6]\\.", var.image))
+    condition     = var.kms_plugin_image != null || can(regex(":2\\.[0-6]\\.[0-9]+@sha256:", var.image))
     error_message = "OpenBao 2.7 removed the built-in awskms seal. Set kms_plugin_image alongside an image of 2.7 or later, or the tasks start without a seal and stay sealed."
   }
 }

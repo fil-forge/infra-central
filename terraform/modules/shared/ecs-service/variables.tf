@@ -322,7 +322,8 @@ variable "tmp_size_mib" {
     task's memory limit as they are used, not when the mount is created, so
     the cap is what a runaway writer hits rather than a reservation.
 
-    Null takes the default, for a caller that sizes it only some of the time.
+    The variable is not nullable, so a caller that passes null gets the
+    default; the OpenBao module does that while it needs no extra room.
   EOT
   type        = number
   default     = 10
