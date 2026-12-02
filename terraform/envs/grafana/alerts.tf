@@ -5354,8 +5354,8 @@ resource "grafana_rule_group" "appliance_outages" {
   #   failed to unseal core: error=...
   #
   # and tries again five seconds later, for as long as the failure lasts
-  # (openbao command/server.go, runUnseal, at v2.6.2, the version the nodes
-  # pin), so a sealed node writes a line every five seconds. The same loop
+  # (openbao internal/command/server.go, runUnseal, at v2.7.3, the version the
+  # nodes pin), so a sealed node writes a line every five seconds. The same loop
   # treats only a failed declarative self-init as fatal, and the nodes
   # initialise with `bao operator init` instead, so the WARN line is the one to
   # match.
