@@ -1,8 +1,9 @@
 # Central's databases take major PostgreSQL upgrades in place
 
-> **Update 2026-12-02:** The dev stage was removed. Staging and prod are unchanged: each turns
-> `db_allow_major_version_upgrade` and `db_apply_immediately` on only in the pull request that
-> upgrades it, and no stage keeps the inputs on.
+> **Update 2026-12-02:** The dev stage was removed. The passages below that name dev or count
+> three stages describe central when this record was written. Staging and prod are unchanged: each
+> turns `db_allow_major_version_upgrade` and `db_apply_immediately` on only in the pull request
+> that upgrades it, and no stage keeps the inputs on.
 
 Each stage's own database moves to a new PostgreSQL major version through an in-place upgrade that
 Terraform applies: the RDS instances in dev and staging, and the Aurora cluster in prod. A stage

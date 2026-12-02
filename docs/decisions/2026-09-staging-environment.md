@@ -6,7 +6,8 @@
 
 > **Update 2026-12-02:** The dev stage was removed, and every merged change deploys to staging.
 > Staging keeps the protections this record describes and stays as close to prod as its smaller
-> footprint allows.
+> footprint allows. The passages below that mention dev describe central when staging was created:
+> pull-request plans now protect staging and prod, and no image reaches staging through dev.
 
 The shared staging environment runs in `us-east-2` in the sandbox AWS account. It uses the
 delegated `staging.fil-forge.com` and `staging.filonecontent.com` zones and deploys on every merge

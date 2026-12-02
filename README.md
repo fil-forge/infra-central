@@ -1147,8 +1147,8 @@ Both run offline against no deployed stage, which is why `make smoke` is
 separate: it needs a stage to be up. See [Smoke-testing a
 stage](#smoke-testing-a-stage).
 
-Every merge to `main` deploys to staging, so a change is tried before it merges
-on a local [smelt](https://github.com/fil-forge/smelt) network.
+Every merge to `main` deploys to staging. Try a change on a local
+[smelt](https://github.com/fil-forge/smelt) network before merging it.
 
 ### Dependency updates
 

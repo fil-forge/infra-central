@@ -1,7 +1,8 @@
 # Region onboarding: how an appliance is admitted to a stage
 
 > **Update 2026-12-02:** The dev stage was removed, and central serves no `us-east-9` appliance.
-> Staging's `eu-central-3` appliance has the Ingot DID
+> The examples below that use dev and `us-east-9` are kept as they were written. Their staging
+> equivalents: the `eu-central-3` appliance has the Ingot DID
 > `did:web:s3.eu-central-3.staging.filonecontent.com`, and `make retire-region STAGE=staging
 > REGION=eu-central-3` retires it. Staging applies on merge with nobody confirming, so the refusal
 > guards staging's keys the way it guarded dev's. See [Continuous Deployment to
