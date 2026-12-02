@@ -213,6 +213,12 @@ variable "openbao_image" {
   default     = "openbao/openbao:2.6.0@sha256:900bb64d0671cd1d82b693c56206f7263b582445f3a3bb6ba6e5213f524a6653"
 }
 
+variable "openbao_kms_plugin_image" {
+  description = "The awskms seal plugin's OCI image, pinned by digest. Required with an openbao_image of 2.7 or later, which no longer builds the seal in; null for 2.6. See the openbao module's kms_plugin_image."
+  type        = string
+  default     = null
+}
+
 variable "openbao_max_parallel" {
   description = "Postgres connections each of the three OpenBao tasks may open. Budget three times this against the RDS instance's or the Aurora writer's max_connections alongside the application services."
   type        = number

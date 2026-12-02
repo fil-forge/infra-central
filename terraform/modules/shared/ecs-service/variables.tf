@@ -321,7 +321,21 @@ variable "tmp_size_mib" {
     ENOSPC when it fills, not when it boots. tmpfs pages count against the
     task's memory limit as they are used, not when the mount is created, so
     the cap is what a runaway writer hits rather than a reservation.
+
+    Null takes the default, for a caller that sizes it only some of the time.
   EOT
   type        = number
   default     = 10
+  nullable    = false
+}
+
+variable "tmp_exec" {
+  description = <<-EOT
+    Mount the /tmp tmpfs with exec. For a service that downloads a binary at
+    startup and runs it from there, since /tmp is the only writable path. The
+    container runtime's default for a tmpfs may be noexec, so a service that
+    needs exec asks for it rather than relying on that default.
+  EOT
+  type        = bool
+  default     = false
 }
