@@ -17,8 +17,46 @@
 locals {
   config_path = "/tmp/forge/openbao.hcl"
 
+  # Where OpenBao downloads the KMS seal plugin when kms_plugin_image is set.
+  # The entrypoint creates it, as OpenBao's plugin installation guide asks.
+  plugin_directory = "${dirname(local.config_path)}/plugins"
+
+  # What the entrypoint creates under /tmp before writing the config. The
+  # plugin directory is added only with a plugin, so a 2.6 stage renders the
+  # same command and keeps its task definition.
+  writable_dirs = concat(
+    [dirname(local.config_path)],
+    var.kms_plugin_image == null ? [] : [local.plugin_directory],
+  )
+
   # Where standbys forward requests to the active task, beside the API port.
   cluster_port = var.port + 1
+
+  # The stanzas OpenBao 2.7 needs ahead of the seal, empty for 2.6. Spliced in
+  # at the start of the seal's line, with the blank line that separates them,
+  # so a 2.6 stage renders the same config byte for byte and ECS does not
+  # replace its tasks.
+  #
+  # From 2.7 the awskms seal is a plugin. Each task downloads it into the /tmp
+  # tmpfs at startup, before it unseals, and exits if the download fails. The
+  # plugin's name is the seal's name, and the plugin reports the same wrapper
+  # type as the built-in seal it replaces, so keys sealed under 2.6 still
+  # decrypt.
+  #
+  # 2.7 also lets standbys answer reads for PostgreSQL storage, which gives up
+  # read-after-write consistency. It stays off, so every request reaches the
+  # active task as it did under 2.6.
+  kms_plugin_config = var.kms_plugin_image == null ? "" : <<-HCL
+    plugin_directory     = "${local.plugin_directory}"
+    plugin_auto_download = true
+
+    plugin "kms" "awskms" {
+      image = "${var.kms_plugin_image}"
+    }
+
+    disable_standby_reads = true
+
+  HCL
 
   # Written by the entrypoint rather than baked into the image because the
   # connection URL carries a password, the cluster address is known only once
@@ -58,7 +96,7 @@ locals {
       x_forwarded_for_reject_not_authorized = true
     }
 
-    seal "awskms" {
+    ${local.kms_plugin_config}seal "awskms" {
       region     = "${var.region}"
       kms_key_id = "${var.kms_key_id}"
     }
@@ -142,7 +180,7 @@ module "service" {
   shell_command = join("\n", [
     local.task_ip_command,
     "umask 077",
-    "mkdir -p ${dirname(local.config_path)}",
+    "mkdir -p ${join(" ", local.writable_dirs)}",
     "cat > ${local.config_path} <<EOF",
     local.config,
     "EOF",
@@ -199,6 +237,11 @@ module "service" {
 
   cpu    = var.cpu
   memory = var.memory
+
+  # Room for the KMS seal plugin, an 18 MB binary, and exec to run it. Both
+  # stay at the module defaults while the seal is built in.
+  tmp_size_mib = var.kms_plugin_image == null ? null : 64
+  tmp_exec     = var.kms_plugin_image != null
 }
 
 # Unsealing is a direct KMS operation, so unlike the parameter-decryption grant

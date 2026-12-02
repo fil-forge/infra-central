@@ -366,9 +366,10 @@ module "openbao" {
   region     = local.region
   account_id = local.account_id
 
-  image        = var.openbao_image
-  max_parallel = var.openbao_max_parallel
-  hostname     = local.public_hostnames.openbao
+  image            = var.openbao_image
+  kms_plugin_image = var.openbao_kms_plugin_image
+  max_parallel     = var.openbao_max_parallel
+  hostname         = local.public_hostnames.openbao
 
   cluster_arn       = aws_ecs_cluster.this.arn
   vpc_id            = module.network.vpc_id

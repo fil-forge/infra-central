@@ -312,6 +312,16 @@ grant added in the same apply takes a few seconds to propagate; each retry logs 
 Nothing checks between applies, so a replica removed by hand is noticed only on the next seed or
 vault run. The README's "Backup replicas of the keys" section has the command to check one.
 
+From OpenBao 2.7 each central OpenBao task downloads the awskms seal plugin from ghcr.io as it
+starts, and a task that cannot download it exits before it unseals. ECS keeps the running tasks
+until their replacements pass health checks, so a failed deployment leaves OpenBao serving on the
+old tasks. The apps apply's wait for every service in the cluster to reach steady state then times
+out, and `notify-failure` reports the failed job in Slack. The task log names the cause:
+
+```logql
+{aws_log_group=~"/forge-central/.+/openbao"} |= "Error downloading plugins"
+```
+
 OpenBao's audit log, one JSON entry per request and one per response, in the same group as its
 server log. Secret values and tokens are HMACed; paths, operations and the caller's address are
 not. The log driver drops entries rather than block OpenBao when CloudWatch falls behind:

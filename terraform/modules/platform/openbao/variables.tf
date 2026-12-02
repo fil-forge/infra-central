@@ -31,6 +31,30 @@ variable "image" {
   }
 }
 
+variable "kms_plugin_image" {
+  description = <<-EOT
+    The awskms seal plugin's OCI image, pinned by digest, for OpenBao 2.7 and
+    later. Null for 2.6, which builds the awskms seal in.
+
+    2.7 ships the cloud KMS seals only as plugins from openbao/openbao-plugins.
+    Set, it makes every task download the plugin into /tmp at startup and run
+    it from there, and it turns standby reads off, which 2.7 enables by
+    default for PostgreSQL storage.
+  EOT
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.kms_plugin_image == null || can(regex("@sha256:[0-9a-f]{64}$", var.kms_plugin_image))
+    error_message = "The KMS plugin image must be pinned by digest, as ghcr.io/openbao/openbao-plugin-kms-aws:<version>@sha256:<digest>."
+  }
+
+  validation {
+    condition     = var.kms_plugin_image != null || can(regex(":2\\.[0-6]\\.[0-9]+@sha256:", var.image))
+    error_message = "OpenBao 2.7 removed the built-in awskms seal. Set kms_plugin_image alongside an image of 2.7 or later, or the tasks start without a seal and stay sealed."
+  }
+}
+
 variable "port" {
   type    = number
   default = 8200
