@@ -22,7 +22,10 @@ locals {
 
   # cAdvisor reports a usage series with a cpu="total" label and spec series
   # without it, so each side is summed to the same labels before dividing.
-  container_group = "appliance, region, node, service_name"
+  # instance keeps replicas apart: the Piris on one node share a service_name
+  # and differ only in instance (<stage>/<region>/piri-<n>). Every other
+  # container carries the node as its instance, so it adds nothing for them.
+  container_group = "appliance, region, node, instance, service_name"
   host_group      = "appliance, region, node"
 
   central_labels = {
@@ -132,7 +135,7 @@ locals {
       threshold = 0.85
       labels    = local.appliance_labels
       annotations = {
-        summary          = "{{ $labels.service_name }} on {{ $labels.node }} is above 85% of its memory limit"
+        summary          = "{{ $labels.service_name }} ({{ $labels.instance }}) on {{ $labels.node }} is above 85% of its memory limit"
         description      = "The container's working set has been above 85% of its mem_limit for fifteen minutes. A container that reaches its limit is killed. Raise mem_limit in the node's Compose file."
         runbook_url      = local.appliance_runbook
         dashboard_url    = "${local.regions_dashboard}&viewPanel=21"
@@ -154,7 +157,7 @@ locals {
       threshold = 0.8
       labels    = local.appliance_labels
       annotations = {
-        summary          = "{{ $labels.service_name }} on {{ $labels.node }} is above 80% of its CPU limit"
+        summary          = "{{ $labels.service_name }} ({{ $labels.instance }}) on {{ $labels.node }} is above 80% of its CPU limit"
         description      = "The container has used more than 80% of its cpus limit for fifteen minutes. At the limit it is throttled and slows down. Raise cpus in the node's Compose file."
         runbook_url      = local.appliance_runbook
         dashboard_url    = "${local.regions_dashboard}&viewPanel=21"
