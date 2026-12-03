@@ -9,7 +9,7 @@ ingot_hostname_suffix = "filonecontent.com"
 
 # Pinned by digest rather than tag, so the image can never move underneath a
 # deploy. `make publish STAGE=prod` prints the line to paste here.
-provision_image_digest = "sha256:4cdc766712c069e47770e212e231c3f3330024fd0a5cba2329d28e6d6c2a4f4c"
+provision_image_digest = "sha256:b335ea86f7d55af1a25689298e54c114ff1e3c3fb3d18220e4dbf4c3d3cf6e72"
 
 # Calibration testnet, with the proxy addresses staging uses, for the
 # first prod stack's test run. Prod moves to mainnet with the Forge contracts
