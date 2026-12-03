@@ -44,10 +44,12 @@ chain = {
 # in that list. docs/appliance-onboarding.md is the procedure for each.
 #
 # eu-central-3 is the Servers.com host in fil-forge/infra-nodes
-# (terraform/envs/staging/eu-central-3/main.tf).
+# (terraform/envs/staging/eu-central-3/main.tf). Machine a is the active
+# machine and b its standby.
 appliances = {
   eu-central-3 = {
     a = "23.83.66.244"
+    b = "172.255.232.182"
   }
 }
 retired_appliance_regions = ["pilot-mad"]
