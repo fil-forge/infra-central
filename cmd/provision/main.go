@@ -66,6 +66,12 @@ type Request struct {
 	// key that neither one names.
 	ApplianceRegions        []string `json:"appliance_regions,omitempty"`
 	RetiredApplianceRegions []string `json:"retired_appliance_regions,omitempty"`
+	// ApplianceMachines lists each live region's machines by their one-letter
+	// suffix. A stage still on one address per region sends none, and the
+	// phase then touches no unseal token outside a retirement. A stage that
+	// sends it must list every live region: the phase revokes the token and
+	// deletes the role of any machine Central knows and the list leaves out.
+	ApplianceMachines map[string][]string `json:"appliance_machines,omitempty"`
 
 	// --- appliance-token, appliance-backup-key and retire phases ---
 
@@ -77,8 +83,11 @@ type Request struct {
 
 	// --- appliance-token phase only ---
 
-	// NodeCIDR is the node's egress address, its Elastic IP as a /32. The token
-	// is bound to it and is worthless anywhere else.
+	// Machine is the one-letter suffix of the machine the token is for, as the
+	// stage's appliances list it.
+	Machine string `json:"machine,omitempty"`
+	// NodeCIDR is the machine's egress address as a /32. The token is bound to
+	// it and is worthless anywhere else.
 	NodeCIDR string `json:"node_cidr,omitempty"`
 	// Period overrides the default in appliancetoken.go.
 	Period string `json:"period,omitempty"`
@@ -187,6 +196,13 @@ type Response struct {
 	// region. Retired lists the regions this invocation destroyed keys for.
 	ApplianceKeys     []string `json:"appliance_keys,omitempty"`
 	RetiredAppliances []string `json:"retired_appliances,omitempty"`
+	// ApplianceMachines echoes the machines the vault phase reconciled, keyed
+	// by region. Terraform checks it against what it sent, so an image that
+	// predates machines fails the apply rather than skipping the reconcile.
+	// RemovedMachines lists the machines, as <region>-<machine>, whose token
+	// this invocation revoked because the list no longer names them.
+	ApplianceMachines map[string][]string `json:"appliance_machines,omitempty"`
+	RemovedMachines   []string            `json:"removed_machines,omitempty"`
 
 	// DryRun is true when a phase reported a plan without acting.
 	DryRun     bool         `json:"dry_run,omitempty"`

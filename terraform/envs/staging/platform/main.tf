@@ -59,8 +59,8 @@ variable "chain" {
 }
 
 variable "appliances" {
-  description = "The appliances this stage serves, each region label with its node's egress IPv4 address, in terraform.tfvars. See docs/appliance-onboarding.md."
-  type        = map(string)
+  description = "The appliances this stage serves, each region label with its machines, each a one-letter suffix and its egress IPv4 address, in terraform.tfvars. See docs/appliance-onboarding.md."
+  type        = map(map(string))
   default     = {}
 }
 

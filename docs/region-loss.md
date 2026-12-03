@@ -124,37 +124,40 @@ stage whose URL is prod Central's.
 
 ### Unseal-token accessors
 
-`appliance/<region>/unseal-token.accessor` is Central's only record of which unseal token a region's
-node holds. Until it is written again, the mint plans a second token for a node that already has
-one, `make onboard-appliance` refuses the region as never provisioned, and retiring the region
-cannot revoke the node's token.
+`appliance/<region>/<machine>/unseal-token.accessor` is Central's only record of which unseal token
+each machine of a region's node holds. A region not yet moved to machines records its single token
+at `appliance/<region>/unseal-token.accessor` instead. Until a machine's accessor is written again,
+the mint plans a second token for a machine that already has one, removing the machine from
+`appliances` cannot revoke its token, and neither can retiring the region. With no accessor left for
+the region, `make onboard-appliance` refuses it as never provisioned.
 
-A node's token expires 72 hours after its last renewal, so it may expire during an outage shorter
-than 72 hours. With OpenBao's root token, look for a live token created through the role
-`appliance-unseal-<region>`:
+A machine's token expires 72 hours after its last renewal, so it may expire during an outage shorter
+than 72 hours. With OpenBao's root token, look for live tokens created through the region's roles,
+`appliance-unseal-<region>-<machine>` per machine or `appliance-unseal-<region>` for a single token:
 
 ```bash
 for accessor in $(bao list -format=json auth/token/accessors | jq -r '.[]'); do
   bao token lookup -format=json -accessor "$accessor" \
-    | jq -r --arg a "$accessor" 'select(.data.role == "appliance-unseal-<region>") | $a'
+    | jq -r --arg a "$accessor" 'select(.data.role | startswith("appliance-unseal-<region>")) | "\(.data.role) \($a)"'
 done
 ```
 
 Which repair applies depends on what the loop prints:
 
-- **An accessor.** The token is live, and the node resumes renewing it on its own. Write the
-  accessor back:
+- **A role and an accessor.** The token is live, and the machine resumes renewing it on its own.
+  Write the accessor back under the machine the role names, the letter after the region, or directly
+  under the region for the role without one:
 
   ```bash
   aws ssm put-parameter --region "$DR_REGION" --type String \
-    --name /forge-central/prod/appliance/<region>/unseal-token.accessor --value <accessor>
+    --name /forge-central/prod/appliance/<region>/<machine>/unseal-token.accessor --value <accessor>
   ```
 
   The appliance-token dry run in the database restore runbook
   ([#379](https://github.com/fil-forge/infra-central/pull/379)) then reports `token_live: true` and
   the action `skip`.
 
-- **Nothing.** The token has expired. The node keeps running, because it holds its key in memory,
+- **Nothing for a machine.** Its token has expired. The machine keeps running, because it holds its key in memory,
   and fails to unseal at its next restart. Before anything restarts it, mint a new token as
   [appliance-onboarding.md](appliance-onboarding.md#minting-again) describes. The mint records the
   new accessor.

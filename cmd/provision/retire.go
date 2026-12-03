@@ -94,9 +94,10 @@ type RetireResult struct {
 // proofParameters are the two parameters holding the region's delegation: the
 // proof and the sidecar recording which hilt key signed it.
 //
-// Named rather than deleted as a prefix. The appliance's prefix also holds
-// unseal-token.accessor, which is the node's live unseal credential and what the
-// vault phase's retirement reads to revoke it.
+// Named rather than deleted as a prefix. The appliance's prefix also holds the
+// unseal-token.accessor of each machine, under its suffix, which records the
+// machine's live unseal credential and is what the vault phase's retirement
+// reads to revoke it.
 var proofParameters = []string{
 	"hilt-ingot-s3-proof",
 	"hilt-ingot-s3-proof" + proofIssuerKey,

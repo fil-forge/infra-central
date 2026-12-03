@@ -272,6 +272,30 @@ func TestListPublicReturnsNothingForAnAbsentSubPrefix(t *testing.T) {
 	}
 }
 
+// A region's machines each record an accessor named unseal-token.accessor, so
+// the listing keys by the path below the region, not the last segment.
+func TestListPublicTreeKeysByTheRelativeName(t *testing.T) {
+	fake := newFakeSSM()
+	store := newTestStore(fake)
+	fake.params[store.Path("appliance/us-east-9", "a/unseal-token.accessor")] = "acc-a"
+	fake.params[store.Path("appliance/us-east-9", "b/unseal-token.accessor")] = "acc-b"
+	fake.params[store.Path("appliance/us-east-9", "unseal-token.accessor")] = "acc-legacy"
+	fake.params[store.Path("appliance/us-east-90", "a/unseal-token.accessor")] = "acc-other-region"
+
+	got, err := store.ListPublicTree(context.Background(), "appliance/us-east-9")
+	if err != nil {
+		t.Fatalf("ListPublicTree() error = %v", err)
+	}
+	want := map[string]string{
+		"a/unseal-token.accessor": "acc-a",
+		"b/unseal-token.accessor": "acc-b",
+		"unseal-token.accessor":   "acc-legacy",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("ListPublicTree() = %v, want %v", got, want)
+	}
+}
+
 func TestDeletePrefixRemovesEveryParameterUnderTheService(t *testing.T) {
 	fake := newFakeSSM()
 	store := newTestStore(fake)

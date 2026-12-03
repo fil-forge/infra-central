@@ -408,6 +408,17 @@ func (f *fakeOpenBao) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case key == "PUT /v1/auth/approle/role/hilt/secret-id":
 		writeJSON(w, map[string]any{"data": map[string]any{"secret_id": "sid-1"}})
 
+	case key == "LIST /v1/auth/token/roles" || (r.Method == "GET" && r.URL.Path == "/v1/auth/token/roles" && r.URL.Query().Get("list") == "true"):
+		var names []string
+		for name := range f.tokenRoles {
+			names = append(names, name)
+		}
+		if len(names) == 0 {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		writeJSON(w, map[string]any{"data": map[string]any{"keys": names}})
+
 	case r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/v1/auth/token/roles/"):
 		var body map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
