@@ -86,7 +86,7 @@ output "chain" {
 
 output "signer_allowed_sources" {
   description = "Consumed by the apps workspace, which builds the signing service's route from it."
-  value       = var.appliances
+  value       = module.appliance_machines.signer_sources
 }
 
 output "openbao_internal_address" {
@@ -140,6 +140,11 @@ output "appliance_keys" {
 output "retired_appliances" {
   description = "Regions the last vault run destroyed keys for. Those nodes can never unseal again. The result stays in state until the next run, so a non-empty list records that retirement and does not mean this apply destroyed anything."
   value       = try(jsondecode(aws_lambda_invocation.vault.result).retired_appliances, [])
+}
+
+output "removed_appliance_machines" {
+  description = "Machines, as <region>-<machine>, whose unseal token the last vault run revoked because appliances no longer lists them. The result stays in state until the next run, so a non-empty list records that removal and does not mean this apply revoked anything."
+  value       = try(jsondecode(aws_lambda_invocation.vault.result).removed_machines, [])
 }
 
 # What a compatibility server site's operator needs to bring the tunnels up.

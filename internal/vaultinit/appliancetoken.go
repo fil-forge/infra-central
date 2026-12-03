@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/openbao/openbao/api/v2"
@@ -20,10 +21,15 @@ import (
 // inherit from. Passing token_bound_cidrs to create-orphan is accepted and
 // ignored, which yields a token usable from anywhere.
 
-// ApplianceTokenConfig is what a region's token role is written with.
+// ApplianceTokenConfig is what a machine's token role is written with.
 type ApplianceTokenConfig struct {
-	// Region label, naming both the policy and the role.
+	// Region label, naming the transit key and policy the machine's token
+	// carries.
 	Region string
+	// Machine is the one-letter suffix naming the machine within its region,
+	// which with the region names the token role. Each machine of a node holds
+	// its own token, so one can be revoked without cutting the others off.
+	Machine string
 	// NodeCIDR is the node's egress address, normally its Elastic IP as a /32.
 	// A token bound to it is worthless anywhere else, which is what makes an
 	// imaged disk replayed elsewhere fail to unseal.
@@ -33,21 +39,24 @@ type ApplianceTokenConfig struct {
 	Period string
 }
 
-// EnsureApplianceTokenRole writes the token role a region's unseal token is
+// EnsureApplianceTokenRole writes the token role a machine's unseal token is
 // minted from.
 //
 // The role is written at mint time rather than when the transit key is created,
-// because its CIDR is the node's Elastic IP and that address does not exist
-// until the node's own apply has run.
+// because its CIDR is the machine's egress address and that address is known
+// only once the machine is set up.
 func EnsureApplianceTokenRole(ctx context.Context, client *api.Client, cfg ApplianceTokenConfig) error {
 	if cfg.NodeCIDR == "" {
 		return fmt.Errorf("a node CIDR is required; a role without one mints tokens usable from anywhere")
 	}
+	if err := ValidateApplianceMachine(cfg.Region, cfg.Machine); err != nil {
+		return err
+	}
 
-	name := ApplianceKeyName(cfg.Region)
+	name := ApplianceMachineRoleName(cfg.Region, cfg.Machine)
 	role := map[string]any{
 		"orphan":            true,
-		"allowed_policies":  []string{name},
+		"allowed_policies":  []string{ApplianceKeyName(cfg.Region)},
 		"token_period":      cfg.Period,
 		"token_bound_cidrs": []string{cfg.NodeCIDR},
 		// The region's own policy grants renew-self and lookup-self, so the
@@ -62,7 +71,7 @@ func EnsureApplianceTokenRole(ctx context.Context, client *api.Client, cfg Appli
 	return nil
 }
 
-// MintApplianceToken issues the region's unseal token, wrapped.
+// MintApplianceToken issues a machine's unseal token, wrapped.
 //
 // What comes back is a single-use wrapping token with a short TTL, not the token
 // itself. The real token stays inside OpenBao until the node unwraps it, so it
@@ -76,7 +85,10 @@ func MintApplianceToken(ctx context.Context, client *api.Client, cfg ApplianceTo
 		return "", "", fmt.Errorf("a wrapping TTL is required; without one the token comes back in the clear")
 	}
 
-	name := ApplianceKeyName(cfg.Region)
+	if err := ValidateApplianceMachine(cfg.Region, cfg.Machine); err != nil {
+		return "", "", err
+	}
+	role := ApplianceMachineRoleName(cfg.Region, cfg.Machine)
 
 	wrapped, err := wrappingClient(client, wrapTTL)
 	if err != nil {
@@ -86,16 +98,16 @@ func MintApplianceToken(ctx context.Context, client *api.Client, cfg ApplianceTo
 	// The role's allowed_policies would supply the same set when a request
 	// names none, but that is a fallback inside OpenBao's token store. Naming
 	// the policy makes the request itself say what the token carries.
-	resp, err := wrapped.Logical().WriteWithContext(ctx, "auth/token/create/"+name, map[string]any{
-		"display_name": name,
-		"policies":     []string{name},
-		"meta":         map[string]string{"region": cfg.Region},
+	resp, err := wrapped.Logical().WriteWithContext(ctx, "auth/token/create/"+role, map[string]any{
+		"display_name": role,
+		"policies":     []string{ApplianceKeyName(cfg.Region)},
+		"meta":         map[string]string{"region": cfg.Region, "machine": cfg.Machine},
 	})
 	if err != nil {
-		return "", "", fmt.Errorf("mint the %s unseal token: %w", cfg.Region, err)
+		return "", "", fmt.Errorf("mint the %s unseal token: %w", role, err)
 	}
 	if resp == nil || resp.WrapInfo == nil {
-		return "", "", refuseUnwrappedToken(ctx, client, cfg.Region, resp)
+		return "", "", refuseUnwrappedToken(ctx, client, role, resp)
 	}
 
 	return resp.WrapInfo.Token, resp.WrapInfo.WrappedAccessor, nil
@@ -152,8 +164,8 @@ func wrappingClient(client *api.Client, wrapTTL string) (*api.Client, error) {
 // credential with the region's policy. Returning the error alone would drop its
 // accessor, leaving a token nothing can revoke and an operator whose retry mints
 // a second one.
-func refuseUnwrappedToken(ctx context.Context, client *api.Client, region string, resp *api.Secret) error {
-	refusal := fmt.Errorf("the %s unseal token came back unwrapped; refusing to return it", region)
+func refuseUnwrappedToken(ctx context.Context, client *api.Client, role string, resp *api.Secret) error {
+	refusal := fmt.Errorf("the %s unseal token came back unwrapped; refusing to return it", role)
 	if resp == nil || resp.Auth == nil || resp.Auth.Accessor == "" {
 		return refusal
 	}
@@ -202,12 +214,90 @@ func RevokeTokenByAccessor(ctx context.Context, client *api.Client, accessor str
 	return fmt.Errorf("revoke token %s: %w", accessor, err)
 }
 
-// RemoveApplianceTokenRole deletes a region's token role, so nothing can mint
-// against it after the region is retired.
-func RemoveApplianceTokenRole(ctx context.Context, client *api.Client, region string) error {
-	path := applianceRolePath(ApplianceKeyName(region))
+// RemoveApplianceTokenRole deletes a token role, so nothing can mint against it
+// once its machine is removed or its region retired. The role is named by
+// ApplianceMachineRoleName, or by ApplianceKeyName for the single role a region
+// held before its machines had roles of their own.
+func RemoveApplianceTokenRole(ctx context.Context, client *api.Client, role string) error {
+	path := applianceRolePath(role)
 	if _, err := client.Logical().DeleteWithContext(ctx, path); err != nil {
 		return fmt.Errorf("delete token role %s: %w", path, err)
+	}
+	return nil
+}
+
+// ApplianceMachineRoleName names the token role of one machine of a region,
+// such as appliance-unseal-eu-central-3-b.
+func ApplianceMachineRoleName(region, machine string) string {
+	return ApplianceKeyName(region) + "-" + machine
+}
+
+// ApplianceMachineRoles lists the machines of a region that have a token role,
+// by their suffix.
+//
+// A role can exist without a recorded accessor, when a mint died between
+// writing the role and recording its token, so whoever removes a machine reads
+// the roles as well as the accessors.
+func ApplianceMachineRoles(ctx context.Context, client *api.Client, region string) ([]string, error) {
+	resp, err := client.Logical().ListWithContext(ctx, "auth/token/roles")
+	if err != nil {
+		return nil, fmt.Errorf("list token roles: %w", err)
+	}
+	// A token store with no roles lists as an empty response.
+	if resp == nil {
+		return nil, nil
+	}
+	raw, ok := resp.Data["keys"].([]any)
+	if !ok {
+		return nil, fmt.Errorf("list token roles: keys is %T, not a list", resp.Data["keys"])
+	}
+
+	prefix := ApplianceKeyName(region) + "-"
+	var machines []string
+	for _, item := range raw {
+		role, ok := item.(string)
+		if !ok {
+			return nil, fmt.Errorf("list token roles: a key is %T, not a string", item)
+		}
+		machine, found := strings.CutPrefix(role, prefix)
+		if found && machineName.MatchString(machine) {
+			machines = append(machines, machine)
+		}
+	}
+	return machines, nil
+}
+
+// machineName is the suffix a machine is listed under in a stage's appliances.
+var machineName = regexp.MustCompile(`^[a-z]$`)
+
+// endsInMachineSuffix matches a region label that ends the way a machine role
+// name does.
+var endsInMachineSuffix = regexp.MustCompile(`-[a-z]$`)
+
+// ValidateApplianceMachine refuses a machine suffix other than one lowercase
+// letter, and a region label ending in a hyphen and a letter.
+//
+// The second rule keeps role names unambiguous. Region foo-a's single role
+// would otherwise be named like machine a of region foo, and removing that
+// machine would delete the other region's role.
+func ValidateApplianceMachine(region, machine string) error {
+	if err := ValidateApplianceRegionLabel(region); err != nil {
+		return err
+	}
+	if !machineName.MatchString(machine) {
+		return fmt.Errorf("machine %q is not one lowercase letter, such as a or b", machine)
+	}
+	return nil
+}
+
+// ValidateApplianceRegionLabel refuses a region label that ends in a hyphen and
+// a letter. See ValidateApplianceMachine.
+func ValidateApplianceRegionLabel(region string) error {
+	if region == "" {
+		return fmt.Errorf("a region is required")
+	}
+	if endsInMachineSuffix.MatchString(region) {
+		return fmt.Errorf("region %q ends in a hyphen and a letter, which is how machine role names end", region)
 	}
 	return nil
 }

@@ -243,21 +243,73 @@ variable "seed_trigger" {
 }
 
 variable "appliances" {
-  description = "The appliances this stage serves: each region label and its node's egress IPv4 address. Each region gets a transit key its node's OpenBao seals against and, in a stage that takes backups, a writer user. The address is the only source the signing service admits for that node and what its unseal token is bound to."
-  type        = map(string)
+  description = "The appliances this stage serves: each region label mapped to its machines, each a one-letter suffix and that machine's egress IPv4 address. Two machines may share an address. Each region gets a transit key its node's OpenBao seals against and, in a stage that takes backups, a writer user. Each machine gets its own unseal token bound to its address, and the signing service admits every listed address. Set this or legacy_appliances, not both."
+  type        = map(map(string))
   default     = {}
 
   validation {
-    condition = alltrue([
-      for address in values(var.appliances) : can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$", address)) && can(cidrhost("${address}/32", 0))
-    ])
-    error_message = "Each appliances value must be a bare IPv4 address, without a prefix length."
+    condition = alltrue(flatten([
+      for machines in values(var.appliances) : [
+        for address in values(machines) : can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$", address)) && can(cidrhost("${address}/32", 0))
+      ]
+    ]))
+    error_message = "Each machine's address must be a bare IPv4 address, without a prefix length."
+  }
+
+  validation {
+    condition = alltrue(flatten([
+      for machines in values(var.appliances) : [for machine in keys(machines) : can(regex("^[a-z]$", machine))]
+    ]))
+    error_message = "Each machine is named by one lowercase letter, such as a or b."
+  }
+
+  validation {
+    condition     = alltrue([for machines in values(var.appliances) : length(machines) > 0])
+    error_message = "Each region in appliances lists at least one machine. Retire a region by moving it to retired_appliance_regions."
+  }
+
+  # A machine's token role is appliance-unseal-<region>-<machine>, so a region
+  # label ending in a hyphen and a letter would name the same role as a machine
+  # of another region.
+  validation {
+    condition     = alltrue([for region in keys(var.appliances) : !can(regex("-[a-z]$", region))])
+    error_message = "A region label must not end in a hyphen and a letter, which is how machine role names end."
   }
 
   # A retired region's node must lose its signer access along with its unseal key.
   validation {
     condition     = length(setintersection(keys(var.appliances), var.retired_appliance_regions)) == 0
-    error_message = "A region in retired_appliance_regions must not stay in appliances. Retiring a region removes its entry, address included."
+    error_message = "A region in retired_appliance_regions must not stay in appliances. Retiring a region removes its entry, addresses included."
+  }
+}
+
+# Removed once every stage lists machines; see
+# docs/decisions/2026-12-machines-per-node.md.
+variable "legacy_appliances" {
+  description = "The appliances of a stage that has not yet moved to listing machines: each region label and its node's egress IPv4 address. A stage set this way gets the vault-phase input, signer addresses and backup users it got before machines existed, so its provision image needs no change. Set this or appliances, not both."
+  type        = map(string)
+  default     = {}
+
+  validation {
+    condition = alltrue([
+      for address in values(var.legacy_appliances) : can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$", address)) && can(cidrhost("${address}/32", 0))
+    ])
+    error_message = "Each legacy_appliances value must be a bare IPv4 address, without a prefix length."
+  }
+
+  validation {
+    condition     = alltrue([for region in keys(var.legacy_appliances) : !can(regex("-[a-z]$", region))])
+    error_message = "A region label must not end in a hyphen and a letter, which is how machine role names end."
+  }
+
+  validation {
+    condition     = length(var.legacy_appliances) == 0 || length(var.appliances) == 0
+    error_message = "Set appliances or legacy_appliances, not both. A stage moves to appliances together with the provision image that understands it."
+  }
+
+  validation {
+    condition     = length(setintersection(keys(var.legacy_appliances), var.retired_appliance_regions)) == 0
+    error_message = "A region in retired_appliance_regions must not stay in legacy_appliances. Retiring a region removes its entry, address included."
   }
 }
 

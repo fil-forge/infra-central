@@ -124,22 +124,23 @@ DEPOSIT   ?= 3
 fund-payer:
 	AWS_REGION=$(AWS_REGION) scripts/fund-payer.sh --stage $(STAGE) --deposit $(DEPOSIT) $(FUND_ARGS)
 
-# Mint a regional appliance's unseal credential and, in stages that take
-# backups, its backup key. Each credential the region already holds is skipped,
-# so re-running is safe. The region's transit key and backup writer must already
-# exist, which means the region committed to appliances and merged. The unseal
-# token is bound to the region's address there; MINT_ARGS='--node-ip <address>'
-# binds it elsewhere.
+# Mint one machine's unseal credential and, in stages that take backups, its
+# region's backup key. Each credential already held is skipped, so re-running
+# is safe. The region's transit key and backup writer must already exist, which
+# means the region committed to appliances and merged. The unseal token is bound
+# to the machine's address there. MACHINE is required where the stage lists
+# machines and refused where it lists one address per region.
 #
-#   make mint-appliance-credentials STAGE=staging REGION=eu-central-3
-#   make mint-appliance-credentials STAGE=staging REGION=eu-central-3 MINT_ARGS=--reissue-unseal-token
-#   make mint-appliance-credentials STAGE=staging REGION=eu-central-3 MINT_ARGS=--reissue-backup-key
+#   make mint-appliance-credentials STAGE=staging REGION=eu-central-3 MACHINE=a
+#   make mint-appliance-credentials STAGE=staging REGION=eu-central-3 MACHINE=a MINT_ARGS=--reissue-unseal-token
+#   make mint-appliance-credentials STAGE=staging REGION=eu-central-3 MACHINE=a MINT_ARGS=--reissue-backup-key
 REGION     ?=
+MACHINE    ?=
 MINT_ARGS  ?=
 
 .PHONY: mint-appliance-credentials
 mint-appliance-credentials:
-	AWS_REGION=$(AWS_REGION) scripts/mint-appliance-credentials.sh --stage $(STAGE) --region $(REGION) $(MINT_ARGS)
+	AWS_REGION=$(AWS_REGION) scripts/mint-appliance-credentials.sh --stage $(STAGE) --region $(REGION) $(if $(MACHINE),--machine $(MACHINE)) $(MINT_ARGS)
 
 # Keep a second copy of an appliance OpenBao's root token and recovery key in
 # central's OpenBao. The script prompts for both; neither is passed here.
@@ -231,7 +232,7 @@ check:
 	scripts/check-appliance-regions.sh
 # Each module's tofu tests, planned against a mock AWS: the appliances map, the
 # signing service's admitted addresses, and the backup writer's policy.
-	set -euo pipefail; for module in platform platform/appliance-backups apps shared/ecs-service; do \
+	set -euo pipefail; for module in platform platform/appliance-backups platform/appliance-machines apps shared/ecs-service; do \
 		tofu -chdir=terraform/modules/$$module init -backend=false -input=false >/dev/null; \
 		tofu -chdir=terraform/modules/$$module test; \
 	done

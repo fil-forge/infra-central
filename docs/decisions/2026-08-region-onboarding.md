@@ -8,6 +8,12 @@
 > guards staging's keys the way it guarded dev's. See [Continuous Deployment to
 > Staging](https://github.com/fil-one/RFC/pull/43).
 
+> **Update 2026-12-03:** A node may run several machines, and each machine holds its own unseal
+> token, minted through the role `appliance-unseal-<region>-<machine>` and recorded at
+> `appliance/<region>/<machine>/unseal-token.accessor`. The skip and reissue rules in "Only the
+> accessor is stored" now apply per machine, so a node with two machines holds two live tokens. See
+> [Each machine of a node holds its own unseal token](2026-12-machines-per-node.md).
+
 A FilOne Appliance cannot boot or serve traffic until central does two things for it: create the
 transit key its local OpenBao seals against, and register its identities with sprue, hilt and the
 delegator. This document records the choices behind the automation that does both, and what each

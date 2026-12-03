@@ -22,7 +22,7 @@ services back up.
 - **`signing-service/payer-key` and `delegator/transactor-key`.** Real funds
   live at these addresses.
 - **Every service identity and the three central proofs.**
-- **Each region's `unseal-token.accessor` and `hilt-ingot-s3-proof`.** hilt's key
+- **Each machine's `unseal-token.accessor` and each region's `hilt-ingot-s3-proof`.** hilt's key
   and the Ingot DID are unchanged, so the stored delegation still verifies and
   the node keeps its copy.
 
