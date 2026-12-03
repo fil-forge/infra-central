@@ -201,10 +201,20 @@ Follow [reset-apps.md](reset-apps.md) steps 1 and 2.
 ### 5. Point the node at it
 
 Merge the change to `FWSS_ADDRESS` and `FWSS_VIEW_ADDRESS` in infra-nodes' `nodes/<node>/node.env` as soon as central
-reports the stage up. The reconcile pass that follows starts each Piri against the new FWSS, and `piri init` creates
-its proof set there. Merged before the node reset, it starts Piri against the new FWSS with the old proof set in its
-database. An image bump that merges between the node reset and this change starts Piri on the old FWSS. Keep the
-window short and watch infra-nodes' open pull requests during it.
+reports the stage up. Merged before the node reset, it starts Piri against the new FWSS with the old proof set in its
+database.
+
+Then, on the appliance host, bring the checkout to that commit and follow [reset-apps.md](reset-apps.md) step 3:
+
+```bash
+. /etc/fil-one/node.conf
+git -C "$FILONE_CHECKOUT" fetch origin && git -C "$FILONE_CHECKOUT" reset --hard origin/main
+```
+
+`provision-apps.sh` starts each Piri against the new FWSS and lets its `piri init` create the proof set there. A
+reconcile pass cannot: every other start runs init with `--require-existing-proof-set`, so on the reset node's empty
+data directories each Piri would refuse to start. Reconcile stays off from step 4 until step 3 of reset-apps.md turns
+it back on, so nothing starts Piri on the old FWSS in between. Keep the window short all the same.
 
 ### 6. Onboard and verify
 
