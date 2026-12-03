@@ -23,7 +23,7 @@ appliances = {
 }
 ```
 
-The suffix matches `^[a-z]$`: `a` and `b` for the two machines, `c` for the witness. Two machines
+The suffix matches `^[a-z]$`: `a` and `b` for the two machines, `w` for the witness. Two machines
 may list the same address. Machine `b` of `eu-central-3` is `eu-central-3-b`:
 
 | What | Name |
@@ -38,8 +38,7 @@ would have the same name as region `foo`'s machine `a`.
 A list of addresses with the name derived from the position was rejected. Removing the first entry
 would renumber the second, and the next mint would treat the surviving machine as new and revoke
 the token it is running on. Naming the token by its address was rejected because a shared address
-gives two machines one name, and they would then share one token. Revoking a compromised standby
-would cut the active machine off too.
+gives two machines one name, and they would then share one token.
 
 ## Each machine is minted, reissued and revoked on its own
 
