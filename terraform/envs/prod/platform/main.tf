@@ -63,8 +63,8 @@ variable "provision_image_digest" {
 }
 
 variable "appliances" {
-  description = "The appliances this stage serves, each region label with its node's egress IPv4 address, in terraform.tfvars. See docs/appliance-onboarding.md."
-  type        = map(string)
+  description = "The appliances this stage serves, each region label with its machines, each a one-letter suffix and its egress IPv4 address, in terraform.tfvars. See docs/appliance-onboarding.md."
+  type        = map(map(string))
   default     = {}
 }
 
@@ -105,11 +105,7 @@ module "platform" {
 
   chain = var.chain
 
-  # Prod's provision image predates machines, so its single-address map goes
-  # in the input that keeps the vault phase's input as that image expects.
-  # Prod moves to appliances, with the newer image, in a change of its own; see
-  # docs/decisions/2026-12-machines-per-node.md.
-  legacy_appliances         = var.appliances
+  appliances                = var.appliances
   retired_appliance_regions = var.retired_appliance_regions
 
   # Each backup is locked for 35 days in compliance mode, which is what RFC 37
