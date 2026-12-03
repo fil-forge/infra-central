@@ -110,13 +110,20 @@ Leaving the old versions in place costs only storage.
 
 ### 3. Bring the node back
 
-On the appliance host, run keygen, deploy the apps and turn reconcile back on:
+On the appliance host, run keygen, start the apps with `provision-apps.sh` and
+turn reconcile back on:
 
 ```bash
 scripts/host/keygen.sh
-scripts/host/deploy-apps.sh
+scripts/host/provision-apps.sh
 systemctl enable --now filone-reconcile.timer
 ```
+
+`provision-apps.sh` is the only script that lets a Piri create a proof set. It
+marks each Piri whose data directory holds no config, and only a marked Piri's
+first `piri init` may create one. A plain `deploy-apps.sh` here leaves every
+Piri refusing to start. The script skips the secrets OpenBao already holds and
+is safe to rerun.
 
 keygen reissues a Piri's delegation to sprue when the Piri's DID, sprue's DID or
 the delegated commands differ from the stored delegation's, and leaves
@@ -124,8 +131,11 @@ everything else alone. The deploy does not do this, and step 5 hands sprue the
 stored delegation.
 
 Each Piri runs `piri init`, which the registrar refuses with a 403 until its DID
-is onboarded; the container restarts until then, and the deploy ends by
-reporting every Piri as not healthy.
+is onboarded; the container restarts until then, and `provision-apps.sh` stops
+with `deploy-apps.sh failed`, reporting every Piri as not healthy. Each Piri
+keeps its mark while its first init fails, so it creates its proof set on a
+restart after step 5. Rerun `provision-apps.sh` once every Piri is healthy, for
+its acceptance checks.
 
 ### 4. Fund new Piri wallets
 
