@@ -138,7 +138,7 @@ than 72 hours. With OpenBao's root token, look for live tokens created through t
 ```bash
 for accessor in $(bao list -format=json auth/token/accessors | jq -r '.[]'); do
   bao token lookup -format=json -accessor "$accessor" \
-    | jq -r --arg a "$accessor" 'select(.data.role | startswith("appliance-unseal-<region>")) | "\(.data.role) \($a)"'
+    | jq -r --arg a "$accessor" 'select(.data.role | test("^appliance-unseal-<region>(-[a-z])?$")) | "\(.data.role) \($a)"'
 done
 ```
 
