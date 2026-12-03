@@ -61,6 +61,11 @@ output "retired_appliances" {
   value       = module.platform.retired_appliances
 }
 
+output "removed_appliance_machines" {
+  description = "Machines whose unseal token the last vault run revoked because appliances no longer lists them."
+  value       = module.platform.removed_appliance_machines
+}
+
 output "pandora_vpn_connections" {
   description = "Each compatibility server site's VPN connection, tunnel addresses and the ARN of the Secrets Manager secret holding its pre-shared keys. docs/pandora-vpn.md says what to send the site's operator."
   value       = module.platform.pandora_vpn_connections

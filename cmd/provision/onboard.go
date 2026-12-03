@@ -127,12 +127,12 @@ func decodePiriProof(req Request) ([]byte, error) {
 //
 // A mistyped --region is otherwise accepted, and hilt registers the Ingot under
 // the typo permanently: it has no command to move a provider, so the region
-// would have to be retired and onboarded again. The recorded token accessor is the
+// would have to be retired and onboarded again. A recorded token accessor is the
 // evidence that the label is real, because an appliance cannot hold the DIDs
 // this phase is given without having unsealed with a token minted for exactly
 // that label.
 func (d *deps) requireProvisionedRegion(ctx context.Context, region string) error {
-	_, found, err := d.store.LookupPublic(ctx, applianceService(region), unsealTokenAccessorKey)
+	found, err := regionHasTokenOnRecord(ctx, d.store, region)
 	if err != nil {
 		return err
 	}
@@ -142,6 +142,18 @@ func (d *deps) requireProvisionedRegion(ctx context.Context, region string) erro
 			region)
 	}
 	return nil
+}
+
+// regionHasTokenOnRecord reports whether any machine of the region, or the
+// region's single token from before each machine had its own, has an accessor
+// on record.
+func regionHasTokenOnRecord(ctx context.Context, store applianceTokenStore, region string) (bool, error) {
+	machines, err := recordedMachineAccessors(ctx, store, region)
+	if err != nil || len(machines) > 0 {
+		return len(machines) > 0, err
+	}
+	_, found, err := store.LookupPublic(ctx, applianceService(region), unsealTokenAccessorKey)
+	return found, err
 }
 
 func validateOnboardRequest(req Request) error {

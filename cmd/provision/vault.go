@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/openbao/openbao/api/v2"
@@ -137,6 +139,13 @@ func (d *deps) reconcileApplianceKeys(ctx context.Context, client *api.Client, r
 	if err != nil {
 		return err
 	}
+	// Checked before anything changes, so a list that would revoke a running
+	// machine's token by mistake fails the apply with nothing touched.
+	if req.ApplianceMachines != nil {
+		if err := validateApplianceMachines(plan.Active, req.ApplianceMachines); err != nil {
+			return err
+		}
+	}
 
 	slog.Info("reconciling appliance transit keys",
 		"live", plan.Active, "retiring", plan.Remove)
@@ -159,10 +168,114 @@ func (d *deps) reconcileApplianceKeys(ctx context.Context, client *api.Client, r
 	for _, region := range plan.Active {
 		resp.ApplianceKeys = append(resp.ApplianceKeys, vaultinit.ApplianceKeyName(region))
 	}
+
+	// A stage still on one address per region sends no machines, and its
+	// region's single token is the operator's to replace, so nothing here
+	// touches it.
+	if req.ApplianceMachines == nil {
+		return nil
+	}
+	for _, region := range plan.Active {
+		removed, err := removeUnlistedMachines(ctx, client, d.store, region, req.ApplianceMachines[region])
+		if err != nil {
+			return err
+		}
+		resp.RemovedMachines = append(resp.RemovedMachines, removed...)
+	}
+	resp.ApplianceMachines = req.ApplianceMachines
 	return nil
 }
 
-// retireAppliance revokes a retired region's unseal token, removes the
+// validateApplianceMachines refuses a machine list that does not name exactly
+// the live regions, each with at least one valid machine.
+//
+// A live region missing from the list would read as "remove all its machines",
+// which revokes the tokens of a node that is running. Terraform builds the list
+// from the same map as the region list, so a mismatch is a caller bug.
+func validateApplianceMachines(active []string, machines map[string][]string) error {
+	activeSet := map[string]bool{}
+	for _, region := range active {
+		activeSet[region] = true
+		if len(machines[region]) == 0 {
+			return fmt.Errorf("appliance_machines lists no machine for live region %s", region)
+		}
+	}
+	for region, list := range machines {
+		if !activeSet[region] {
+			return fmt.Errorf("appliance_machines lists region %s, which appliance_regions does not", region)
+		}
+		seen := map[string]bool{}
+		for _, machine := range list {
+			if err := vaultinit.ValidateApplianceMachine(region, machine); err != nil {
+				return fmt.Errorf("appliance_machines: %w", err)
+			}
+			if seen[machine] {
+				return fmt.Errorf("appliance_machines lists machine %s of region %s twice", machine, region)
+			}
+			seen[machine] = true
+		}
+	}
+	return nil
+}
+
+// removeUnlistedMachines revokes the token and deletes the role and accessor of
+// every machine of a region that Central knows and the list leaves out, and
+// returns them as <region>-<machine>.
+//
+// Central knows a machine by its role or by its recorded accessor. A mint that
+// died between writing the role and recording the token leaves a role alone,
+// and that role could still mint, so it is removed too. A listed machine with
+// neither is left for its first mint.
+func removeUnlistedMachines(ctx context.Context, client *api.Client, store applianceTokenStore, region string, listed []string) ([]string, error) {
+	accessors, err := recordedMachineAccessors(ctx, store, region)
+	if err != nil {
+		return nil, err
+	}
+	roles, err := vaultinit.ApplianceMachineRoles(ctx, client, region)
+	if err != nil {
+		return nil, err
+	}
+
+	known := map[string]bool{}
+	for machine := range accessors {
+		known[machine] = true
+	}
+	for _, machine := range roles {
+		known[machine] = true
+	}
+	for _, machine := range listed {
+		delete(known, machine)
+	}
+
+	var removed []string
+	for _, machine := range slices.Sorted(maps.Keys(known)) {
+		name := vaultinit.ApplianceMachineRoleName(region, machine)
+		slog.Warn("removing a machine the stage no longer lists; it can never unseal again", "machine", name)
+		if err := removeMachineToken(ctx, client, store, region, machine, accessors[machine]); err != nil {
+			return removed, err
+		}
+		removed = append(removed, name)
+	}
+	return removed, nil
+}
+
+// removeMachineToken revokes a machine's token, deletes its role, and deletes
+// its accessor last, so a failure part way leaves the accessor for the next run
+// to find.
+func removeMachineToken(ctx context.Context, client *api.Client, store applianceTokenStore, region, machine, accessor string) error {
+	if accessor != "" {
+		if err := vaultinit.RevokeTokenByAccessor(ctx, client, accessor); err != nil {
+			return err
+		}
+	}
+	if err := vaultinit.RemoveApplianceTokenRole(ctx, client, vaultinit.ApplianceMachineRoleName(region, machine)); err != nil {
+		return err
+	}
+	_, err := store.Delete(ctx, applianceService(region), machineAccessorKey(machine))
+	return err
+}
+
+// retireAppliance revokes a retired region's unseal tokens, removes the
 // parameters describing it and the copy of its root credentials, and destroys
 // its transit key.
 //
@@ -176,24 +289,11 @@ func (d *deps) reconcileApplianceKeys(ctx context.Context, client *api.Client, r
 func (d *deps) retireAppliance(ctx context.Context, client *api.Client, region string) error {
 	slog.Warn("retiring an appliance region; its node can never unseal again", "region", region)
 
-	service := applianceService(region)
-	accessor, found, err := d.store.LookupPublic(ctx, service, unsealTokenAccessorKey)
-	if err != nil {
-		return err
-	}
-	if found {
-		if err := vaultinit.RevokeTokenByAccessor(ctx, client, accessor); err != nil {
-			return err
-		}
-	}
-
-	// The role goes too, so nothing can mint a fresh token for a region that no
-	// longer has a key to grant access to.
-	if err := vaultinit.RemoveApplianceTokenRole(ctx, client, region); err != nil {
+	if err := revokeRegionTokens(ctx, client, d.store, region); err != nil {
 		return err
 	}
 
-	deleted, err := d.store.DeletePrefix(ctx, service)
+	deleted, err := d.store.DeletePrefix(ctx, applianceService(region))
 	if err != nil {
 		return err
 	}
@@ -209,6 +309,46 @@ func (d *deps) retireAppliance(ctx context.Context, client *api.Client, region s
 	}
 
 	slog.Info("retired appliance region", "region", region, "parameters_deleted", len(deleted))
+	return nil
+}
+
+// revokeRegionTokens revokes every machine's token and the region's single token
+// from before each machine had its own, and deletes every role they were minted
+// through, so nothing can mint a fresh token for a region that no longer has a
+// key to grant access to.
+//
+// The accessors stay for the caller's prefix delete.
+func revokeRegionTokens(ctx context.Context, client *api.Client, store applianceTokenStore, region string) error {
+	accessors, err := recordedMachineAccessors(ctx, store, region)
+	if err != nil {
+		return err
+	}
+	legacy, found, err := store.LookupPublic(ctx, applianceService(region), unsealTokenAccessorKey)
+	if err != nil {
+		return err
+	}
+	if found {
+		accessors[""] = legacy
+	}
+	for _, accessor := range accessors {
+		if err := vaultinit.RevokeTokenByAccessor(ctx, client, accessor); err != nil {
+			return err
+		}
+	}
+
+	machines, err := vaultinit.ApplianceMachineRoles(ctx, client, region)
+	if err != nil {
+		return err
+	}
+	roles := []string{vaultinit.ApplianceKeyName(region)}
+	for _, machine := range machines {
+		roles = append(roles, vaultinit.ApplianceMachineRoleName(region, machine))
+	}
+	for _, role := range roles {
+		if err := vaultinit.RemoveApplianceTokenRole(ctx, client, role); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

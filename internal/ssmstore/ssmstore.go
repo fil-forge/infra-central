@@ -254,6 +254,37 @@ func (s *Store) ListPublic(ctx context.Context, service, subPrefix string) (map[
 	return values, nil
 }
 
+// ListPublicTree returns the values of every plaintext parameter under a
+// service's prefix, keyed by the name relative to that prefix, such as
+// "a/unseal-token.accessor".
+//
+// It exists for the unseal-token accessors of a region's machines, which share
+// their last segment, so ListPublic would collapse them into one entry.
+func (s *Store) ListPublicTree(ctx context.Context, service string) (map[string]string, error) {
+	prefix := s.Prefix(service)
+
+	values := map[string]string{}
+	var token *string
+	for {
+		out, err := s.client.GetParametersByPath(ctx, &ssm.GetParametersByPathInput{
+			Path:      aws.String(prefix),
+			Recursive: aws.Bool(true),
+			NextToken: token,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("list %s: %w", prefix, err)
+		}
+		for _, param := range out.Parameters {
+			values[strings.TrimPrefix(aws.ToString(param.Name), prefix+"/")] = aws.ToString(param.Value)
+		}
+		if out.NextToken == nil {
+			break
+		}
+		token = out.NextToken
+	}
+	return values, nil
+}
+
 // DeletePrefix removes every parameter under a service prefix and returns the
 // names it deleted.
 //

@@ -33,18 +33,21 @@ chain = {
   }
 }
 
-# The appliances this stage serves: each region label and its node's egress
-# IPv4 address. Adding one creates the transit key its node's OpenBao seals
-# against and the IAM user it writes backups as, binds the node's unseal token
-# to the address, and makes the address the only source the signing service
-# admits for that node, since the service signs with the payer key for whoever
-# reaches it. Retiring one moves its label to retired_appliance_regions, which
-# destroys the key and the user and revokes the token; a retired label stays in
-# that list. docs/appliance-onboarding.md is the procedure for both.
+# The appliances this stage serves: each region label and its machines, each
+# named by one letter and mapped to its egress IPv4 address. Adding a region
+# creates the transit key its node's OpenBao seals against and the IAM user it
+# writes backups as. Each machine's unseal token is bound to its address, and
+# the signing service admits only the listed addresses, since it signs with the
+# payer key for whoever reaches it. Removing a machine revokes its token.
+# Retiring a region moves its label to retired_appliance_regions, which destroys
+# the key and the user and revokes every machine's token; a retired label stays
+# in that list. docs/appliance-onboarding.md is the procedure for each.
 #
 # eu-central-3 is the Servers.com host in fil-forge/infra-nodes
 # (terraform/envs/staging/eu-central-3/main.tf).
 appliances = {
-  eu-central-3 = "23.83.66.244"
+  eu-central-3 = {
+    a = "23.83.66.244"
+  }
 }
 retired_appliance_regions = ["pilot-mad"]

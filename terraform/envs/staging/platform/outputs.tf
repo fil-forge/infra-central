@@ -59,3 +59,8 @@ output "retired_appliances" {
   description = "Regions the last vault run destroyed keys for. Those nodes can never unseal again. The result stays in state until the next run, so a non-empty list records that retirement and does not mean this apply destroyed anything."
   value       = module.platform.retired_appliances
 }
+
+output "removed_appliance_machines" {
+  description = "Machines whose unseal token the last vault run revoked because appliances no longer lists them."
+  value       = module.platform.removed_appliance_machines
+}

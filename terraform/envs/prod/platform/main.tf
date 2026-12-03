@@ -105,7 +105,11 @@ module "platform" {
 
   chain = var.chain
 
-  appliances                = var.appliances
+  # Prod's provision image predates machines, so its single-address map goes
+  # in the input that keeps the vault phase's input as that image expects.
+  # Prod moves to appliances, with the newer image, in a change of its own; see
+  # docs/decisions/2026-12-machines-per-node.md.
+  legacy_appliances         = var.appliances
   retired_appliance_regions = var.retired_appliance_regions
 
   # Each backup is locked for 35 days in compliance mode, which is what RFC 37
