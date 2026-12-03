@@ -141,10 +141,8 @@ func (d *deps) reconcileApplianceKeys(ctx context.Context, client *api.Client, r
 	}
 	// Checked before anything changes, so a list that would revoke a running
 	// machine's token by mistake fails the apply with nothing touched.
-	if req.ApplianceMachines != nil {
-		if err := validateApplianceMachines(plan.Active, req.ApplianceMachines); err != nil {
-			return err
-		}
+	if err := validateApplianceMachines(plan.Active, req.ApplianceMachines); err != nil {
+		return err
 	}
 
 	slog.Info("reconciling appliance transit keys",
@@ -169,12 +167,6 @@ func (d *deps) reconcileApplianceKeys(ctx context.Context, client *api.Client, r
 		resp.ApplianceKeys = append(resp.ApplianceKeys, vaultinit.ApplianceKeyName(region))
 	}
 
-	// A stage still on one address per region sends no machines, and its
-	// region's single token is the operator's to replace, so nothing here
-	// touches it.
-	if req.ApplianceMachines == nil {
-		return nil
-	}
 	for _, region := range plan.Active {
 		removed, err := removeUnlistedMachines(ctx, client, d.store, region, req.ApplianceMachines[region])
 		if err != nil {
@@ -312,23 +304,15 @@ func (d *deps) retireAppliance(ctx context.Context, client *api.Client, region s
 	return nil
 }
 
-// revokeRegionTokens revokes every machine's token and the region's single token
-// from before each machine had its own, and deletes every role they were minted
-// through, so nothing can mint a fresh token for a region that no longer has a
-// key to grant access to.
+// revokeRegionTokens revokes every machine's token and deletes every role they
+// were minted through, so nothing can mint a fresh token for a region that no
+// longer has a key to grant access to.
 //
 // The accessors stay for the caller's prefix delete.
 func revokeRegionTokens(ctx context.Context, client *api.Client, store applianceTokenStore, region string) error {
 	accessors, err := recordedMachineAccessors(ctx, store, region)
 	if err != nil {
 		return err
-	}
-	legacy, found, err := store.LookupPublic(ctx, applianceService(region), unsealTokenAccessorKey)
-	if err != nil {
-		return err
-	}
-	if found {
-		accessors[""] = legacy
 	}
 	for _, accessor := range accessors {
 		if err := vaultinit.RevokeTokenByAccessor(ctx, client, accessor); err != nil {
@@ -340,12 +324,8 @@ func revokeRegionTokens(ctx context.Context, client *api.Client, store appliance
 	if err != nil {
 		return err
 	}
-	roles := []string{vaultinit.ApplianceKeyName(region)}
 	for _, machine := range machines {
-		roles = append(roles, vaultinit.ApplianceMachineRoleName(region, machine))
-	}
-	for _, role := range roles {
-		if err := vaultinit.RemoveApplianceTokenRole(ctx, client, role); err != nil {
+		if err := vaultinit.RemoveApplianceTokenRole(ctx, client, vaultinit.ApplianceMachineRoleName(region, machine)); err != nil {
 			return err
 		}
 	}

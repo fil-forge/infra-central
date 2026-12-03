@@ -1,9 +1,8 @@
-run "lists_the_regions_of_either_shape" {
+run "lists_the_regions" {
   command = plan
 
   variables {
-    appliances        = { us-east-2 = { a = "198.51.100.9" }, eu-central-3 = { a = "203.0.113.7", b = "203.0.113.8" } }
-    legacy_appliances = {}
+    appliances = { us-east-2 = { a = "198.51.100.9" }, eu-central-3 = { a = "203.0.113.7", b = "203.0.113.8" } }
   }
 
   assert {
@@ -16,8 +15,7 @@ run "sends_each_regions_machines_to_the_vault_phase" {
   command = plan
 
   variables {
-    appliances        = { eu-central-3 = { b = "203.0.113.8", a = "203.0.113.7" } }
-    legacy_appliances = {}
+    appliances = { eu-central-3 = { b = "203.0.113.8", a = "203.0.113.7" } }
   }
 
   assert {
@@ -26,27 +24,11 @@ run "sends_each_regions_machines_to_the_vault_phase" {
   }
 }
 
-# A stage on legacy_appliances runs a provision image that predates machines.
-run "adds_nothing_to_the_vault_input_of_a_legacy_stage" {
-  command = plan
-
-  variables {
-    appliances        = {}
-    legacy_appliances = { us-east-2 = "198.51.100.9" }
-  }
-
-  assert {
-    condition     = jsonencode(output.vault_input) == jsonencode({})
-    error_message = "A stage on legacy_appliances should send the vault phase nothing new."
-  }
-}
-
 run "admits_every_machine_at_the_signer" {
   command = plan
 
   variables {
-    appliances        = { eu-central-3 = { a = "203.0.113.7", b = "172.255.232.182" } }
-    legacy_appliances = {}
+    appliances = { eu-central-3 = { a = "203.0.113.7", b = "172.255.232.182" } }
   }
 
   assert {
@@ -60,8 +42,7 @@ run "keeps_both_machines_behind_a_shared_address" {
   command = plan
 
   variables {
-    appliances        = { us-east-2 = { a = "198.51.100.9", b = "198.51.100.9" } }
-    legacy_appliances = {}
+    appliances = { us-east-2 = { a = "198.51.100.9", b = "198.51.100.9" } }
   }
 
   assert {
@@ -70,26 +51,11 @@ run "keeps_both_machines_behind_a_shared_address" {
   }
 }
 
-run "admits_the_legacy_addresses_at_the_signer" {
-  command = plan
-
-  variables {
-    appliances        = {}
-    legacy_appliances = { us-east-2 = "198.51.100.9" }
-  }
-
-  assert {
-    condition     = jsonencode(output.signer_sources) == jsonencode({ us-east-2 = "198.51.100.9" })
-    error_message = "A stage on legacy_appliances should admit the addresses it admitted before."
-  }
-}
-
 run "admits_nothing_without_appliances" {
   command = plan
 
   variables {
-    appliances        = {}
-    legacy_appliances = {}
+    appliances = {}
   }
 
   assert {

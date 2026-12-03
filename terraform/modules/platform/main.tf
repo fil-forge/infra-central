@@ -160,8 +160,7 @@ check "pandora_sites_have_a_cluster" {
 module "appliance_machines" {
   source = "./appliance-machines"
 
-  appliances        = var.appliances
-  legacy_appliances = var.legacy_appliances
+  appliances = var.appliances
 }
 
 locals {
@@ -419,9 +418,6 @@ resource "aws_lambda_invocation" "vault" {
   # is here for the same reason as in seed: setting it re-invokes the phase,
   # which replicates OpenBao's root token and recovery keys. It joins the input
   # only when set, so a stage that keeps no replicas sees an unchanged input.
-  #
-  # The machines join the input only for a stage that lists them, so a stage on
-  # legacy_appliances keeps the input its provision image was built for.
   input = jsonencode(merge({
     phase                     = "vault"
     trigger                   = var.vault_trigger
@@ -446,7 +442,7 @@ resource "aws_lambda_invocation" "vault" {
     # and echoes nothing, and the apply would succeed without removing a machine
     # the stage stopped listing.
     postcondition {
-      condition     = length(module.appliance_machines.vault_input) == 0 || jsonencode(try(jsondecode(self.result).appliance_machines, {})) == jsonencode(module.appliance_machines.machines)
+      condition     = jsonencode(try(jsondecode(self.result).appliance_machines, {})) == jsonencode(module.appliance_machines.machines)
       error_message = "The vault phase did not reconcile the appliances' machines. The provision image predates machines: publish a newer one and set it in the same change as the appliances map."
     }
   }
