@@ -47,7 +47,7 @@ token is bound to it, and the signing service admits only the listed addresses (
 address has to be known before its region is committed.
 
 Each machine of a node is named by one lowercase letter: `a` and `b` for the active machine and its
-standby, `c` for a witness. Two machines may share an address. A region label must not end in a
+standby, `w` for a witness. Two machines may share an address. A region label must not end in a
 hyphen and a letter, because machine role names end that way. Why each machine holds its own token:
 [decisions/2026-12-machines-per-node.md](decisions/2026-12-machines-per-node.md).
 
