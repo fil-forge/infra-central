@@ -79,16 +79,6 @@ if [ -e "$tree/bin/aws-calls" ]; then
   failures=$((failures + 1))
 fi
 
-# mint: --node-ip and --node-cidr still override the map.
-tree="$(new_tree)"
-platform_tfvars "$tree" any-stage "$two_appliances"
-status=0
-out="$(PATH="$tree/bin:$PATH" "$tree/scripts/mint-appliance-credentials.sh" --stage any-stage --region any-region --node-ip 192.0.2.1 --yes 2>&1)" || status=$?
-expect "mint binds to --node-ip over the map" 1 "$status" "$out" "Bound to: 192.0.2.1/32"
-status=0
-out="$(PATH="$tree/bin:$PATH" "$tree/scripts/mint-appliance-credentials.sh" --stage any-stage --region any-region --node-cidr 192.0.2.0/29 --yes 2>&1)" || status=$?
-expect "mint binds to --node-cidr over the map" 1 "$status" "$out" "Bound to: 192.0.2.0/29"
-
 # mint: a reissue after an address change binds the new token to the map's address.
 tree="$(new_tree)"
 platform_tfvars "$tree" any-stage "$two_appliances"

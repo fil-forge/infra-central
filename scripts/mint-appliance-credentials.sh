@@ -48,8 +48,6 @@
 #   --region                appliance region label                  (required)
 #   --machine               the machine's one-letter suffix in appliances
 #                           (required where the stage lists machines)
-#   --node-ip               bind to this address instead of the one in appliances
-#   --node-cidr             bind to this CIDR instead
 #   --stage                 stage holding the transit key            (default: staging)
 #   --period                renewal tolerance                        (default: 72h)
 #   --wrap-ttl              how long the hand-off may sit unclaimed  (default: 24h)
@@ -66,8 +64,6 @@ set -euo pipefail
 STAGE="${STAGE:-staging}"
 REGION=""
 MACHINE=""
-NODE_IP=""
-NODE_CIDR=""
 PERIOD=""
 WRAP_TTL=""
 REISSUE_UNSEAL_TOKEN=false
@@ -78,8 +74,6 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --region)               REGION="$2"; shift 2 ;;
     --machine)              MACHINE="$2"; shift 2 ;;
-    --node-ip)              NODE_IP="$2"; shift 2 ;;
-    --node-cidr)            NODE_CIDR="$2"; shift 2 ;;
     --stage)                STAGE="$2"; shift 2 ;;
     --period)               PERIOD="$2"; shift 2 ;;
     --wrap-ttl)             WRAP_TTL="$2"; shift 2 ;;
@@ -122,24 +116,20 @@ elif [ -n "$MACHINE" ]; then
   exit 2
 fi
 
-if [ -z "$NODE_CIDR" ]; then
-  if [ -z "$NODE_IP" ]; then
-    if [ "$SHAPE" = machines ]; then
-      NODE_IP="$(read_appliances "$TFVARS" | awk -v region="$REGION" -v machine="$MACHINE" '$1 == region && $2 == machine { print $3 }')"
-      [ -n "$NODE_IP" ] || {
-        echo "ERROR: appliances in $TFVARS lists no machine $MACHINE in $REGION. Add it with the machine's egress address and merge, or pass --node-ip." >&2
-        exit 2
-      }
-    else
-      NODE_IP="$(read_appliances "$TFVARS" | awk -v region="$REGION" '$1 == region { print $2 }')"
-      [ -n "$NODE_IP" ] || {
-        echo "ERROR: appliances in $TFVARS lists no $REGION. Add it with the node's egress address and merge, or pass --node-ip." >&2
-        exit 2
-      }
-    fi
-  fi
-  NODE_CIDR="${NODE_IP}/32"
+if [ "$SHAPE" = machines ]; then
+  NODE_IP="$(read_appliances "$TFVARS" | awk -v region="$REGION" -v machine="$MACHINE" '$1 == region && $2 == machine { print $3 }')"
+  [ -n "$NODE_IP" ] || {
+    echo "ERROR: appliances in $TFVARS lists no machine $MACHINE in $REGION. Add it with the machine's egress address and merge." >&2
+    exit 2
+  }
+else
+  NODE_IP="$(read_appliances "$TFVARS" | awk -v region="$REGION" '$1 == region { print $2 }')"
+  [ -n "$NODE_IP" ] || {
+    echo "ERROR: appliances in $TFVARS lists no $REGION. Add it with the node's egress address and merge." >&2
+    exit 2
+  }
 fi
+NODE_CIDR="${NODE_IP}/32"
 
 command -v aws >/dev/null || { echo "ERROR: aws CLI not found in PATH" >&2; exit 1; }
 command -v jq  >/dev/null || { echo "ERROR: jq not found in PATH" >&2; exit 1; }

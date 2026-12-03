@@ -105,9 +105,6 @@ committed `terraform.tfvars`, so this waits until the region is merged. Mint one
 make mint-appliance-credentials STAGE=staging REGION=eu-central-3 MACHINE=a
 ```
 
-`MINT_ARGS='--node-ip <address>'` or `MINT_ARGS='--node-cidr <cidr>'` binds the token elsewhere,
-which no stage needs today.
-
 The script mints two credentials: the machine's unseal token, and the access key the region writes
 its backups with. The backup key is the region's, so a run for the second machine skips it: the
 standby reads it from the node's replicated OpenBao. It reads first and prints what it would do for each, as `make fund-payer`

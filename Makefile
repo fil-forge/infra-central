@@ -128,9 +128,8 @@ fund-payer:
 # region's backup key. Each credential already held is skipped, so re-running
 # is safe. The region's transit key and backup writer must already exist, which
 # means the region committed to appliances and merged. The unseal token is bound
-# to the machine's address there; MINT_ARGS='--node-ip <address>' binds it
-# elsewhere. MACHINE is required where the stage lists machines and refused
-# where it lists one address per region.
+# to the machine's address there. MACHINE is required where the stage lists
+# machines and refused where it lists one address per region.
 #
 #   make mint-appliance-credentials STAGE=staging REGION=eu-central-3 MACHINE=a
 #   make mint-appliance-credentials STAGE=staging REGION=eu-central-3 MACHINE=a MINT_ARGS=--reissue-unseal-token
