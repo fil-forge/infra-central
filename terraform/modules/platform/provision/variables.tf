@@ -120,6 +120,12 @@ variable "backup_replica_region" {
   }
 }
 
+variable "payer_address" {
+  description = "The stage's configured Filecoin Pay payer, or null where the payer is signing-service/payer-key. The fund phase refuses to run when it names another wallet, because it can sign only with that key."
+  type        = string
+  default     = null
+}
+
 variable "appliance_backups" {
   description = "The appliance backup bucket and the prefix of its writer users, which the appliance-backup-key phase mints access keys for. Null in a stage that takes no backups, where the phase reports it does not apply."
   type = object({

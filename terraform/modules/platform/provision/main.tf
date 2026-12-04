@@ -51,9 +51,10 @@ resource "aws_lambda_function" "this" {
   }
 
   environment {
-    # Lambda rejects a null value, so the replica region and the pandora
-    # variables are merged in only when the stage has them. The function treats
-    # their absence as nothing to do.
+    # Lambda rejects a null value, so the replica region, the payer and the
+    # pandora variables are merged in only when the stage has them. The function
+    # treats their absence as nothing to do, and an unset payer as the signing
+    # key's own wallet.
     variables = merge({
       FORGE_STAGE                 = var.stage
       FORGE_HOSTNAME_SUFFIX       = var.hostname_suffix
@@ -78,6 +79,9 @@ resource "aws_lambda_function" "this" {
       FORGE_FWSS_ADDRESS         = var.chain.contracts.fwss
       }, var.backup_replica_region == null ? {} : {
       FORGE_BACKUP_REPLICA_REGION = var.backup_replica_region
+      }, var.payer_address == null ? {} : {
+      # Used only by the fund phase.
+      FORGE_PAYER_ADDRESS = var.payer_address
       }, var.pandora_db_connection == null ? {} : {
       FORGE_PANDORA_DB_HOST              = var.pandora_db_connection.host
       FORGE_PANDORA_DB_PORT              = tostring(var.pandora_db_connection.port)

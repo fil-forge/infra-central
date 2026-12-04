@@ -266,6 +266,10 @@ module "provision" {
 
   backup_replica_region = var.backup_replica_region
 
+  # The raw input, not local.payer_address: that falls back to an address the
+  # seed phase returns, and the seed phase runs this function.
+  payer_address = var.payer_address
+
   appliance_backups = var.appliance_backups == null ? null : {
     bucket_name = module.appliance_backups[0].bucket_name
     user_prefix = module.appliance_backups[0].user_prefix
