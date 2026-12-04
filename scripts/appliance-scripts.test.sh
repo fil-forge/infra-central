@@ -56,8 +56,8 @@ expect() {
 }
 
 two_appliances='appliances = {
-  any-region   = "203.0.113.7"
-  other-region = "198.51.100.9"
+  any-region   = { a = "203.0.113.7" }
+  other-region = { a = "198.51.100.9" }
 }
 retired_appliance_regions = ["retired-region"]'
 
@@ -65,14 +65,14 @@ retired_appliance_regions = ["retired-region"]'
 tree="$(new_tree)"
 platform_tfvars "$tree" any-stage "$two_appliances"
 status=0
-out="$(PATH="$tree/bin:$PATH" "$tree/scripts/mint-appliance-credentials.sh" --stage any-stage --region other-region --yes 2>&1)" || status=$?
-expect "mint binds the token to the region's address from appliances" 1 "$status" "$out" "Bound to: 198.51.100.9/32"
+out="$(PATH="$tree/bin:$PATH" "$tree/scripts/mint-appliance-credentials.sh" --stage any-stage --region other-region --machine a --yes 2>&1)" || status=$?
+expect "mint binds the token to the address of a region's only machine" 1 "$status" "$out" "Bound to: 198.51.100.9/32"
 
 # mint: a region the map does not list stops before any AWS call.
 tree="$(new_tree)"
 platform_tfvars "$tree" any-stage "$two_appliances"
 status=0
-out="$(PATH="$tree/bin:$PATH" "$tree/scripts/mint-appliance-credentials.sh" --stage any-stage --region unlisted-region --yes 2>&1)" || status=$?
+out="$(PATH="$tree/bin:$PATH" "$tree/scripts/mint-appliance-credentials.sh" --stage any-stage --region unlisted-region --machine a --yes 2>&1)" || status=$?
 expect "mint refuses a region appliances does not list" 2 "$status" "$out" "unlisted-region"
 if [ -e "$tree/bin/aws-calls" ]; then
   echo "FAIL: mint called aws for a region appliances does not list" >&2
@@ -83,8 +83,8 @@ fi
 tree="$(new_tree)"
 platform_tfvars "$tree" any-stage "$two_appliances"
 status=0
-PATH="$tree/bin:$PATH" "$tree/scripts/mint-appliance-credentials.sh" --stage any-stage --region other-region --reissue-unseal-token --yes >/dev/null 2>&1 || status=$?
-expect "mint asks the Lambda to reissue the unseal token for the map's address" 1 "$status" "$(cat "$tree/bin/aws-calls")" '"reissue":true,"node_cidr":"198.51.100.9/32"'
+PATH="$tree/bin:$PATH" "$tree/scripts/mint-appliance-credentials.sh" --stage any-stage --region other-region --machine a --reissue-unseal-token --yes >/dev/null 2>&1 || status=$?
+expect "mint asks the Lambda to reissue the unseal token for the map's address" 1 "$status" "$(cat "$tree/bin/aws-calls")" '"reissue":true,"node_cidr":"198.51.100.9/32","machine":"a"'
 
 machines='appliances = {
   any-region = {
@@ -132,13 +132,6 @@ for case in \
   fi
 done
 
-# mint, one address per region: --machine does not apply.
-tree="$(new_tree)"
-platform_tfvars "$tree" any-stage "$two_appliances"
-status=0
-out="$(PATH="$tree/bin:$PATH" "$tree/scripts/mint-appliance-credentials.sh" --stage any-stage --region any-region --machine a --yes 2>&1)" || status=$?
-expect "mint refuses --machine where appliances lists one address per region" 2 "$status" "$out" "does not apply"
-
 # mint, machines: a Lambda that plans without a machine predates machines.
 tree="$(new_tree)"
 platform_tfvars "$tree" any-stage "$machines"
@@ -151,22 +144,16 @@ if grep -q '"confirm":true' "$tree/bin/aws-calls"; then
   failures=$((failures + 1))
 fi
 
-# mint, machines: the Lambda's refusal while the region's single token is live
-# reaches the operator with the command that takes it over.
+# check-appliance-regions: a region mapped straight to an address fails.
 tree="$(new_tree)"
-platform_tfvars "$tree" any-stage "$machines"
-lambda_answers "$tree" '{"StatusCode":200,"FunctionError":"Unhandled"}' '{"errorMessage":"take it over from the machine running it, normally a: make mint-appliance-credentials STAGE=any-stage REGION=any-region MACHINE=a MINT_ARGS=--reissue-unseal-token"}'
+platform_tfvars "$tree" any-stage 'appliances = {
+  any-region = "203.0.113.7"
+}'
+grafana_tfvars "$tree" 'alert_stages = ["any-stage"]
+live_appliances = ["any-stage-any-region"]'
 status=0
-out="$(PATH="$tree/bin:$PATH" "$tree/scripts/mint-appliance-credentials.sh" --stage any-stage --region any-region --machine b --yes 2>&1)" || status=$?
-expect "mint prints the Lambda's takeover command" 1 "$status" "$out" "MACHINE=a MINT_ARGS=--reissue-unseal-token"
-
-# mint, machines: the dry run says a takeover revokes the region's single token.
-tree="$(new_tree)"
-platform_tfvars "$tree" any-stage "$machines"
-lambda_answers "$tree" '{"StatusCode":200}' '{"phase":"appliance-token","dry_run":true,"token_plan":{"region":"any-region","machine":"b","action":"take-over","legacy_step":"revoke","legacy_accessor":"acc-legacy","legacy_token_live":true,"token_live":false,"period":"72h","wrap_ttl":"24h","key_latest_version":1,"key_min_decryption_version":1},"backup_key_plan":{"action":"skip"}}'
-status=0
-out="$(PATH="$tree/bin:$PATH" "$tree/scripts/mint-appliance-credentials.sh" --stage any-stage --region any-region --machine b --reissue-unseal-token </dev/null 2>&1)" || status=$?
-expect "mint warns that a takeover revokes the region's single token" 1 "$status" "$out" "accessor acc-legacy, which this run REVOKES"
+out="$(cd "$tree" && scripts/check-appliance-regions.sh 2>&1)" || status=$?
+expect "region check refuses a region mapped to an address" 1 "$status" "$out" "something other than its machines"
 
 # check-appliance-regions: a region with machines is one appliance.
 tree="$(new_tree)"

@@ -144,16 +144,11 @@ func (d *deps) requireProvisionedRegion(ctx context.Context, region string) erro
 	return nil
 }
 
-// regionHasTokenOnRecord reports whether any machine of the region, or the
-// region's single token from before each machine had its own, has an accessor
-// on record.
+// regionHasTokenOnRecord reports whether any machine of the region has an
+// accessor on record.
 func regionHasTokenOnRecord(ctx context.Context, store applianceTokenStore, region string) (bool, error) {
 	machines, err := recordedMachineAccessors(ctx, store, region)
-	if err != nil || len(machines) > 0 {
-		return len(machines) > 0, err
-	}
-	_, found, err := store.LookupPublic(ctx, applianceService(region), unsealTokenAccessorKey)
-	return found, err
+	return len(machines) > 0, err
 }
 
 func validateOnboardRequest(req Request) error {

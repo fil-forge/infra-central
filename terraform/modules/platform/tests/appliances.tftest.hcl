@@ -201,7 +201,7 @@ run "rejects_a_region_label_ending_in_a_hyphen_and_a_letter" {
   expect_failures = [var.appliances]
 }
 
-run "rejects_a_legacy_region_label_ending_in_a_hyphen_and_a_letter" {
+run "creates_a_backup_writer_for_each_region" {
   command = plan
 
   plan_options {
@@ -209,41 +209,12 @@ run "rejects_a_legacy_region_label_ending_in_a_hyphen_and_a_letter" {
   }
 
   variables {
-    legacy_appliances = { any-a = "203.0.113.7" }
-  }
-
-  expect_failures = [var.legacy_appliances]
-}
-
-run "rejects_both_appliance_inputs" {
-  command = plan
-
-  plan_options {
-    target = [module.appliance_backups]
-  }
-
-  variables {
-    appliances        = { any-region = { a = "203.0.113.7" } }
-    legacy_appliances = { other-region = "198.51.100.9" }
-  }
-
-  expect_failures = [var.legacy_appliances]
-}
-
-run "creates_a_backup_writer_for_each_region_of_either_input" {
-  command = plan
-
-  plan_options {
-    target = [module.appliance_backups]
-  }
-
-  variables {
-    legacy_appliances = { any-region = "203.0.113.7" }
+    appliances = { any-region = { a = "203.0.113.7", b = "198.51.100.9" } }
   }
 
   assert {
     condition     = keys(module.appliance_backups[0].user_names) == ["any-region"]
-    error_message = "A stage on legacy_appliances should keep one backup writer per region."
+    error_message = "A region should get one backup writer, however many machines it lists."
   }
 }
 
@@ -268,31 +239,6 @@ run "sends_the_machines_to_the_vault_phase" {
   assert {
     condition     = jsondecode(aws_lambda_invocation.vault.input).appliance_machines == { any-region = ["a", "b"] }
     error_message = "The vault phase input should list each region's machines."
-  }
-}
-
-# A stage on legacy_appliances runs a provision image that predates machines,
-# so its vault input is the one that image was built for.
-run "keeps_the_vault_phase_input_of_a_stage_on_legacy_appliances" {
-  command = plan
-
-  plan_options {
-    target = [aws_lambda_invocation.vault]
-  }
-
-  variables {
-    legacy_appliances     = { any-region = "203.0.113.7" }
-    enable_log_forwarding = false
-  }
-
-  assert {
-    condition = jsondecode(aws_lambda_invocation.vault.input) == {
-      phase                     = "vault"
-      trigger                   = "1"
-      appliance_regions         = ["any-region"]
-      retired_appliance_regions = []
-    }
-    error_message = "The vault phase input of a stage on legacy_appliances should not change."
   }
 }
 
