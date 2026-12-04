@@ -1145,6 +1145,10 @@ Rotating an identity that _signs_ a proof — sprue, indexer or etracker —
 re-issues that proof automatically in the same apply, because the old
 delegation would no longer verify against a key that does not exist.
 
+Where a hardware wallet is the payer and `signing-service/signing-key` holds only
+a session key, rotating that key also needs the payer's grant moved to the new
+key: see [docs/signing-key-rotation.md](docs/signing-key-rotation.md).
+
 #### Why proofs are not rewritten every apply
 
 A UCAN delegation is public but not reproducible: ucantone mints a random
