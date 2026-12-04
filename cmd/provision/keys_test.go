@@ -46,14 +46,25 @@ func (f *fakeLegacy) Delete(ctx context.Context, service string, names ...string
 // fakeKeys is the Secrets Manager side, keyed by service/name.
 type fakeKeys struct {
 	values map[string]string
+	// raced holds values a concurrent writer stores just before a Create of
+	// the same name.
+	raced map[string]string
+	// pending names secrets scheduled for deletion, which Lookup cannot read.
+	pending map[string]bool
 }
 
 func (f *fakeKeys) Lookup(ctx context.Context, service, name string) (secretstore.Secret, bool, error) {
+	if f.pending[service+"/"+name] {
+		return secretstore.Secret{}, false, secretstore.ErrPendingDeletion
+	}
 	value, ok := f.values[service+"/"+name]
 	return secretstore.Secret{Value: value, ARN: "arn:" + service + "/" + name}, ok, nil
 }
 
 func (f *fakeKeys) Create(ctx context.Context, service, name, value string) (secretstore.Secret, bool, error) {
+	if racer, ok := f.raced[service+"/"+name]; ok {
+		f.values[service+"/"+name] = racer
+	}
 	if existing, ok := f.values[service+"/"+name]; ok {
 		return secretstore.Secret{Value: existing, ARN: "arn:" + service + "/" + name}, false, nil
 	}
@@ -190,6 +201,174 @@ func TestEnsureKey(t *testing.T) {
 	}
 }
 
+var testRenamedKeySpec = keySpec{
+	service:          "svc",
+	name:             "key",
+	publicName:       "key.address",
+	derive:           func(value string) (string, error) { return testPublicHalves[value], nil },
+	legacyNames:      []string{"old-key"},
+	formerName:       "old-key",
+	formerPublicName: "old-key.address",
+}
+
+func TestEnsureKeyCopiesARenamedKey(t *testing.T) {
+	testCases := []struct {
+		name       string
+		secrets    map[string]string
+		raced      map[string]string
+		pending    map[string]bool
+		ssm        map[string]string
+		public     map[string]string
+		wantResult keyMoveOutcome
+	}{
+		{
+			name:    "copies a key found only under its former name and keeps the former secret",
+			secrets: map[string]string{"svc/old-key": "k1"},
+			public:  map[string]string{"svc/old-key.address": "public-of-k1"},
+			wantResult: keyMoveOutcome{
+				Secrets: map[string]string{"svc/old-key": "k1", "svc/key": "k1"},
+				SSM:     map[string]string{},
+			},
+		},
+		{
+			name:    "refuses a former key whose public record does not match",
+			secrets: map[string]string{"svc/old-key": "k1"},
+			public:  map[string]string{"svc/old-key.address": "public-of-other"},
+			wantResult: keyMoveOutcome{
+				Failed:  true,
+				Secrets: map[string]string{"svc/old-key": "k1"},
+				SSM:     map[string]string{},
+			},
+		},
+		{
+			name:    "refuses a former key with no public record",
+			secrets: map[string]string{"svc/old-key": "k1"},
+			public:  map[string]string{},
+			wantResult: keyMoveOutcome{
+				Failed:  true,
+				Secrets: map[string]string{"svc/old-key": "k1"},
+				SSM:     map[string]string{},
+			},
+		},
+		{
+			name:    "refuses a copy that a concurrent run created with a different key",
+			secrets: map[string]string{"svc/old-key": "k1"},
+			raced:   map[string]string{"svc/key": "k2"},
+			public:  map[string]string{"svc/old-key.address": "public-of-k1"},
+			wantResult: keyMoveOutcome{
+				Failed:  true,
+				Secrets: map[string]string{"svc/old-key": "k1", "svc/key": "k2"},
+				SSM:     map[string]string{},
+			},
+		},
+		{
+			name:    "keeps a key found under both names when they agree",
+			secrets: map[string]string{"svc/old-key": "k1", "svc/key": "k1"},
+			public:  map[string]string{"svc/key.address": "public-of-k1"},
+			wantResult: keyMoveOutcome{
+				Secrets: map[string]string{"svc/old-key": "k1", "svc/key": "k1"},
+				SSM:     map[string]string{},
+			},
+		},
+		{
+			name:    "refuses a key found under both names when they differ",
+			secrets: map[string]string{"svc/old-key": "k1", "svc/key": "k2"},
+			public:  map[string]string{"svc/key.address": "public-of-k2"},
+			wantResult: keyMoveOutcome{
+				Failed:  true,
+				Secrets: map[string]string{"svc/old-key": "k1", "svc/key": "k2"},
+				SSM:     map[string]string{},
+			},
+		},
+		{
+			name:    "keeps the current key while the former secret is pending deletion",
+			secrets: map[string]string{"svc/key": "k1"},
+			pending: map[string]bool{"svc/old-key": true},
+			public:  map[string]string{"svc/key.address": "public-of-k1"},
+			wantResult: keyMoveOutcome{
+				Secrets: map[string]string{"svc/key": "k1"},
+				SSM:     map[string]string{},
+			},
+		},
+		{
+			name:    "refuses to mint while the former secret is pending deletion and no current key exists",
+			secrets: map[string]string{},
+			pending: map[string]bool{"svc/old-key": true},
+			public:  map[string]string{"svc/old-key.address": "public-of-k1"},
+			wantResult: keyMoveOutcome{
+				Failed:  true,
+				Secrets: map[string]string{},
+				SSM:     map[string]string{},
+			},
+		},
+		{
+			name:    "keeps a key found only under its current name",
+			secrets: map[string]string{"svc/key": "k1"},
+			public:  map[string]string{"svc/key.address": "public-of-k1"},
+			wantResult: keyMoveOutcome{
+				Secrets: map[string]string{"svc/key": "k1"},
+				SSM:     map[string]string{},
+			},
+		},
+		{
+			name:    "mints a key found under neither name",
+			secrets: map[string]string{},
+			public:  map[string]string{},
+			wantResult: keyMoveOutcome{
+				Created: true,
+				Secrets: map[string]string{"svc/key": "minted"},
+				SSM:     map[string]string{},
+			},
+		},
+		{
+			name:    "copies a key still in SSM under its former name, checked against the former record",
+			secrets: map[string]string{},
+			ssm:     map[string]string{"svc/old-key": "k1"},
+			public:  map[string]string{"svc/old-key.address": "public-of-k1"},
+			wantResult: keyMoveOutcome{
+				Moved:   true,
+				Secrets: map[string]string{"svc/key": "k1"},
+				SSM:     map[string]string{"svc/old-key": "k1"},
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ssm := tc.ssm
+			if ssm == nil {
+				ssm = map[string]string{}
+			}
+			keys := &fakeKeys{values: tc.secrets, raced: tc.raced, pending: tc.pending}
+			legacy := &fakeLegacy{secrets: ssm, public: tc.public}
+
+			_, created, moved, err := ensureKey(context.Background(), keys, legacy, testRenamedKeySpec, func() (string, error) {
+				return "minted", nil
+			})
+
+			got := keyMoveOutcome{Failed: err != nil, Created: created, Moved: moved, Secrets: keys.values, SSM: legacy.secrets}
+			if !reflect.DeepEqual(got, tc.wantResult) {
+				t.Errorf("ensureKey() outcome = %+v, want %+v (err = %v)", got, tc.wantResult, err)
+			}
+		})
+	}
+}
+
+func TestEnsureKeyNeverPutsARenamedKeyInAnError(t *testing.T) {
+	keys := &fakeKeys{values: map[string]string{"svc/old-key": "very-secret-value", "svc/key": "k2"}}
+	legacy := &fakeLegacy{secrets: map[string]string{}, public: map[string]string{}}
+
+	_, _, _, err := ensureKey(context.Background(), keys, legacy, testRenamedKeySpec, func() (string, error) {
+		return "minted", nil
+	})
+	if err == nil {
+		t.Fatal("ensureKey() succeeded for two different keys")
+	}
+	if strings.Contains(err.Error(), "very-secret-value") {
+		t.Errorf("ensureKey() error %q contains the key", err)
+	}
+}
+
 func TestEnsureKeyNeverPutsTheKeyInAnError(t *testing.T) {
 	keys := &fakeKeys{values: map[string]string{}}
 	legacy := &fakeLegacy{
@@ -245,6 +424,15 @@ func TestIdentitySpecDerivesTheDID(t *testing.T) {
 
 	if got, err := identitySpec("sprue").derive(string(id.PrivatePEM)); err != nil || got != id.DID {
 		t.Errorf("derive() = (%q, %v), want (%q, nil)", got, err, id.DID)
+	}
+}
+
+func TestSigningKeySpecCopiesTheFormerPayerKey(t *testing.T) {
+	spec := wallets[0].keySpec()
+	got := []string{spec.name, spec.formerName, spec.formerPublicName, spec.legacyNames[0]}
+	want := []string{"signing-key", "payer-key", "payer-key.address", "payer-key"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("signing key spec names = %v, want %v", got, want)
 	}
 }
 

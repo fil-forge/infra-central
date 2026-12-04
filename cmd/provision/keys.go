@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -15,7 +16,7 @@ type keySpec struct {
 	name    string
 
 	// publicName is the SSM String holding the key's public half, such as
-	// identity.did or payer-key.address.
+	// identity.did or signing-key.address.
 	publicName string
 	// derive computes that public half from the private value.
 	derive func(value string) (string, error)
@@ -24,6 +25,22 @@ type keySpec struct {
 	// first. Every one of them is deleted once the key is safely in Secrets
 	// Manager.
 	legacyNames []string
+
+	// formerName is the name the key had in Secrets Manager before it was
+	// renamed, or empty. formerPublicName is the SSM String that published
+	// its public half under that name.
+	formerName       string
+	formerPublicName string
+}
+
+// recordedPublicName is the SSM String a copy out of SSM is checked against. A
+// key that was renamed after it left SSM is recorded there under its former
+// name.
+func (spec keySpec) recordedPublicName() string {
+	if spec.formerName != "" {
+		return spec.formerPublicName
+	}
+	return spec.publicName
 }
 
 // legacyStore is the part of ssmstore.Store the move out of SSM needs.
@@ -53,6 +70,9 @@ type keyStore interface {
 // caller deletes them with deleteMovedKeys once the rest of the seed phase has
 // succeeded.
 //
+// A key renamed in Secrets Manager is copied from its former name first, see
+// copyRenamedKey.
+//
 // The key's value never reaches a log line or an error message.
 func ensureKey(ctx context.Context, keys keyStore, legacy legacyStore, spec keySpec, generate func() (string, error)) (secret secretstore.Secret, created, moved bool, err error) {
 	secretName := spec.service + "/" + spec.name
@@ -60,6 +80,12 @@ func ensureKey(ctx context.Context, keys keyStore, legacy legacyStore, spec keyS
 	secret, found, err := keys.Lookup(ctx, spec.service, spec.name)
 	if err != nil {
 		return secretstore.Secret{}, false, false, err
+	}
+	if spec.formerName != "" {
+		secret, found, err = copyRenamedKey(ctx, keys, legacy, spec, secret, found)
+		if err != nil {
+			return secretstore.Secret{}, false, false, err
+		}
 	}
 	legacyValue, legacyFound, err := legacy.LookupSecret(ctx, spec.service, spec.legacyNames[0])
 	if err != nil {
@@ -80,7 +106,7 @@ func ensureKey(ctx context.Context, keys keyStore, legacy legacyStore, spec keyS
 		return secret, false, false, nil
 
 	case legacyFound:
-		if err := checkPublicRecord(ctx, legacy, spec, legacyValue); err != nil {
+		if err := checkPublicRecord(ctx, legacy, spec, spec.recordedPublicName(), legacyValue); err != nil {
 			return secretstore.Secret{}, false, false, err
 		}
 		slog.Info("copying key from SSM to Secrets Manager", "key", secretName)
@@ -104,6 +130,59 @@ func ensureKey(ctx context.Context, keys keyStore, legacy legacyStore, spec keyS
 	}
 }
 
+// copyRenamedKey copies a key stored under its former name to its current
+// name, after checking it against the address or DID published under the
+// former name. A copied key is reported as found, so ensureKey neither mints
+// a replacement nor reports it as minted.
+//
+// The former secret is left in place. ECS reads it until the apps root
+// applies, and the provision Lambda may not delete secrets, so the operator
+// deletes it by hand. Until then every run checks that both names still hold
+// the same key. A former secret pending deletion is skipped where the key
+// exists under its current name, and fails the run where it does not, so
+// that no new key is minted in its place.
+func copyRenamedKey(ctx context.Context, keys keyStore, legacy legacyStore, spec keySpec, current secretstore.Secret, currentFound bool) (secretstore.Secret, bool, error) {
+	secretName := spec.service + "/" + spec.name
+	formerSecretName := spec.service + "/" + spec.formerName
+
+	former, formerFound, err := keys.Lookup(ctx, spec.service, spec.formerName)
+	if currentFound && errors.Is(err, secretstore.ErrPendingDeletion) {
+		// The operator deleted the former secret once the rename was done.
+		// It cannot be read during its recovery window, and needs no check.
+		return current, true, nil
+	}
+	if err != nil {
+		return secretstore.Secret{}, false, err
+	}
+
+	switch {
+	case !formerFound:
+		return current, currentFound, nil
+
+	case currentFound:
+		if current.Value != former.Value {
+			return secretstore.Secret{}, false, fmt.Errorf(
+				"%s and %s hold different keys; refusing to use either, resolve it by hand", secretName, formerSecretName)
+		}
+		return current, true, nil
+
+	default:
+		if err := checkPublicRecord(ctx, legacy, spec, spec.formerPublicName, former.Value); err != nil {
+			return secretstore.Secret{}, false, err
+		}
+		slog.Info("copying renamed key", "from", formerSecretName, "to", secretName)
+		copied, _, err := keys.Create(ctx, spec.service, spec.name, former.Value)
+		if err != nil {
+			return secretstore.Secret{}, false, err
+		}
+		if copied.Value != former.Value {
+			return secretstore.Secret{}, false, fmt.Errorf(
+				"%s was created concurrently with a key different from %s", secretName, formerSecretName)
+		}
+		return copied, true, nil
+	}
+}
+
 // deleteMovedKeys deletes the SSM copies of keys ensureKey moved to Secrets
 // Manager. A failure part-way leaves the rest in place, and the next seed run
 // finds them beside their secrets and deletes them then.
@@ -118,17 +197,18 @@ func deleteMovedKeys(ctx context.Context, legacy legacyStore, moved []keySpec) e
 }
 
 // checkPublicRecord refuses a copy whose DID or address differs from the one
-// SSM has published, or that has no published record to compare with.
-func checkPublicRecord(ctx context.Context, legacy legacyStore, spec keySpec, value string) error {
+// SSM has published as publicName, or that has no published record to compare
+// with.
+func checkPublicRecord(ctx context.Context, legacy legacyStore, spec keySpec, publicName, value string) error {
 	secretName := spec.service + "/" + spec.name
 
-	recorded, found, err := legacy.LookupPublic(ctx, spec.service, spec.publicName)
+	recorded, found, err := legacy.LookupPublic(ctx, spec.service, publicName)
 	if err != nil {
 		return err
 	}
 	if !found {
 		return fmt.Errorf("%s has no %s record to check the copy against; refusing to move it",
-			secretName, spec.publicName)
+			secretName, publicName)
 	}
 
 	derived, err := spec.derive(value)
@@ -137,7 +217,7 @@ func checkPublicRecord(ctx context.Context, legacy legacyStore, spec keySpec, va
 	}
 	if derived != recorded {
 		return fmt.Errorf("%s derives %s, but %s records %s; refusing to move it",
-			secretName, derived, spec.publicName, recorded)
+			secretName, derived, publicName, recorded)
 	}
 	return nil
 }

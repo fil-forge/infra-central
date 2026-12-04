@@ -1,1 +1,1 @@
-provision_image_digest = "sha256:b335ea86f7d55af1a25689298e54c114ff1e3c3fb3d18220e4dbf4c3d3cf6e72"
+provision_image_digest = "sha256:4936426dbcd847686fa89ad72483c3351101c4b04531032d7f91f79b303ad523"

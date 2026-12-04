@@ -17,13 +17,19 @@ const (
 	defaultMaxLockupPeriod = 86400 // epochs, roughly 30 days at 30s each
 )
 
-// fundPhase moves USDFC into the payer's FilecoinPay account.
+// fundPhase moves USDFC into the Filecoin Pay account of
+// signing-service/signing-key.
 //
 // Unlike seed and vault, Terraform never calls this. An apply must not move
 // money, so the caller is an operator running `make fund-payer`, which shows the
 // plan and asks before it lets this sign anything.
 //
-// The payer key is read from SSM into this function's memory and handed
+// The signing key is the payer only on a stage that pays from it. Where the
+// payer is a separate wallet, such as a hardware wallet that grants the signing
+// service a session key, this would fund an account that pays for nothing, and
+// the payer's own wallet sends these transactions instead.
+//
+// The key is read from Secrets Manager into this function's memory and handed
 // straight to the signer. It is never returned, never logged, and never leaves
 // AWS, which is the whole reason this is a Lambda phase rather than a script
 // with a `cast` invocation.
@@ -44,7 +50,7 @@ func (d *deps) fund(ctx context.Context, req Request) (*Response, error) {
 		ForceDeposit:    req.ForceDeposit,
 	}
 
-	payer, err := d.keys.Get(ctx, "signing-service", "payer-key")
+	payer, err := d.keys.Get(ctx, "signing-service", "signing-key")
 	if err != nil {
 		return nil, fmt.Errorf("read the payer key: %w", err)
 	}
