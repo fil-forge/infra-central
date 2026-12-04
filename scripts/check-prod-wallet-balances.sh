@@ -43,7 +43,8 @@ DELEGATOR=$(output '.wallet_addresses.value["delegator/transactor-key"]')
 
 main() {
   SYMBOL=$(cast call "$TOKEN" 'symbol()(string)' --rpc-url "$RPC_URL" | tr -d '"')
-  DECIMALS=$(strip "$(cast call "$TOKEN" 'decimals()(uint8)' --rpc-url "$RPC_URL")")
+  DECIMALS=$(cast call "$TOKEN" 'decimals()(uint8)' --rpc-url "$RPC_URL")
+  DECIMALS=$(strip "$DECIMALS")
   [[ "$DECIMALS" =~ ^[0-9]+$ ]] || { echo "Token $TOKEN reports decimals '$DECIMALS'." >&2; exit 1; }
 
   printf 'Stage %s, payment token %s (%s, %s decimals)\n' "$STAGE" "$SYMBOL" "$TOKEN" "$DECIMALS"
@@ -55,18 +56,23 @@ main() {
 }
 
 wallet() {
-  local role=$1 address=$2
+  local role=$1 address=$2 fil raw_balance balance
+  # Each query is its own assignment: inside printf's arguments a failed cast
+  # would print an empty balance and the script would still succeed.
+  fil=$(cast balance "$address" --ether --rpc-url "$RPC_URL")
+  raw_balance=$(cast call "$TOKEN" 'balanceOf(address)(uint256)' "$address" --rpc-url "$RPC_URL")
+  balance=$(token_amount "$raw_balance")
+
   printf '\n%s: %s\n' "$role" "$address"
-  printf '  FIL:    %s\n' "$(cast balance "$address" --ether --rpc-url "$RPC_URL")"
-  printf '  %s: %s\n' "$SYMBOL" "$(token_amount "$(cast call "$TOKEN" \
-    'balanceOf(address)(uint256)' "$address" --rpc-url "$RPC_URL")")"
+  printf '  FIL:    %s\n' "$fil"
+  printf '  %s: %s\n' "$SYMBOL" "$balance"
 }
 
 # FilecoinPay.accounts(token, owner) returns funds, lockupCurrent, lockupRate and
 # lockupLastSettledAt. Lockup grows with the rate between settlements, so the
 # free balance printed here can overstate what a withdrawal would get.
 filecoin_pay_account() {
-  local account funds lockup settled_at
+  local account funds lockup settled_at free funds_amount lockup_amount free_amount
   account=$(cast call "$FILECOIN_PAY" \
     'accounts(address,address)(uint256,uint256,uint256,uint256)' \
     "$TOKEN" "$1" --rpc-url "$RPC_URL")
@@ -74,10 +80,15 @@ filecoin_pay_account() {
   lockup=$(strip "$(sed -n 2p <<<"$account")")
   settled_at=$(strip "$(sed -n 4p <<<"$account")")
 
+  free=$(bc <<<"$funds - $lockup")
+  funds_amount=$(token_amount "$funds")
+  lockup_amount=$(token_amount "$lockup")
+  free_amount=$(token_amount "$free")
+
   printf '  Filecoin Pay account (%s):\n' "$FILECOIN_PAY"
-  printf '    funds:          %s\n' "$(token_amount "$funds")"
-  printf '    lockup:         %s, settled at epoch %s\n' "$(token_amount "$lockup")" "$settled_at"
-  printf '    funds - lockup: %s\n' "$(token_amount "$(bc <<<"$funds - $lockup")")"
+  printf '    funds:          %s\n' "$funds_amount"
+  printf '    lockup:         %s, settled at epoch %s\n' "$lockup_amount" "$settled_at"
+  printf '    funds - lockup: %s\n' "$free_amount"
 }
 
 # cast appends a scientific-notation annotation to large numbers, "123 [1.23e2]".
