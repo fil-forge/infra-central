@@ -58,10 +58,6 @@ var (
 	// ErrIsReplica means the secret is itself a replica, so it can only be
 	// replicated from its primary region.
 	ErrIsReplica = errors.New("secret is a replica")
-	// ErrPendingDeletion means the secret is scheduled for deletion. Secrets
-	// Manager refuses to read it until it is restored or its recovery window
-	// ends.
-	ErrPendingDeletion = errors.New("secret is scheduled for deletion")
 )
 
 // New returns a Store writing under forge-central/<stage>/.
@@ -282,21 +278,7 @@ func (s *Store) get(ctx context.Context, secretName string) (Secret, bool, error
 		if errors.As(err, &notFound) {
 			return Secret{}, false, nil
 		}
-		var invalid *types.InvalidRequestException
-		if errors.As(err, &invalid) && s.pendingDeletion(ctx, secretName) {
-			return Secret{}, false, fmt.Errorf("read %s: %w: %w", secretName, ErrPendingDeletion, err)
-		}
 		return Secret{}, false, fmt.Errorf("read %s: %w", secretName, err)
 	}
 	return Secret{Value: aws.ToString(out.SecretString), ARN: aws.ToString(out.ARN)}, true, nil
-}
-
-// pendingDeletion reports whether DescribeSecret confirms the secret is
-// scheduled for deletion. GetSecretValue fails such a secret with
-// InvalidRequestException, which it also returns for other reasons.
-func (s *Store) pendingDeletion(ctx context.Context, secretName string) bool {
-	out, err := s.client.DescribeSecret(ctx, &secretsmanager.DescribeSecretInput{
-		SecretId: aws.String(secretName),
-	})
-	return err == nil && out.DeletedDate != nil
 }
