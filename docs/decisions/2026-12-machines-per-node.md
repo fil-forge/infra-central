@@ -1,6 +1,6 @@
 # Each machine of a node holds its own unseal token
 
-> **Update 2026-12-03:** Both stages finished the takeover, so central no longer reads or revokes a
+> **Update 2026-12-04:** Both stages finished the takeover, so central no longer reads or revokes a
 > region's single token, and the `legacy_appliances` input is gone. Every stage lists its machines.
 > The sections below on the single token and the per-stage migration record how the move was made.
 
