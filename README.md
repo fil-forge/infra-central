@@ -382,7 +382,6 @@ first confirmed the wallets hold no funds:
 
 ```bash
 # Check the balances first. This is not reversible.
-# A stage whose seed predates the signing key's rename publishes payer-key.address.
 aws ssm get-parameter --name /forge-central/staging/signing-service/signing-key.address
 aws ssm get-parameter --name /forge-central/staging/delegator/transactor-key.address
 
@@ -1016,54 +1015,6 @@ until the next seed or vault run. To check one by hand:
 ```bash
 aws secretsmanager describe-secret --secret-id forge-central/prod/openbao/recovery-keys \
   --query 'ReplicationStatus[].[Region,Status]' --output text
-```
-
-### Renaming payer-key to signing-key
-
-The key the signing service signs with is `signing-service/signing-key`. It was
-`signing-service/payer-key` until the payer could be a separate wallet that
-grants the signing service a session key. The seed phase moves a stage to the
-new name when it runs a provision image that knows it:
-
-- **The seed phase copies the key.** It checks the address the key derives
-  against `payer-key.address`, stores the same key as `signing-key`, publishes
-  `signing-key.address` and replicates the copy to the DR region. The address
-  is unchanged and nothing is minted, so `created_parameters` stays empty.
-- **The apps root follows the seed result.** It passes `signing-key` to the
-  signing service, or `payer-key` while the stage's seed still lists only that.
-- **The old secret stays.** Every later seed run checks that both names hold
-  the same key and fails the apply if they differ. The Lambda may not delete
-  secrets, so removing the old one is the operator's step below.
-
-Staging moves with the change that renames the key, which bumps its
-`seed_trigger`. Prod moves when its pinned `provision_image_digest` is bumped
-to an image with the rename, and that change must bump prod's `seed_trigger`
-too: the seed re-runs only when its input changes, and the fund phase of the
-new image reads only `signing-key`.
-
-Note the address before the platform apply and compare it afterwards:
-
-```bash
-aws ssm get-parameter --name /forge-central/staging/signing-service/payer-key.address \
-  --query Parameter.Value --output text
-aws ssm get-parameter --name /forge-central/staging/signing-service/signing-key.address \
-  --query Parameter.Value --output text
-tofu -chdir=terraform/envs/staging/platform output created_parameters
-```
-
-Once the apps apply has deployed the signing service with the new secret and
-the service is healthy, delete the old secret, its DR replica and its address.
-The secret keeps a 30-day recovery window:
-
-```bash
-aws secretsmanager remove-regions-from-replication \
-  --secret-id forge-central/staging/signing-service/payer-key \
-  --remove-replica-regions "$(aws secretsmanager describe-secret \
-    --secret-id forge-central/staging/signing-service/payer-key \
-    --query 'ReplicationStatus[0].Region' --output text)"
-aws secretsmanager delete-secret --secret-id forge-central/staging/signing-service/payer-key \
-  --recovery-window-in-days 30
-aws ssm delete-parameter --name /forge-central/staging/signing-service/payer-key.address
 ```
 
 ### Smoke-testing a stage

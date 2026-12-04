@@ -30,22 +30,16 @@ locals {
   # The identity and wallet keys live in Secrets Manager. ECS needs a Secrets
   # Manager secret's full ARN, suffix included, which only the seed result
   # knows. A key the seed result does not list fails the plan here.
-  key = merge({ for pair in [
+  key = { for pair in [
     ["sprue", "identity"],
     ["hilt", "identity"],
     ["swarf", "identity"],
     ["delegator", "identity-multibase"],
     ["delegator", "transactor-key"],
     ["signing-service", "identity-multibase"],
+    ["signing-service", "signing-key"],
     ] : "${pair[0]}/${pair[1]}" => var.secret_arns[pair[0]][pair[1]]
-    }, {
-    # A seed run by a provision image from before the rename lists this key as
-    # payer-key. Drop the fallback once every stage's seed lists signing-key.
-    "signing-service/signing-key" = try(
-      var.secret_arns["signing-service"]["signing-key"],
-      var.secret_arns["signing-service"]["payer-key"],
-    )
-  })
+  }
 
   # The services other services address by did:web. plc is public too, but it
   # has no did:web, so its hostname is set apart below.
