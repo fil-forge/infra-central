@@ -875,9 +875,33 @@ scripts/fund-payer.sh --stage staging --deposit 3 --force-deposit
 Terraform never invokes this phase. An apply must not move money, so funding is
 always an explicit operator action.
 
-Two preconditions are checked before anything is signed: the RPC must report the
+Three preconditions are checked before anything is signed: the stage must not
+configure a payer other than the signing key's wallet, the RPC must report the
 chain id the stage expects, and the payer wallet must already hold at least the
-deposit amount. Neither is recoverable by this tooling, so both fail loudly.
+deposit amount. None is recoverable by this tooling, so all three fail loudly.
+
+**A separate payer wallet.** The steps above assume the key in
+`signing-service/payer-key` is the payer, which is how staging runs. On mainnet
+the payer is a hardware wallet, set as the stage's `payer_address` input, and
+that key becomes a session key the payer grants for CreateDataSet, AddPieces
+and SchedulePieceRemovals. `make fund-payer` then refuses to run, because the
+operator approval has to come from the payer itself. Funding splits three ways:
+
+- The hardware wallet needs FIL for gas, and nothing else in its own balance.
+- The signing key needs nothing. It only signs PDP operations, and each Piri
+  node submits those from its own wallet.
+- A bridge wallet deposits the payment token straight into the payer's
+  FilecoinPay account with `FilecoinPay.deposit(token, payer, amount)`, after
+  `token.approve(FilecoinPay, amount)` from the same wallet.
+
+The hardware wallet holder calls
+`FilecoinPay.setOperatorApproval(token, FWSS, true, rate, lockup, period)` once
+the stage's FWSS is deployed, and again whenever an allowance has to change or
+FWSS moves to a new address. The call sets all three limits at once. `token`,
+`FilecoinPay` and `FWSS` are the stage's `chain.contracts` values, and amounts
+are in the token's base units: axlUSDC has 6 decimals where USDFC has 18. The
+Filecoin Pay console at <https://pay.filecoin.cloud> or a block explorer's
+Write Contract tab can send these transactions.
 
 To read the balances without invoking anything:
 
@@ -892,6 +916,9 @@ cast call "$FILECOIN_PAY_ADDRESS" \
   "$USDFC_TOKEN_ADDRESS" "$PAYER" \
   --rpc-url https://api.calibration.node.glif.io/rpc/v1
 ```
+
+In a stage with a separate payer wallet, set `PAYER` to that wallet's address
+instead.
 
 ### Iterating on the provision Lambda
 
