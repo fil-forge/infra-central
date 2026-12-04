@@ -51,9 +51,7 @@ standby, `w` for a witness. Two machines may share an address. A region label mu
 hyphen and a letter, because machine role names end that way. Why each machine holds its own token:
 [decisions/2026-12-machines-per-node.md](decisions/2026-12-machines-per-node.md).
 
-Prod still lists one address per region, `us-east-2 = "162.43.174.98"`, until it moves to machines
-together with a provision image that understands them. On prod, leave `MACHINE` out of every command
-below.
+Prod still lists one address per region, as machine `a`: `us-east-2 = { a = "162.43.174.98" }`.
 
 The region label is the appliance's S3 region. In a non-production stage it is a name that does not
 exist in AWS, such as staging's `eu-central-3`. A production appliance carries a real
