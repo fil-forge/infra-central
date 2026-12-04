@@ -57,22 +57,19 @@ func (d *deps) applianceToken(ctx context.Context, req Request) (*Response, erro
 	}
 	client.SetToken(rootToken)
 
-	plan, err := planApplianceToken(ctx, client, d.store, d.cfg.Stage, req)
+	plan, err := planApplianceToken(ctx, client, d.store, req)
 	if err != nil {
 		return nil, err
 	}
 
 	if !req.Confirm {
 		slog.Info("appliance token plan prepared",
-			"region", req.Region, "machine", req.Machine, "action", plan.Action, "legacy_step", plan.LegacyStep)
+			"region", req.Region, "machine", req.Machine, "action", plan.Action)
 		return &Response{Phase: "appliance-token", DryRun: true, TokenPlan: plan}, nil
 	}
 	if plan.Action == tokenActionSkip {
 		slog.Info("the machine already has a live unseal token, minting nothing",
 			"region", req.Region, "machine", req.Machine, "accessor", plan.Accessor)
-		if err := removeLegacyToken(ctx, client, d.store, plan); err != nil {
-			return nil, err
-		}
 		return &Response{Phase: "appliance-token", TokenPlan: plan}, nil
 	}
 
@@ -93,42 +90,22 @@ const (
 	tokenActionMint    = "mint"
 	tokenActionReissue = "reissue"
 	tokenActionSkip    = "skip"
-	// tokenActionTakeOver mints the machine's own token and then revokes the
-	// single token its region held before each machine had its own.
-	tokenActionTakeOver = "take-over"
-)
-
-// What happens to the region's single token from before each machine had its
-// own, reported as TokenPlan.LegacyStep.
-const (
-	// legacyStepRevoke revokes the live token after the machine's own is
-	// recorded, then deletes its role and accessor.
-	legacyStepRevoke = "revoke"
-	// legacyStepRemove deletes the role and accessor of a token that has
-	// already lapsed.
-	legacyStepRemove = "remove"
 )
 
 // TokenPlan is what the dry run reports.
 type TokenPlan struct {
 	Region  string `json:"region"`
 	Machine string `json:"machine"`
-	// Action is mint, reissue, skip or take-over.
+	// Action is mint, reissue or skip.
 	Action string `json:"action"`
 	// Accessor of the machine's token already on record, if any. Never the
 	// token.
 	Accessor string `json:"accessor,omitempty"`
 	// TokenLive reports whether that recorded token still exists.
-	TokenLive bool `json:"token_live"`
-	// LegacyAccessor is the accessor of the single token the region held
-	// before each machine had its own, while it is still on record.
-	LegacyAccessor  string `json:"legacy_accessor,omitempty"`
-	LegacyTokenLive bool   `json:"legacy_token_live"`
-	// LegacyStep is revoke, remove or empty.
-	LegacyStep string `json:"legacy_step,omitempty"`
-	NodeCIDR   string `json:"node_cidr"`
-	Period     string `json:"period"`
-	WrapTTL    string `json:"wrap_ttl"`
+	TokenLive bool   `json:"token_live"`
+	NodeCIDR  string `json:"node_cidr"`
+	Period    string `json:"period"`
+	WrapTTL   string `json:"wrap_ttl"`
 	// KeyLatestVersion and KeyMinDecryptionVersion are read off the region's
 	// transit key. The appliance's OpenBao snapshots carry a root key wrapped by
 	// whichever version was latest when the appliance was initialised, and a
@@ -139,7 +116,7 @@ type TokenPlan struct {
 }
 
 // planApplianceToken reads the state a mint would change and decides what to do.
-func planApplianceToken(ctx context.Context, client *api.Client, store applianceTokenStore, stage string, req Request) (*TokenPlan, error) {
+func planApplianceToken(ctx context.Context, client *api.Client, store applianceTokenStore, req Request) (*TokenPlan, error) {
 	key, err := requireApplianceKey(ctx, client, req.Region)
 	if err != nil {
 		return nil, err
@@ -171,21 +148,8 @@ func planApplianceToken(ctx context.Context, client *api.Client, store appliance
 	if plan.Accessor, plan.TokenLive, err = recordedTokenLive(ctx, client, store, service, machineAccessorKey(req.Machine)); err != nil {
 		return nil, err
 	}
-	if plan.LegacyAccessor, plan.LegacyTokenLive, err = recordedTokenLive(ctx, client, store, service, unsealTokenAccessorKey); err != nil {
-		return nil, err
-	}
 
-	plan.Action, plan.LegacyStep = decideTokenAction(tokenState{
-		machineLive:    plan.TokenLive,
-		legacyRecorded: plan.LegacyAccessor != "",
-		legacyLive:     plan.LegacyTokenLive,
-	}, req.Reissue)
-	if plan.Action == "" {
-		return nil, fmt.Errorf(
-			"region %s still holds the single unseal token it was given before each machine had its own (accessor %s), and it is live; "+
-				"take it over from the machine running it, normally a: make mint-appliance-credentials STAGE=%s REGION=%s MACHINE=a MINT_ARGS=--reissue-unseal-token",
-			req.Region, plan.LegacyAccessor, stage, req.Region)
-	}
+	plan.Action = decideTokenAction(plan.TokenLive, req.Reissue)
 	return plan, nil
 }
 
@@ -266,19 +230,8 @@ func validateTokenDurations(plan *TokenPlan) error {
 	return nil
 }
 
-// tokenState is what a mint finds on record for one machine and its region.
-type tokenState struct {
-	// machineLive reports a token recorded for the machine that still exists.
-	machineLive bool
-	// legacyRecorded and legacyLive describe the single token the region held
-	// before each machine had its own.
-	legacyRecorded bool
-	legacyLive     bool
-}
-
-// decideTokenAction settles what to do for a machine, and what to do with the
-// region's single token from before each machine had its own. An empty action
-// is a refusal.
+// decideTokenAction settles what to do for a machine, given whether a token
+// recorded for it still exists.
 //
 // A live token is skipped, so the mint script can be re-run for an appliance
 // that already holds one and mint only the credentials it lacks. The skip is
@@ -288,36 +241,21 @@ type tokenState struct {
 // that has already lapsed is a different case entirely and needs no flag,
 // because a machine offline past its renewal period is the ordinary reason for
 // it and minting again is the repair.
-//
-// While the region's single token is live, only a reissue may proceed, and it
-// takes that token over. A plain mint is refused, because minting machines
-// around it would leave a live token behind that no machine is listed for. The
-// refusal applies even when the machine already holds a token of its own:
-// that state is a takeover whose revocation failed, and a reissue finishes it.
-func decideTokenAction(state tokenState, reissue bool) (action, legacyStep string) {
-	if state.legacyLive {
-		if !reissue {
-			return "", ""
-		}
-		return tokenActionTakeOver, legacyStepRevoke
-	}
-	if state.legacyRecorded {
-		legacyStep = legacyStepRemove
-	}
+func decideTokenAction(machineLive, reissue bool) string {
 	switch {
-	case !state.machineLive:
-		return tokenActionMint, legacyStep
+	case !machineLive:
+		return tokenActionMint
 	case reissue:
-		return tokenActionReissue, legacyStep
+		return tokenActionReissue
 	default:
-		return tokenActionSkip, legacyStep
+		return tokenActionSkip
 	}
 }
 
 // mintApplianceToken writes the machine's token role and issues the wrapped
 // token.
 //
-// A reissue or takeover revokes the tokens it replaces last, once the
+// A reissue revokes the token it replaces last, once the
 // replacement is minted and recorded. Revoking first would leave the machine
 // with no renewable credential every time the role write or the mint that
 // follows it failed, and it would stop being able to unseal at its next
@@ -351,7 +289,7 @@ func mintApplianceToken(ctx context.Context, client *api.Client, store appliance
 	// project that must stay out of CloudWatch.
 	slog.Info("minted the unseal token", "machine", machine, "accessor", accessor)
 
-	if plan.Accessor != "" && plan.TokenLive && plan.Action != tokenActionMint {
+	if plan.Action == tokenActionReissue {
 		slog.Warn("revoking the machine's previous unseal token", "machine", machine, "accessor", plan.Accessor)
 		if err := vaultinit.RevokeTokenByAccessor(ctx, client, plan.Accessor); err != nil {
 			// The replacement is live and recorded, so the old accessor is no
@@ -364,10 +302,6 @@ func mintApplianceToken(ctx context.Context, client *api.Client, store appliance
 		}
 	}
 
-	if err := removeLegacyToken(ctx, client, store, plan); err != nil {
-		return nil, err
-	}
-
 	return &TokenResult{
 		Region:        plan.Region,
 		Machine:       plan.Machine,
@@ -377,39 +311,6 @@ func mintApplianceToken(ctx context.Context, client *api.Client, store appliance
 		Period:        plan.Period,
 		NodeCIDR:      plan.NodeCIDR,
 	}, nil
-}
-
-// removeLegacyToken carries out the plan's step for the single token the region
-// held before each machine had its own: revoke it, delete its role, and delete
-// its accessor last.
-//
-// The accessor goes last so a failure at any earlier step leaves it on record,
-// and the next mint finds it and finishes the job. The role goes only together
-// with its token, because OpenBao refuses to renew a token whose role no longer
-// exists, and a running node would stop renewing.
-func removeLegacyToken(ctx context.Context, client *api.Client, store applianceTokenStore, plan *TokenPlan) error {
-	if plan.LegacyStep == "" {
-		return nil
-	}
-
-	if plan.LegacyStep == legacyStepRevoke {
-		slog.Warn("revoking the region's single unseal token, which the machine's own replaces",
-			"region", plan.Region, "machine", plan.Machine, "accessor", plan.LegacyAccessor)
-		if err := vaultinit.RevokeTokenByAccessor(ctx, client, plan.LegacyAccessor); err != nil {
-			return fmt.Errorf(
-				"the %s token was minted and recorded, but the region's single token is still live; run the same reissue again, or revoke accessor %s by hand: %w",
-				vaultinit.ApplianceMachineRoleName(plan.Region, plan.Machine), plan.LegacyAccessor, err)
-		}
-	}
-
-	if err := vaultinit.RemoveApplianceTokenRole(ctx, client, vaultinit.ApplianceKeyName(plan.Region)); err != nil {
-		return err
-	}
-	if _, err := store.Delete(ctx, applianceService(plan.Region), unsealTokenAccessorKey); err != nil {
-		return err
-	}
-	slog.Info("removed the region's single unseal token", "region", plan.Region, "accessor", plan.LegacyAccessor)
-	return nil
 }
 
 // accessorRecorder writes a minted token's accessor to the parameter store.

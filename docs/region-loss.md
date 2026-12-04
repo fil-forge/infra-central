@@ -125,28 +125,26 @@ stage whose URL is prod Central's.
 ### Unseal-token accessors
 
 `appliance/<region>/<machine>/unseal-token.accessor` is Central's only record of which unseal token
-each machine of a region's node holds. A region not yet moved to machines records its single token
-at `appliance/<region>/unseal-token.accessor` instead. Until a machine's accessor is written again,
+each machine of a region's node holds. Until a machine's accessor is written again,
 the mint plans a second token for a machine that already has one, removing the machine from
 `appliances` cannot revoke its token, and neither can retiring the region. With no accessor left for
 the region, `make onboard-appliance` refuses it as never provisioned.
 
 A machine's token expires 72 hours after its last renewal, so it may expire during an outage shorter
 than 72 hours. With OpenBao's root token, look for live tokens created through the region's roles,
-`appliance-unseal-<region>-<machine>` per machine or `appliance-unseal-<region>` for a single token:
+`appliance-unseal-<region>-<machine>`:
 
 ```bash
 for accessor in $(bao list -format=json auth/token/accessors | jq -r '.[]'); do
   bao token lookup -format=json -accessor "$accessor" \
-    | jq -r --arg a "$accessor" 'select(.data.role | test("^appliance-unseal-<region>(-[a-z])?$")) | "\(.data.role) \($a)"'
+    | jq -r --arg a "$accessor" 'select(.data.role | test("^appliance-unseal-<region>-[a-z]$")) | "\(.data.role) \($a)"'
 done
 ```
 
 Which repair applies depends on what the loop prints:
 
 - **A role and an accessor.** The token is live, and the machine resumes renewing it on its own.
-  Write the accessor back under the machine the role names, the letter after the region, or directly
-  under the region for the role without one:
+  Write the accessor back under the machine the role names, the letter after the region:
 
   ```bash
   aws ssm put-parameter --region "$DR_REGION" --type String \

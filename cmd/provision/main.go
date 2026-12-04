@@ -67,9 +67,7 @@ type Request struct {
 	ApplianceRegions        []string `json:"appliance_regions,omitempty"`
 	RetiredApplianceRegions []string `json:"retired_appliance_regions,omitempty"`
 	// ApplianceMachines lists each live region's machines by their one-letter
-	// suffix. A stage still on one address per region sends none, and the
-	// phase then touches no unseal token outside a retirement. A stage that
-	// sends it must list every live region: the phase revokes the token and
+	// suffix, and must list every live region: the phase revokes the token and
 	// deletes the role of any machine Central knows and the list leaves out.
 	ApplianceMachines map[string][]string `json:"appliance_machines,omitempty"`
 
@@ -198,7 +196,7 @@ type Response struct {
 	RetiredAppliances []string `json:"retired_appliances,omitempty"`
 	// ApplianceMachines echoes the machines the vault phase reconciled, keyed
 	// by region. Terraform checks it against what it sent, so an image that
-	// predates machines fails the apply rather than skipping the reconcile.
+	// does not reconcile machines fails the apply.
 	// RemovedMachines lists the machines, as <region>-<machine>, whose token
 	// this invocation revoked because the list no longer names them.
 	ApplianceMachines map[string][]string `json:"appliance_machines,omitempty"`

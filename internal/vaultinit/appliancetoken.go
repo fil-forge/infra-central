@@ -216,8 +216,7 @@ func RevokeTokenByAccessor(ctx context.Context, client *api.Client, accessor str
 
 // RemoveApplianceTokenRole deletes a token role, so nothing can mint against it
 // once its machine is removed or its region retired. The role is named by
-// ApplianceMachineRoleName, or by ApplianceKeyName for the single role a region
-// held before its machines had roles of their own.
+// ApplianceMachineRoleName.
 func RemoveApplianceTokenRole(ctx context.Context, client *api.Client, role string) error {
 	path := applianceRolePath(role)
 	if _, err := client.Logical().DeleteWithContext(ctx, path); err != nil {
@@ -277,9 +276,9 @@ var endsInMachineSuffix = regexp.MustCompile(`-[a-z]$`)
 // ValidateApplianceMachine refuses a machine suffix other than one lowercase
 // letter, and a region label ending in a hyphen and a letter.
 //
-// The second rule keeps role names unambiguous. Region foo-a's single role
-// would otherwise be named like machine a of region foo, and removing that
-// machine would delete the other region's role.
+// The second rule keeps each name pointing at one thing. Region foo-a's transit
+// key and policy would otherwise share the name of the role of region foo's
+// machine a.
 func ValidateApplianceMachine(region, machine string) error {
 	if err := ValidateApplianceRegionLabel(region); err != nil {
 		return err

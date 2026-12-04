@@ -11,10 +11,9 @@ import (
 // <region>/, so retiring one is a prefix to delete rather than a list of names
 // to remember. The stage's services keep their own prefixes untouched.
 
-// unsealTokenAccessorKey names the parameter holding the accessor of an unseal
-// token. Each machine's sits under its suffix, at <machine>/unseal-token.accessor.
-// The one directly under the region belongs to the single token a region held
-// before each machine had its own.
+// unsealTokenAccessorKey names the parameter holding the accessor of a
+// machine's unseal token, under the machine's suffix at
+// <machine>/unseal-token.accessor.
 //
 // The accessor, not the token. An accessor cannot authenticate: it can only be
 // used to look a token up or revoke it, which is exactly what this stage needs
@@ -47,8 +46,7 @@ type applianceTokenStore interface {
 }
 
 // recordedMachineAccessors returns the accessor each machine of a region has on
-// record, keyed by machine. The single accessor recorded directly under the
-// region is not a machine's and is left out.
+// record, keyed by machine.
 func recordedMachineAccessors(ctx context.Context, store applianceTokenStore, region string) (map[string]string, error) {
 	values, err := store.ListPublicTree(ctx, applianceService(region))
 	if err != nil {

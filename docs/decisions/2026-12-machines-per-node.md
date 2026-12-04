@@ -1,5 +1,9 @@
 # Each machine of a node holds its own unseal token
 
+> **Update 2026-12-04:** Both stages finished the takeover, so central no longer reads or revokes a
+> region's single token, and the `legacy_appliances` input is gone. Every stage lists its machines.
+> The sections below on the single token and the per-stage migration record how the move was made.
+
 A node can run more than one machine. [RFC 47] gives each appliance node an active machine and a
 standby that replicates it, and a witness later. Each machine unseals its own OpenBao against
 central, so each needs an unseal token that central will accept from wherever that machine

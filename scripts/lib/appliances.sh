@@ -1,18 +1,13 @@
 # shellcheck shell=bash
 # Readers for the appliances map in a platform root's terraform.tfvars, as
-# `tofu fmt` leaves it. The map has one of two shapes:
+# `tofu fmt` leaves it. Each region maps to its machines, written across lines
+# or on one:
 #
-#   - one address per region:  eu-central-3 = "23.83.66.244"
-#   - machines per region:     eu-central-3 = { a = "23.83.66.244" }, written
-#     across lines or on one
-#
-# The first shape stays until a stage moves to the second together with the
-# provision image that understands it; see
-# docs/decisions/2026-12-machines-per-node.md.
+#   eu-central-3 = { a = "23.83.66.244" }
 
-# read_appliances <tfvars> — print "<region> <address>" for each entry of a map
-# with one address per region, or "<region> <machine> <address>" for each
-# machine of a map with machines. A missing or empty map prints nothing.
+# read_appliances <tfvars> — print "<region> <machine> <address>" for each
+# machine. A missing or empty map prints nothing, and a region mapped straight
+# to an address fails.
 read_appliances() {
   awk '
     /^appliances *= *\{ *\}/ { exit }
@@ -41,22 +36,18 @@ read_appliances() {
     }
     # A region block opening: region={
     /=\{$/ { region = substr($0, 1, length($0) - 2); next }
+    region == "" {
+      print "appliances maps a region to something other than its machines: " $0 > "/dev/stderr"
+      exit 1
+    }
     {
       split($0, pair, "=")
-      if (region != "") print region, pair[1], pair[2]
-      else print pair[1], pair[2]
+      print region, pair[1], pair[2]
     }
   ' "$1"
 }
 
-# appliances_shape <tfvars> — print "machines" for a map with machines,
-# "addresses" for one with an address per region, and nothing for an empty map.
-appliances_shape() {
-  read_appliances "$1" | awk 'NR == 1 { print (NF == 3 ? "machines" : "addresses"); exit }'
-}
-
-# read_appliance_regions <tfvars> — print each region label once, sorted, for
-# either shape.
+# read_appliance_regions <tfvars> — print each region label once, sorted.
 read_appliance_regions() {
   read_appliances "$1" | awk '{ print $1 }' | sort -u
 }

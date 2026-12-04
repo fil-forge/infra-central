@@ -201,30 +201,6 @@ decrypts, and warns when that is above 1. Run it and answer anything but `mint` 
 check the key without minting anything. The node side is in infra-nodes'
 [restore runbook](https://github.com/fil-forge/infra-nodes/blob/main/docs/runbook/restore-openbao-from-snapshot.md).
 
-### Taking over a region's single token
-
-A region onboarded before machines had tokens of their own holds one token, minted through the role
-`appliance-unseal-<region>` and recorded at `/forge-central/<stage>/appliance/<region>/unseal-token.accessor`.
-While that token is live, every mint for one of the region's machines is refused, with the command
-that takes it over. Run that command for the machine that is using the token, normally `a`:
-
-```bash
-make mint-appliance-credentials STAGE=staging REGION=eu-central-3 MACHINE=a MINT_ARGS=--reissue-unseal-token
-```
-
-The dry run reports the action `take-over` and names the accessor it revokes. The confirmed run
-mints machine `a`'s own token and records it, then revokes the region's single token and deletes its
-role and accessor. Deliver the new token to machine `a` straight away: the machine keeps renewing the
-revoked token until then and stops being able to unseal at its next restart. Then mint the region's
-other machines as usual.
-
-A takeover aimed at the wrong machine cuts the machine that runs on the single token off at its next
-restart, which is why the dry run names the token it revokes. A takeover that fails after minting
-leaves the single token live and on record; running the same command again finishes it.
-
-When the single token has already lapsed, nothing needs taking over: a plain mint for any machine
-proceeds and deletes the lapsed token's role and accessor.
-
 ## Adding a machine to a node
 
 Add the machine under its region in `appliances`, with its own egress address, which may equal the
@@ -540,8 +516,7 @@ Remove `<stage>-<region>` from `live_appliances` in
 Metrics cannot tell a retired appliance from a dead one, since both stop reporting, so that list is
 what keeps "Appliance has stopped reporting" from paging when the retired node goes dark.
 
-The apply revokes every machine's unseal token and the region's single token if it still has one,
-deletes their token roles, deletes the region's parameters, deletes
+The apply revokes every machine's unseal token, deletes their token roles, deletes the region's parameters, deletes
 central's copy of its root credentials and destroys its transit key. Delete the region's root token
 and recovery key from 1Password yourself. **This is not reversible.** The node behind that key can never unseal
 again, and everything on its disks stays encrypted with a key that no longer exists.

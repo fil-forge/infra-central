@@ -41,9 +41,11 @@ for stage in $alert_stages; do
     echo "alert_stages names $stage, but $tfvars does not exist" >&2
     exit 1
   fi
-  while read -r region; do
+  # Read before the loop, so a map the reader refuses stops the check.
+  regions="$(read_appliance_regions "$tfvars")"
+  for region in $regions; do
     live+="$stage-$region"$'\n'
-  done < <(read_appliance_regions "$tfvars")
+  done
 done
 live="$(printf '%s' "$live" | sed '/^$/d' | sort)"
 

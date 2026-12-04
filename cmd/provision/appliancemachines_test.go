@@ -12,113 +12,34 @@ import (
 )
 
 // These tests cover what each machine of a node holding its own unseal token
-// changes: per-machine plans and mints, taking over the region's single token
-// from before, removing a machine the stage no longer lists, and retiring a
-// region that holds both kinds.
+// changes: per-machine plans and mints, removing a machine the stage no longer
+// lists, and retiring a region with several machines.
 
 const testRegion = "eu-central-3"
 
-// legacyRole is the single role a region minted through before each machine
-// had its own.
-const legacyRole = "appliance-unseal-" + testRegion
+// regionKey names the region's transit key and policy, which every machine's
+// role name starts with.
+const regionKey = "appliance-unseal-" + testRegion
 
 func TestDecideTokenAction(t *testing.T) {
 	cases := []struct {
-		desc       string
-		state      tokenState
-		reissue    bool
-		wantAction string
-		wantLegacy string
+		desc        string
+		machineLive bool
+		reissue     bool
+		want        string
 	}{
-		{desc: "nothing on record", wantAction: tokenActionMint},
-		{desc: "nothing on record, reissue asked for", reissue: true, wantAction: tokenActionMint},
-		{desc: "the machine's token is live", state: tokenState{machineLive: true}, wantAction: tokenActionSkip},
-		{desc: "the machine's token is live, reissue asked for", state: tokenState{machineLive: true}, reissue: true, wantAction: tokenActionReissue},
-		{
-			desc:       "the region's single token is live",
-			state:      tokenState{legacyRecorded: true, legacyLive: true},
-			wantAction: "",
-		},
-		{
-			desc:       "the region's single token is live and the machine holds one too",
-			state:      tokenState{machineLive: true, legacyRecorded: true, legacyLive: true},
-			wantAction: "",
-		},
-		{
-			desc:       "the region's single token is live, reissue asked for",
-			state:      tokenState{legacyRecorded: true, legacyLive: true},
-			reissue:    true,
-			wantAction: tokenActionTakeOver,
-			wantLegacy: legacyStepRevoke,
-		},
-		{
-			desc:       "the region's single token is live and the machine holds one too, reissue asked for",
-			state:      tokenState{machineLive: true, legacyRecorded: true, legacyLive: true},
-			reissue:    true,
-			wantAction: tokenActionTakeOver,
-			wantLegacy: legacyStepRevoke,
-		},
-		{
-			desc:       "the region's single token has lapsed",
-			state:      tokenState{legacyRecorded: true},
-			wantAction: tokenActionMint,
-			wantLegacy: legacyStepRemove,
-		},
-		{
-			desc:       "the region's single token has lapsed and the machine's token is live",
-			state:      tokenState{machineLive: true, legacyRecorded: true},
-			wantAction: tokenActionSkip,
-			wantLegacy: legacyStepRemove,
-		},
-		{
-			desc:       "the region's single token has lapsed and the machine's token is live, reissue asked for",
-			state:      tokenState{machineLive: true, legacyRecorded: true},
-			reissue:    true,
-			wantAction: tokenActionReissue,
-			wantLegacy: legacyStepRemove,
-		},
+		{desc: "nothing on record", want: tokenActionMint},
+		{desc: "nothing on record, reissue asked for", reissue: true, want: tokenActionMint},
+		{desc: "the machine's token is live", machineLive: true, want: tokenActionSkip},
+		{desc: "the machine's token is live, reissue asked for", machineLive: true, reissue: true, want: tokenActionReissue},
 	}
 
 	for _, c := range cases {
 		t.Run(c.desc, func(t *testing.T) {
-			action, legacy := decideTokenAction(c.state, c.reissue)
-			if got, want := []string{action, legacy}, []string{c.wantAction, c.wantLegacy}; !reflect.DeepEqual(got, want) {
-				t.Errorf("decideTokenAction(%+v, %v) = %q, want %q", c.state, c.reissue, got, want)
+			if got := decideTokenAction(c.machineLive, c.reissue); got != c.want {
+				t.Errorf("decideTokenAction(%v, %v) = %q, want %q", c.machineLive, c.reissue, got, c.want)
 			}
 		})
-	}
-}
-
-// Minting machines around a live single token would leave it behind with no
-// machine listed for it, so the plan refuses and names the takeover.
-func TestPlanApplianceTokenRefusesAPlainMintWhileTheSingleTokenIsLive(t *testing.T) {
-	bao := newFakeBao("acc-legacy")
-	store := newFakeStore()
-	store.put(unsealTokenAccessorKey, "acc-legacy")
-
-	_, err := planApplianceToken(context.Background(), newTokenClient(t, bao), store, "staging",
-		Request{Region: testRegion, Machine: "b", NodeCIDR: "203.0.113.8/32"})
-
-	want := "make mint-appliance-credentials STAGE=staging REGION=eu-central-3 MACHINE=a MINT_ARGS=--reissue-unseal-token"
-	if err == nil || !strings.Contains(err.Error(), want) {
-		t.Errorf("planApplianceToken() = %v, want an error naming %q", err, want)
-	}
-}
-
-func TestPlanApplianceTokenReportsTheTakeover(t *testing.T) {
-	bao := newFakeBao("acc-legacy")
-	store := newFakeStore()
-	store.put(unsealTokenAccessorKey, "acc-legacy")
-
-	plan, err := planApplianceToken(context.Background(), newTokenClient(t, bao), store, "staging",
-		Request{Region: testRegion, Machine: "a", NodeCIDR: "203.0.113.7/32", Reissue: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	got := []string{plan.Machine, plan.Action, plan.LegacyStep, plan.LegacyAccessor}
-	if want := []string{"a", tokenActionTakeOver, legacyStepRevoke, "acc-legacy"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("plan = %v, want %v", got, want)
 	}
 }
 
@@ -133,118 +54,13 @@ func outcome(bao *fakeBao, store *fakeStore) mintOutcome {
 	return mintOutcome{Recorded: store.params, Roles: bao.roleNames(), Revoked: bao.revoked}
 }
 
-func TestMintApplianceTokenTakesOverTheSingleToken(t *testing.T) {
-	bao := newFakeBao("acc-legacy")
-	bao.roles[legacyRole] = map[string]any{}
-	store := newFakeStore()
-	store.put(unsealTokenAccessorKey, "acc-legacy")
-	client := newTokenClient(t, bao)
-
-	plan, err := planApplianceToken(context.Background(), client, store, "staging",
-		Request{Region: testRegion, Machine: "a", NodeCIDR: "203.0.113.7/32", Reissue: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := mintApplianceToken(context.Background(), client, store, plan); err != nil {
-		t.Fatal(err)
-	}
-
-	want := mintOutcome{
-		Recorded: map[string]string{"a/unseal-token.accessor": "acc-new-1"},
-		Roles:    []string{"appliance-unseal-eu-central-3-a"},
-		Revoked:  []string{"acc-legacy"},
-	}
-	if got := outcome(bao, store); !reflect.DeepEqual(got, want) {
-		t.Errorf("after the takeover: %+v, want %+v", got, want)
-	}
-}
-
-// A takeover whose revocation failed leaves the single token live and on
-// record, and the machine holding a token of its own. Running the same reissue
-// again replaces both.
-func TestMintApplianceTokenFinishesAnInterruptedTakeover(t *testing.T) {
-	bao := newFakeBao("acc-legacy", "acc-a-1")
-	bao.roles[legacyRole] = map[string]any{}
-	store := newFakeStore()
-	store.put(unsealTokenAccessorKey, "acc-legacy")
-	store.put("a/unseal-token.accessor", "acc-a-1")
-	client := newTokenClient(t, bao)
-
-	plan, err := planApplianceToken(context.Background(), client, store, "staging",
-		Request{Region: testRegion, Machine: "a", NodeCIDR: "203.0.113.7/32", Reissue: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := mintApplianceToken(context.Background(), client, store, plan); err != nil {
-		t.Fatal(err)
-	}
-
-	want := mintOutcome{
-		Recorded: map[string]string{"a/unseal-token.accessor": "acc-new-1"},
-		Roles:    []string{"appliance-unseal-eu-central-3-a"},
-		Revoked:  []string{"acc-a-1", "acc-legacy"},
-	}
-	if got := outcome(bao, store); !reflect.DeepEqual(got, want) {
-		t.Errorf("after the second takeover: %+v, want %+v", got, want)
-	}
-}
-
-// The single token's accessor goes last, so a failed revocation leaves it on
-// record for the next run to find.
-func TestMintApplianceTokenKeepsTheSingleTokenOnRecordWhenRevokingItFails(t *testing.T) {
-	bao := newFakeBao("acc-legacy")
-	bao.failRevoke = "acc-legacy"
-	store := newFakeStore()
-	store.put(unsealTokenAccessorKey, "acc-legacy")
-	client := newTokenClient(t, bao)
-
-	plan, err := planApplianceToken(context.Background(), client, store, "staging",
-		Request{Region: testRegion, Machine: "a", NodeCIDR: "203.0.113.7/32", Reissue: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = mintApplianceToken(context.Background(), client, store, plan)
-
-	got := []any{err != nil && strings.Contains(err.Error(), "acc-legacy"), store.params[unsealTokenAccessorKey]}
-	if want := []any{true, "acc-legacy"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("(error names the accessor, single accessor on record) = %v, want %v; error: %v", got, want, err)
-	}
-}
-
-// A lapsed single token has nothing left to revoke, so a plain mint proceeds and
-// clears its role and accessor.
-func TestMintApplianceTokenRemovesALapsedSingleToken(t *testing.T) {
-	bao := newFakeBao()
-	bao.roles[legacyRole] = map[string]any{}
-	store := newFakeStore()
-	store.put(unsealTokenAccessorKey, "acc-legacy")
-	client := newTokenClient(t, bao)
-
-	plan, err := planApplianceToken(context.Background(), client, store, "staging",
-		Request{Region: testRegion, Machine: "b", NodeCIDR: "203.0.113.8/32"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := mintApplianceToken(context.Background(), client, store, plan); err != nil {
-		t.Fatal(err)
-	}
-
-	want := mintOutcome{
-		Recorded: map[string]string{"b/unseal-token.accessor": "acc-new-1"},
-		Roles:    []string{"appliance-unseal-eu-central-3-b"},
-	}
-	if got := outcome(bao, store); !reflect.DeepEqual(got, want) {
-		t.Errorf("after the mint: %+v, want %+v", got, want)
-	}
-}
-
 func TestMintApplianceTokenReissuesTheMachinesOwnToken(t *testing.T) {
 	bao := newFakeBao("acc-b-1")
 	store := newFakeStore()
 	store.put("b/unseal-token.accessor", "acc-b-1")
 	client := newTokenClient(t, bao)
 
-	plan, err := planApplianceToken(context.Background(), client, store, "staging",
+	plan, err := planApplianceToken(context.Background(), client, store,
 		Request{Region: testRegion, Machine: "b", NodeCIDR: "203.0.113.8/32", Reissue: true})
 	if err != nil {
 		t.Fatal(err)
@@ -271,7 +87,7 @@ func TestMintApplianceTokenGivesMachinesSharingAnAddressTheirOwnRoles(t *testing
 	client := newTokenClient(t, bao)
 
 	for _, machine := range []string{"a", "b"} {
-		plan, err := planApplianceToken(context.Background(), client, store, "prod",
+		plan, err := planApplianceToken(context.Background(), client, store,
 			Request{Region: testRegion, Machine: machine, NodeCIDR: "203.0.113.7/32"})
 		if err != nil {
 			t.Fatal(err)
@@ -295,17 +111,15 @@ func TestMintApplianceTokenGivesMachinesSharingAnAddressTheirOwnRoles(t *testing
 }
 
 // Machine b has a token, machine c only a role from a mint that died before
-// recording it. Neither is listed any more; a is, and the region's single token
-// is not a machine at all.
+// recording it. Neither is listed any more; a is.
 func TestRemoveUnlistedMachinesRevokesWhatTheListLeavesOut(t *testing.T) {
-	bao := newFakeBao("acc-a", "acc-b", "acc-legacy")
-	for _, role := range []string{legacyRole, legacyRole + "-a", legacyRole + "-b", legacyRole + "-c"} {
+	bao := newFakeBao("acc-a", "acc-b")
+	for _, role := range []string{regionKey + "-a", regionKey + "-b", regionKey + "-c"} {
 		bao.roles[role] = map[string]any{}
 	}
 	store := newFakeStore()
 	store.put("a/unseal-token.accessor", "acc-a")
 	store.put("b/unseal-token.accessor", "acc-b")
-	store.put(unsealTokenAccessorKey, "acc-legacy")
 
 	removed, err := removeUnlistedMachines(context.Background(), newTokenClient(t, bao), store, testRegion, []string{"a"})
 	if err != nil {
@@ -316,8 +130,8 @@ func TestRemoveUnlistedMachinesRevokesWhatTheListLeavesOut(t *testing.T) {
 	want := []any{
 		[]string{"appliance-unseal-eu-central-3-b", "appliance-unseal-eu-central-3-c"},
 		mintOutcome{
-			Recorded: map[string]string{"a/unseal-token.accessor": "acc-a", unsealTokenAccessorKey: "acc-legacy"},
-			Roles:    []string{legacyRole, legacyRole + "-a"},
+			Recorded: map[string]string{"a/unseal-token.accessor": "acc-a"},
+			Roles:    []string{regionKey + "-a"},
 			Revoked:  []string{"acc-b"},
 		},
 	}
@@ -326,22 +140,21 @@ func TestRemoveUnlistedMachinesRevokesWhatTheListLeavesOut(t *testing.T) {
 	}
 }
 
-func TestRevokeRegionTokensRevokesEveryMachineAndTheSingleToken(t *testing.T) {
-	bao := newFakeBao("acc-a", "acc-b", "acc-legacy")
-	for _, role := range []string{legacyRole, legacyRole + "-a", legacyRole + "-b"} {
+func TestRevokeRegionTokensRevokesEveryMachine(t *testing.T) {
+	bao := newFakeBao("acc-a", "acc-b")
+	for _, role := range []string{regionKey + "-a", regionKey + "-b"} {
 		bao.roles[role] = map[string]any{}
 	}
 	store := newFakeStore()
 	store.put("a/unseal-token.accessor", "acc-a")
 	store.put("b/unseal-token.accessor", "acc-b")
-	store.put(unsealTokenAccessorKey, "acc-legacy")
 
 	if err := revokeRegionTokens(context.Background(), newTokenClient(t, bao), store, testRegion); err != nil {
 		t.Fatal(err)
 	}
 
 	got := []any{bao.roleNames(), sorted(bao.revoked)}
-	want := []any{[]string(nil), []string{"acc-a", "acc-b", "acc-legacy"}}
+	want := []any{[]string(nil), []string{"acc-a", "acc-b"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("(roles left, revoked) = %v, want %v", got, want)
 	}
@@ -356,6 +169,7 @@ func TestValidateApplianceMachines(t *testing.T) {
 	}{
 		{desc: "every live region listed", active: []string{"eu-central-3"}, machines: map[string][]string{"eu-central-3": {"a", "b"}}},
 		{desc: "no live regions and no machines", machines: map[string][]string{}},
+		{desc: "no machines sent for a live region", active: []string{"eu-central-3"}, machines: nil, want: "no machine for live region eu-central-3"},
 		{desc: "a live region missing", active: []string{"eu-central-3"}, machines: map[string][]string{}, want: "no machine for live region eu-central-3"},
 		{desc: "a live region with no machines", active: []string{"eu-central-3"}, machines: map[string][]string{"eu-central-3": {}}, want: "no machine for live region eu-central-3"},
 		{desc: "a region that is not live", active: []string{"eu-central-3"}, machines: map[string][]string{"eu-central-3": {"a"}, "us-east-2": {"a"}}, want: "region us-east-2, which appliance_regions does not"},
@@ -376,30 +190,6 @@ func TestValidateApplianceMachines(t *testing.T) {
 	}
 }
 
-// A stage still on one address per region sends no machines, and the vault phase
-// then touches no token. An empty object is a stage on machines with no region.
-func TestRequestTellsAbsentMachinesFromNone(t *testing.T) {
-	cases := []struct {
-		input string
-		want  bool
-	}{
-		{input: `{"phase":"vault","appliance_regions":["eu-central-3"]}`, want: false},
-		{input: `{"phase":"vault","appliance_machines":{}}`, want: true},
-	}
-
-	for _, c := range cases {
-		t.Run(c.input, func(t *testing.T) {
-			var req Request
-			if err := json.Unmarshal([]byte(c.input), &req); err != nil {
-				t.Fatal(err)
-			}
-			if got := req.ApplianceMachines != nil; got != c.want {
-				t.Errorf("machines present = %v, want %v", got, c.want)
-			}
-		})
-	}
-}
-
 func TestRegionHasTokenOnRecord(t *testing.T) {
 	cases := []struct {
 		desc   string
@@ -407,7 +197,6 @@ func TestRegionHasTokenOnRecord(t *testing.T) {
 		want   bool
 	}{
 		{desc: "a machine's accessor", params: map[string]string{"a/unseal-token.accessor": "acc-a"}, want: true},
-		{desc: "the region's single accessor", params: map[string]string{unsealTokenAccessorKey: "acc-legacy"}, want: true},
 		{desc: "only a proof", params: map[string]string{"hilt-ingot-s3-proof": "proof"}, want: false},
 	}
 
@@ -475,11 +264,10 @@ func (f *fakeStore) Delete(_ context.Context, service string, names ...string) (
 // the region's transit key, token roles, wrapped token creation, and accessor
 // lookups and revocations.
 type fakeBao struct {
-	live       map[string]bool
-	roles      map[string]map[string]any
-	revoked    []string
-	failRevoke string
-	minted     int
+	live    map[string]bool
+	roles   map[string]map[string]any
+	revoked []string
+	minted  int
 }
 
 func newFakeBao(liveAccessors ...string) *fakeBao {
@@ -504,7 +292,7 @@ func (f *fakeBao) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	isList := r.Method == "LIST" || (r.Method == "GET" && r.URL.Query().Get("list") == "true")
 
 	switch {
-	case r.Method == "GET" && path == "/v1/transit/keys/"+legacyRole:
+	case r.Method == "GET" && path == "/v1/transit/keys/"+regionKey:
 		writeBaoJSON(w, map[string]any{"data": map[string]any{"latest_version": 1, "min_decryption_version": 1}})
 
 	case isList && path == rolesPath:
@@ -546,14 +334,10 @@ func (f *fakeBao) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"errors":["invalid accessor"]}`, http.StatusBadRequest)
 			return
 		}
-		writeBaoJSON(w, map[string]any{"data": map[string]any{"policies": []string{legacyRole}}})
+		writeBaoJSON(w, map[string]any{"data": map[string]any{"policies": []string{regionKey}}})
 
 	case path == "/v1/auth/token/revoke-accessor":
 		accessor := readAccessor(r)
-		if accessor == f.failRevoke {
-			http.Error(w, `{"errors":["permission denied"]}`, http.StatusForbidden)
-			return
-		}
 		if !f.live[accessor] {
 			http.Error(w, `{"errors":["invalid accessor"]}`, http.StatusBadRequest)
 			return
