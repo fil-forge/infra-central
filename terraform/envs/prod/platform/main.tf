@@ -176,8 +176,10 @@ module "platform" {
   backup_replica_region = module.constants.dr_region
 
   # Bumped to create the delegator's database and its password, which the app
-  # reset needs to find. The seed phase re-runs only when its input changes.
-  seed_trigger = "3"
+  # reset needs to find, and again to copy signing-service/payer-key to
+  # signing-service/signing-key. The seed phase re-runs only when its input
+  # changes, so each bump has to land with the provision build it needs.
+  seed_trigger = "4"
 
   # Bumped to make OpenBao audit the X-Correlation-Id header. The vault phase
   # re-runs only when its input changes, so the bump has to land with the
