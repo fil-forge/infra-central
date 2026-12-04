@@ -91,11 +91,7 @@ expiry check above afterwards.
      --force-delete-without-recovery
    ```
 
-   The forced delete cannot be undone. Check `$STAGE` before running it. A
-   stage that still holds `signing-service/payer-key`, the key's name before
-   the rename, must have deleted it as [Renaming payer-key to
-   signing-key](../README.md#renaming-payer-key-to-signing-key) describes:
-   the seed phase would otherwise copy the old key back. Then
+   The forced delete cannot be undone. Check `$STAGE` before running it. Then
    bump `seed_trigger` in `terraform/envs/<stage>/platform/main.tf` and merge,
    as [Forcing a provision phase to
    re-run](../README.md#forcing-a-provision-phase-to-re-run) describes.
