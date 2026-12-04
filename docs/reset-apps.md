@@ -137,10 +137,14 @@ keeps its mark while its first init fails, so it creates its proof set on a
 restart after step 5. Rerun `provision-apps.sh` once every Piri is healthy, for
 its acceptance checks.
 
-### 4. Fund new Piri wallets
+### 4. Fund the Piri wallets
 
-A Piri that kept its key and wallet needs nothing. A new one needs its owner
-wallet funded before it can register on chain; see infra-nodes' RUNBOOK.
+A new Piri needs its owner wallet funded before it can register on chain. A Piri
+that kept its key and wallet is registered already, but its wallet still pays
+for the new proof set: Piri sends every PDP transaction from it, from creating
+the proof set (a 0.1 FIL fee, tFIL on Calibration) to the proofs, and pays their
+gas and proof fees. Check every wallet's balance on a block explorer and top up
+any that runs low. infra-nodes' RUNBOOK says how much to send.
 
 ### 5. Onboard every Piri
 
