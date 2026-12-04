@@ -197,7 +197,8 @@ available. The script prints its plan and asks before it signs.
 In a stage whose payer is a separate wallet, `make fund-payer` refuses to run, and the payer wallet's holder approves
 the new FWSS instead. They call `setOperatorApproval(token, operator, true, rateAllowance, lockupAllowance,
 maxLockupPeriod)` on FilecoinPay, with the stage's payment token, the new FWSS proxy as the operator, and the same three
-limits copied from the old approval. No deposit is needed, since the account keeps its funds across the switch.
+limits copied from the old approval. The account keeps its funds across the switch, but when little of them is
+available, the bridge wallet tops it up with `FilecoinPay.deposit(token, payer, amount)`.
 [README.md, "Funding the wallets"](../README.md#funding-the-wallets) lists the addresses and how to send the call.
 
 ### 4. Reset the node, then central

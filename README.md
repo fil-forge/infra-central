@@ -856,8 +856,8 @@ That runs three transactions, the same ones as smelt's
 
 **The signing happens inside the `provision` Lambda, in AWS,** with
 `signing-service/signing-key`. It funds the payer only on a stage that leaves
-`payer_address` unset. Where it is set, the payer's own wallet sends these
-transactions.
+`payer_address` unset. Where it is set, `make fund-payer` refuses to run, and
+"A separate payer wallet" below says who sends what.
 
 The script invokes the Lambda twice. The first call reads the chain and prints
 what it would do, signing nothing. You then confirm, and the second call
