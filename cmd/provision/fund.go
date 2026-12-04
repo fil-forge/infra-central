@@ -27,6 +27,10 @@ const (
 // into this function's memory and handed straight to the signer. It is never
 // returned, never logged, and never leaves AWS, which is the whole reason this is a Lambda phase rather than a script
 // with a `cast` invocation.
+//
+// That key is the payer only in a single-wallet stage. Where the stage
+// configures a separate payer wallet, fund.Prepare and fund.Execute refuse
+// before reading the chain.
 func (d *deps) fund(ctx context.Context, req Request) (*Response, error) {
 	cfg := fund.Config{
 		RPCURL:      d.cfg.ChainRPCURL,
@@ -34,6 +38,7 @@ func (d *deps) fund(ctx context.Context, req Request) (*Response, error) {
 		USDFC:       d.cfg.USDFCAddress,
 		FilecoinPay: d.cfg.FilecoinPayAddress,
 		Operator:    d.cfg.FWSSAddress,
+		Payer:       d.cfg.PayerAddress,
 	}
 
 	fundReq := fund.Request{

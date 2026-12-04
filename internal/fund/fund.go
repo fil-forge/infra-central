@@ -18,6 +18,11 @@
 // Nothing here is called by Terraform. An apply must never move money, so the
 // caller is an operator running `make fund-payer`, and Plan runs on its own to
 // show what would happen before anything is signed.
+//
+// All three transactions are signed by the payer, so this works only while the
+// signing key is the payer. A stage that configures a separate payer wallet is
+// refused before anything is read or signed; that wallet's holder sends the
+// transactions instead.
 package fund
 
 import (
@@ -72,6 +77,10 @@ type Config struct {
 	// Operator is the address allowed to lock the deposited funds up, which is
 	// the warm storage service contract.
 	Operator string
+	// Payer is the stage's configured payer address. Empty means the payer is
+	// the wallet of the key this package signs with. Any other address is a
+	// wallet whose key this package does not hold, so it refuses to run.
+	Payer string
 }
 
 // Request is what the operator asked for. Amounts are decimal token strings
@@ -216,6 +225,16 @@ func Execute(ctx context.Context, cfg Config, payerKeyHex string, req Request) (
 }
 
 func newSession(ctx context.Context, cfg Config, payerKeyHex string, req Request) (*session, error) {
+	key, err := parseKey(payerKeyHex)
+	if err != nil {
+		return nil, err
+	}
+	// Before anything else, so a stage with a separate payer wallet gets this
+	// refusal rather than an unrelated configuration error or a chain read.
+	if err := checkPayer(cfg.Payer, crypto.PubkeyToAddress(key.PublicKey)); err != nil {
+		return nil, err
+	}
+
 	for name, value := range map[string]string{
 		"RPC URL":             cfg.RPCURL,
 		"USDFC address":       cfg.USDFC,
@@ -241,11 +260,6 @@ func newSession(ctx context.Context, cfg Config, payerKeyHex string, req Request
 	}
 	if deposit.Sign() == 0 {
 		return nil, fmt.Errorf("deposit is zero; nothing to fund")
-	}
-
-	key, err := parseKey(payerKeyHex)
-	if err != nil {
-		return nil, err
 	}
 
 	client, err := ethclient.DialContext(ctx, cfg.RPCURL)
@@ -356,6 +370,29 @@ func (s *session) accountFunds(ctx context.Context) (*big.Int, error) {
 		return nil, fmt.Errorf("read FilecoinPay account: %w", err)
 	}
 	return out[0].(*big.Int), nil
+}
+
+// checkPayer refuses a configured payer other than the signing key's own
+// wallet. Such a payer is a separate wallet, a hardware wallet on mainnet, and
+// the operator approval must come from that wallet. Signing here would approve
+// the operator for the signing key's account and deposit from a wallet that
+// holds no funds.
+func checkPayer(configured string, signer common.Address) error {
+	if configured == "" {
+		return nil
+	}
+	if !common.IsHexAddress(configured) {
+		return fmt.Errorf("configured payer address %q is not a hex address", configured)
+	}
+	payer := common.HexToAddress(configured)
+	if payer == signer {
+		return nil
+	}
+	return fmt.Errorf(
+		"payer %s is a separate wallet from the signing key %s, and this phase can sign only with the signing key; "+
+			"nothing was read or signed. Fund the payer and approve the operator from the payer's own wallet, "+
+			"as README.md, \"Funding the wallets\", describes",
+		payer.Hex(), signer.Hex())
 }
 
 func parseKey(hexKey string) (*ecdsa.PrivateKey, error) {

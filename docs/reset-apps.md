@@ -178,6 +178,15 @@ It first checks that the payer's wallet holds the deposit amount, 3 USDFC unless
 be skipped. Top the wallet up from the faucet the error names, or pass a
 `DEPOSIT` the wallet can cover.
 
+In a stage whose payer is a separate wallet, `make fund-payer` refuses to run.
+The payer wallet's holder raises the allowance instead, by calling
+`setOperatorApproval` on FilecoinPay again with the higher lockup allowance.
+The call sets all three limits at once, so they pass the current rate allowance
+and maximum lockup period unchanged; `operatorApprovals(token, payer,
+operator)` returns them.
+[README.md, "Funding the wallets"](../README.md#funding-the-wallets) lists the
+addresses and how to send the call.
+
 ### 6. Reset FilOne's tenants for the region
 
 FilOne still records the tenant IDs central no longer has. From the fil-one

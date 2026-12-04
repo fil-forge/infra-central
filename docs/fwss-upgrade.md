@@ -194,6 +194,12 @@ approval's can make new proof sets fail to lock up. The old proof sets keep thei
 deposit whenever the account's total funds exceed it, so pass `--force-deposit` when little of that total is
 available. The script prints its plan and asks before it signs.
 
+In a stage whose payer is a separate wallet, `make fund-payer` refuses to run, and the payer wallet's holder approves
+the new FWSS instead. They call `setOperatorApproval(token, operator, true, rateAllowance, lockupAllowance,
+maxLockupPeriod)` on FilecoinPay, with the stage's payment token, the new FWSS proxy as the operator, and the same three
+limits copied from the old approval. No deposit is needed, since the account keeps its funds across the switch.
+[README.md, "Funding the wallets"](../README.md#funding-the-wallets) lists the addresses and how to send the call.
+
 ### 4. Reset the node, then central
 
 Follow [reset-apps.md](reset-apps.md) steps 1 and 2.

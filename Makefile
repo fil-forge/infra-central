@@ -112,7 +112,8 @@ login:
 	  | docker login --username AWS --password-stdin $(ECR_HOST)
 
 # Move USDFC into the payer's FilecoinPay account. Signing happens inside the
-# provision Lambda, so the payer key never leaves AWS.
+# provision Lambda, so the payer key never leaves AWS. A stage whose payer is a
+# separate wallet is refused; README.md, "Funding the wallets", covers it.
 #
 # Amounts are overridable:
 #   make fund-payer STAGE=staging DEPOSIT=5

@@ -40,6 +40,9 @@ type config struct {
 	USDFCAddress       string
 	FilecoinPayAddress string
 	FWSSAddress        string
+	// PayerAddress is the stage's configured payer. Empty means the signing
+	// key's own wallet pays, which is the only setup the fund phase can fund.
+	PayerAddress string
 
 	// PrivateCIDRs bounds hilt's AppRole to the VPC. See the note in
 	// internal/vaultinit about what this does and does not buy.
@@ -76,6 +79,7 @@ func loadConfig() (config, error) {
 		USDFCAddress:       os.Getenv("FORGE_USDFC_ADDRESS"),
 		FilecoinPayAddress: os.Getenv("FORGE_FILECOIN_PAY_ADDRESS"),
 		FWSSAddress:        os.Getenv("FORGE_FWSS_ADDRESS"),
+		PayerAddress:       os.Getenv("FORGE_PAYER_ADDRESS"),
 	}
 
 	port, err := strconv.Atoi(envOr("FORGE_DB_PORT", "5432"))

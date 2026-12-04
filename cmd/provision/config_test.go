@@ -42,3 +42,16 @@ func TestLoadConfigAcceptsABackupReplicaInAnotherRegion(t *testing.T) {
 		t.Errorf("BackupReplicaRegion = %q, want eu-central-1", cfg.BackupReplicaRegion)
 	}
 }
+
+func TestLoadConfigReadsThePayerAddress(t *testing.T) {
+	setRequiredEnv(t)
+	t.Setenv("FORGE_PAYER_ADDRESS", "0x0000000000000000000000000000000000000abc")
+
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatalf("loadConfig() error = %v", err)
+	}
+	if cfg.PayerAddress != "0x0000000000000000000000000000000000000abc" {
+		t.Errorf("PayerAddress = %q, want the FORGE_PAYER_ADDRESS value", cfg.PayerAddress)
+	}
+}

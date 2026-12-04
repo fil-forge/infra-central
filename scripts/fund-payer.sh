@@ -27,6 +27,8 @@
 #   - AWS credentials for the account holding the stage
 #   - the payer wallet already holds >= the deposit amount in USDFC; faucet it at
 #     https://forest-explorer.chainsafe.dev/faucet/calibnet_usdfc (10/day cap)
+#   - the stage's payer is the signing key's own wallet; a stage with a separate
+#     payer wallet is refused, see README.md, "Funding the wallets"
 set -euo pipefail
 
 STAGE="${STAGE:-staging}"
@@ -46,7 +48,7 @@ while [ $# -gt 0 ]; do
     --max-lockup-period) MAX_LOCKUP_PERIOD="$2"; shift 2 ;;
     --force-deposit)     FORCE_DEPOSIT=true; shift ;;
     --yes|-y)            ASSUME_YES=true; shift ;;
-    -h|--help)           sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help)           sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *)                   echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
