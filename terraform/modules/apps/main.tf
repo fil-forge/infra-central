@@ -37,7 +37,7 @@ locals {
     ["delegator", "identity-multibase"],
     ["delegator", "transactor-key"],
     ["signing-service", "identity-multibase"],
-    ["signing-service", "payer-key"],
+    ["signing-service", "signing-key"],
     ] : "${pair[0]}/${pair[1]}" => var.secret_arns[pair[0]][pair[1]]
   }
 
@@ -436,7 +436,7 @@ module "signing_service" {
   # This service takes both keys inline, so it needs no file wrapper at all.
   secrets = {
     SIGNING_SERVICE_SERVICE_KEY = local.key["signing-service/identity-multibase"]
-    SIGNING_SERVICE_SIGNING_KEY = local.key["signing-service/payer-key"]
+    SIGNING_SERVICE_SIGNING_KEY = local.key["signing-service/signing-key"]
   }
 
   health_check_command = "wget -q --spider http://127.0.0.1:7446/healthcheck"

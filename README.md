@@ -382,7 +382,7 @@ first confirmed the wallets hold no funds:
 
 ```bash
 # Check the balances first. This is not reversible.
-aws ssm get-parameter --name /forge-central/staging/signing-service/payer-key.address
+aws ssm get-parameter --name /forge-central/staging/signing-service/signing-key.address
 aws ssm get-parameter --name /forge-central/staging/delegator/transactor-key.address
 
 aws ssm get-parameters-by-path --path /forge-central/staging --recursive \
@@ -861,7 +861,7 @@ deposit amount. Neither is recoverable by this tooling, so both fail loudly.
 To read the balances without invoking anything:
 
 ```bash
-PAYER=$(aws ssm get-parameter --name /forge-central/staging/signing-service/payer-key.address \
+PAYER=$(aws ssm get-parameter --name /forge-central/staging/signing-service/signing-key.address \
   --query Parameter.Value --output text)
 
 cast call "$USDFC_TOKEN_ADDRESS" "balanceOf(address)(uint256)" "$PAYER" \
@@ -1095,6 +1095,10 @@ rather than something an apply does on its own.
 Rotating an identity that _signs_ a proof — sprue, indexer or etracker —
 re-issues that proof automatically in the same apply, because the old
 delegation would no longer verify against a key that does not exist.
+
+Where a hardware wallet is the payer and `signing-service/signing-key` holds only
+a session key, rotating that key also needs the payer's grant moved to the new
+key: see [docs/signing-key-rotation.md](docs/signing-key-rotation.md).
 
 #### Why proofs are not rewritten every apply
 

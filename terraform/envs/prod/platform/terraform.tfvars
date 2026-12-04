@@ -9,7 +9,7 @@ ingot_hostname_suffix = "filonecontent.com"
 
 # Pinned by digest rather than tag, so the image can never move underneath a
 # deploy. `make publish STAGE=prod` prints the line to paste here.
-provision_image_digest = "sha256:4cdc766712c069e47770e212e231c3f3330024fd0a5cba2329d28e6d6c2a4f4c"
+provision_image_digest = "sha256:38963aab7ee85b0a2d191fea0b34b16e21effc2390bcbc2f70dd63c2acb0d3b5"
 
 # Calibration testnet, with the proxy addresses staging uses, for the
 # first prod stack's test run. Prod moves to mainnet with the Forge contracts
@@ -31,17 +31,20 @@ chain = {
   }
 }
 
-# The appliances this stage serves: each region label and its node's egress
-# IPv4 address. Adding one creates the transit key its node's OpenBao seals
-# against and the IAM user it writes backups as, binds the node's unseal token
-# to the address, and makes the address the only source the signing service
-# admits for that node, since the service signs with the payer key for whoever
-# reaches it. Retiring one moves its label to retired_appliance_regions, which
-# destroys the key and the user and revokes the token; a retired label stays in
-# that list. docs/appliance-onboarding.md is the procedure for both.
+# The appliances this stage serves: each region label and its machines, each
+# named by one letter and mapped to its egress IPv4 address. Adding a region
+# creates the transit key its node's OpenBao seals against and the IAM user it
+# writes backups as. Each machine's unseal token is bound to its address, and
+# the signing service admits only the listed addresses, since it signs with the
+# payer key for whoever reaches it. Removing a machine revokes its token.
+# Retiring a region moves its label to retired_appliance_regions, which destroys
+# the key and the user and revokes every machine's token; a retired label stays
+# in that list. docs/appliance-onboarding.md is the procedure for each.
 #
 # us-east-2 is the IST-1 host's address behind its provider's NAT, the same
 # public_ip its pandora VPN site uses (modules/shared/constants).
 appliances = {
-  us-east-2 = "162.43.174.98"
+  us-east-2 = {
+    a = "162.43.174.98"
+  }
 }

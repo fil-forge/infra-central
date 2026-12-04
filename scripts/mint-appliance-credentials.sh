@@ -20,12 +20,9 @@
 # lacks, and a second run mints nothing. In a stage that takes no backups, the
 # backup key is reported as not applicable.
 #
-# A stage whose appliances list machines mints one machine's unseal token per
-# run, named by --machine. The backup key is the region's, so it is minted once
-# and skipped for the region's other machines. A stage that lists one address
-# per region takes no --machine and mints the region's single token. While a
-# region still holds that single token, minting for a machine is refused unless
-# --reissue-unseal-token takes it over; see docs/appliance-onboarding.md.
+# Each run mints one machine's unseal token, named by --machine. The backup key
+# is the region's, so it is minted once and skipped for the region's other
+# machines.
 #
 # After a run that failed while minting, re-run with the reissue flag the
 # failure names. The failed call may have created a credential before its
@@ -46,13 +43,11 @@
 #
 # Options:
 #   --region                appliance region label                  (required)
-#   --machine               the machine's one-letter suffix in appliances
-#                           (required where the stage lists machines)
+#   --machine               the machine's one-letter suffix in appliances (required)
 #   --stage                 stage holding the transit key            (default: staging)
 #   --period                renewal tolerance                        (default: 72h)
 #   --wrap-ttl              how long the hand-off may sit unclaimed  (default: 24h)
-#   --reissue-unseal-token  replace the machine's live unseal token, or take over
-#                           the region's single token
+#   --reissue-unseal-token  replace the machine's live unseal token
 #   --reissue-backup-key    delete the region's backup key and mint another
 #   --yes                   skip the interactive prompt
 #
@@ -95,40 +90,19 @@ while [ $# -gt 0 ]; do
 done
 
 [ -n "$REGION" ] || { echo "ERROR: --region is required" >&2; exit 2; }
+[ -n "$MACHINE" ] || { echo "ERROR: --machine is required (MACHINE=a in make)" >&2; exit 2; }
+[[ "$MACHINE" =~ ^[a-z]$ ]] || { echo "ERROR: --machine is one lowercase letter, such as a or b" >&2; exit 2; }
 
 # shellcheck source=/dev/null
 . "$(dirname "$0")/lib/appliances.sh"
 TFVARS="$(dirname "$0")/../terraform/envs/${STAGE}/platform/terraform.tfvars"
 [ -f "$TFVARS" ] || { echo "ERROR: no $TFVARS for stage $STAGE" >&2; exit 2; }
 
-# The stage's map decides which provision image it runs, so it decides the
-# request too: a stage listing machines runs an image that needs one, and a
-# stage listing one address per region runs one that would ignore it.
-SHAPE="$(appliances_shape "$TFVARS")"
-if [ "$SHAPE" = machines ]; then
-  [ -n "$MACHINE" ] || {
-    echo "ERROR: appliances in $TFVARS lists machines, so --machine is required (MACHINE=a in make)." >&2
-    exit 2
-  }
-  [[ "$MACHINE" =~ ^[a-z]$ ]] || { echo "ERROR: --machine is one lowercase letter, such as a or b" >&2; exit 2; }
-elif [ -n "$MACHINE" ]; then
-  echo "ERROR: appliances in $TFVARS lists one address per region, so --machine does not apply until the stage lists machines." >&2
+NODE_IP="$(read_appliances "$TFVARS" | awk -v region="$REGION" -v machine="$MACHINE" '$1 == region && $2 == machine { print $3 }')"
+[ -n "$NODE_IP" ] || {
+  echo "ERROR: appliances in $TFVARS lists no machine $MACHINE in $REGION. Add it with the machine's egress address and merge." >&2
   exit 2
-fi
-
-if [ "$SHAPE" = machines ]; then
-  NODE_IP="$(read_appliances "$TFVARS" | awk -v region="$REGION" -v machine="$MACHINE" '$1 == region && $2 == machine { print $3 }')"
-  [ -n "$NODE_IP" ] || {
-    echo "ERROR: appliances in $TFVARS lists no machine $MACHINE in $REGION. Add it with the machine's egress address and merge." >&2
-    exit 2
-  }
-else
-  NODE_IP="$(read_appliances "$TFVARS" | awk -v region="$REGION" '$1 == region { print $2 }')"
-  [ -n "$NODE_IP" ] || {
-    echo "ERROR: appliances in $TFVARS lists no $REGION. Add it with the node's egress address and merge." >&2
-    exit 2
-  }
-fi
+}
 NODE_CIDR="${NODE_IP}/32"
 
 command -v aws >/dev/null || { echo "ERROR: aws CLI not found in PATH" >&2; exit 1; }
@@ -172,8 +146,7 @@ invoke() {
     --arg wrap "$WRAP_TTL" \
     --argjson reissue "$reissue" \
     '{phase:$phase, confirm:$confirm, region:$region, reissue:$reissue}
-     + (if $phase  == "appliance-token" then {node_cidr:$cidr} else {} end)
-     + (if $machine == "" or $phase != "appliance-token" then {} else {machine:$machine} end)
+     + (if $phase  == "appliance-token" then {node_cidr:$cidr, machine:$machine} else {} end)
      + (if $period == "" or $phase != "appliance-token" then {} else {period:$period} end)
      + (if $wrap   == "" then {} else {wrap_ttl:$wrap} end)')"
 
@@ -200,7 +173,7 @@ invoke() {
 echo "=== Mint the ${REGION} appliance credentials ==="
 echo "  Lambda:   $FUNCTION"
 echo "  Region:   $REGION"
-[ -z "$MACHINE" ] || echo "  Machine:  $MACHINE"
+echo "  Machine:  $MACHINE"
 echo "  Bound to: $NODE_CIDR"
 echo
 
@@ -208,12 +181,11 @@ echo "Reading OpenBao and IAM (nothing is minted yet)…"
 token_plan="$(invoke appliance-token false)"
 backup_plan="$(invoke appliance-backup-key false)"
 
-# An image that predates machines would mint the region's single token and
-# ignore the machine. The stage's map and its image change together, so this is
-# a stage whose image was not bumped with its map.
-if [ "$SHAPE" = machines ] && [ "$(jq -r '.token_plan.machine // empty' <<<"$token_plan")" != "$MACHINE" ]; then
+# An image that predates machines would mint a token for the whole region and
+# ignore the machine.
+if [ "$(jq -r '.token_plan.machine // empty' <<<"$token_plan")" != "$MACHINE" ]; then
   echo "ERROR: the $FUNCTION Lambda did not plan for machine $MACHINE, so its image predates machines." >&2
-  echo "Set a newer provision image for $STAGE in the change that lists its machines; nothing was minted." >&2
+  echo "Set a newer provision image for $STAGE; nothing was minted." >&2
   exit 1
 fi
 
@@ -229,12 +201,7 @@ jq -r '
   "  Action:       \(.token_plan.action)",
   (if .token_plan.accessor == null then empty else
     "  On record:    accessor \(.token_plan.accessor), live: \(.token_plan.token_live)"
-  end),
-  (if .token_plan.legacy_step == "revoke" then
-    "  Takes over:   the region'"'"'s single token, accessor \(.token_plan.legacy_accessor), which this run REVOKES"
-  elif .token_plan.legacy_step == "remove" then
-    "  Clears:       the region'"'"'s lapsed single token, accessor \(.token_plan.legacy_accessor)"
-  else empty end)
+  end)
 ' <<<"$token_plan"
 echo
 echo "Backup key:"
@@ -254,14 +221,11 @@ jq -r '
 echo
 
 token_action="$(jq -r '.token_plan.action' <<<"$token_plan")"
-legacy_step="$(jq -r '.token_plan.legacy_step // empty' <<<"$token_plan")"
 backup_action="$(jq -r '.backup_key_plan.action' <<<"$backup_plan")"
 
-mints() { [ "$1" = mint ] || [ "$1" = reissue ] || [ "$1" = take-over ]; }
+mints() { [ "$1" = mint ] || [ "$1" = reissue ]; }
 
-# A machine whose own token is live can still find the region's lapsed single
-# token on record, which only a confirmed run clears.
-if ! mints "$token_action" && ! mints "$backup_action" && [ -z "$legacy_step" ]; then
+if ! mints "$token_action" && ! mints "$backup_action"; then
   echo "Nothing to mint: the region holds every credential it needs."
   echo
   echo "If a credential leaked or never reached the node, re-run with"
@@ -273,11 +237,6 @@ if [ "$ASSUME_YES" != true ]; then
   if [ "$token_action" = reissue ]; then
     echo "The machine's current unseal token will be REVOKED once its replacement is"
     echo "minted. A machine still using it stops being able to unseal at its next restart."
-  fi
-  if [ "$token_action" = take-over ]; then
-    echo "The region's single unseal token will be REVOKED once machine $MACHINE's own is"
-    echo "minted. Whichever machine runs on the single token stops being able to unseal"
-    echo "at its next restart, so take it over from that machine."
   fi
   if [ "$backup_action" = reissue ]; then
     echo "The region's backup key will be DELETED before its replacement is minted."
@@ -295,7 +254,7 @@ failed=false
 if mints "$token_action"; then
   if token_result="$(invoke appliance-token true)"; then
     jq -r '
-      "Minted the unseal token\(if .token_result.machine then " for machine \(.token_result.machine)" else "" end). Accessor \(.token_result.accessor) is recorded in SSM;",
+      "Minted the unseal token for machine \(.token_result.machine). Accessor \(.token_result.accessor) is recorded in SSM;",
       "the token itself is stored nowhere and cannot be printed again.",
       "",
       "Give the node operator this unseal-token wrapping token:",
@@ -316,17 +275,8 @@ if mints "$token_action"; then
     echo "revokes a token nobody received, and mints as usual if there is none." >&2
     echo >&2
   fi
-elif [ -n "$legacy_step" ]; then
-  if invoke appliance-token true >/dev/null; then
-    echo "Unseal token skipped: the machine already holds a live one. Cleared the"
-    echo "region's lapsed single token."
-  else
-    failed=true
-    echo "Clearing the region's lapsed single token failed; see the error above." >&2
-  fi
-  echo
 else
-  echo "Unseal token skipped: the ${MACHINE:+machine}${MACHINE:-region} already holds a live one."
+  echo "Unseal token skipped: the machine already holds a live one."
   echo
 fi
 
