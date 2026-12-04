@@ -70,6 +70,12 @@ variable "retired_appliance_regions" {
   default     = []
 }
 
+variable "payer_address" {
+  description = "The Filecoin Pay payer every Piri node of this stage names as PAYER_ADDRESS, in terraform.tfvars. Unset, the payer is the address of signing-service/signing-key, the key the signing service signs with. See \"Funding the wallets\" in the README."
+  type        = string
+  default     = null
+}
+
 # Written to image.auto.tfvars by `make publish`, which defaults to staging.
 variable "provision_image_digest" {
   type = string
@@ -90,6 +96,8 @@ module "platform" {
   provision_image_digest         = var.provision_image_digest
 
   chain = var.chain
+
+  payer_address = var.payer_address
 
   appliances                = var.appliances
   retired_appliance_regions = var.retired_appliance_regions

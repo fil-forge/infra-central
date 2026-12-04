@@ -74,6 +74,12 @@ variable "retired_appliance_regions" {
   default     = []
 }
 
+variable "payer_address" {
+  description = "The Filecoin Pay payer every Piri node of this stage names as PAYER_ADDRESS, in terraform.tfvars. Unset, the payer is the address of signing-service/signing-key, the key the signing service signs with. See \"Funding the wallets\" in the README."
+  type        = string
+  default     = null
+}
+
 # Created by the regional bootstrap, which outlives this root.
 data "aws_kms_alias" "aurora" {
   name = module.constants.prod_aurora_key_alias
@@ -104,6 +110,8 @@ module "platform" {
   provision_image_digest         = var.provision_image_digest
 
   chain = var.chain
+
+  payer_address = var.payer_address
 
   # Prod's provision image predates machines, so its single-address map goes
   # in the input that keeps the vault phase's input as that image expects.

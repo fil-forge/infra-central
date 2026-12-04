@@ -378,7 +378,8 @@ aws secretsmanager list-secrets --filters Key=name,Values=forge-central/staging/
 ```
 
 To retire a stage, delete the parameters and secrets after the destroy, having
-first confirmed the wallets hold no funds:
+first confirmed the wallets hold no funds. A payer set by `payer_address` is a
+wallet kept outside the stage, which this leaves alone:
 
 ```bash
 # Check the balances first. This is not reversible.
@@ -810,6 +811,22 @@ start empty, and nothing works until they hold funds:
 tofu -chdir=terraform/envs/staging/platform output wallet_addresses
 ```
 
+**The payer.** Every Piri node of a stage names the same Filecoin Pay payer as
+its `PAYER_ADDRESS`, and the signing service signs its data set and piece
+operations. Read the payer from its own output:
+
+```bash
+tofu -chdir=terraform/envs/staging/platform output -raw payer_address
+```
+
+By default the payer is `signing-service/signing-key`, the key the signing
+service signs with. A stage whose payer is a wallet kept elsewhere, such as a
+hardware wallet that grants the signing service a session key, sets
+`payer_address` in its platform `terraform.tfvars`. `payer_address` then
+reports that wallet, `signing_service_key_address` reports the session key, and
+`wallet_addresses` leaves out `signing-service/signing-key`, so the session key is
+never mistaken for the payer. Neither stage sets it yet.
+
 **Gas, for both wallets.** The delegator's transactor sends provider approvals.
 The payer sends the three funding transactions below; its signatures on PDP
 operations cost no gas, because each Piri node submits those from its own
@@ -837,7 +854,10 @@ That runs three transactions, the same ones as smelt's
 3. `FilecoinPay.setOperatorApproval(USDFC, FWSS, true, rate, lockup, period)` —
    let warm storage lock it up
 
-**The signing happens inside the `provision` Lambda, in AWS.**
+**The signing happens inside the `provision` Lambda, in AWS,** with
+`signing-service/signing-key`. It funds the payer only on a stage that leaves
+`payer_address` unset. Where it is set, the payer's own wallet sends these
+transactions.
 
 The script invokes the Lambda twice. The first call reads the chain and prints
 what it would do, signing nothing. You then confirm, and the second call
@@ -862,8 +882,7 @@ deposit amount. Neither is recoverable by this tooling, so both fail loudly.
 To read the balances without invoking anything:
 
 ```bash
-PAYER=$(aws ssm get-parameter --name /forge-central/staging/signing-service/signing-key.address \
-  --query Parameter.Value --output text)
+PAYER=$(tofu -chdir=terraform/envs/staging/platform output -raw payer_address)
 
 cast call "$USDFC_TOKEN_ADDRESS" "balanceOf(address)(uint256)" "$PAYER" \
   --rpc-url https://api.calibration.node.glif.io/rpc/v1

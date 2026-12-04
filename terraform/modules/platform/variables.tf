@@ -236,6 +236,17 @@ variable "backup_replica_region" {
   default     = null
 }
 
+variable "payer_address" {
+  description = "The Filecoin Pay payer every Piri node of this stage names as PAYER_ADDRESS, such as a hardware wallet that grants the signing service a session key. Null makes the payer the address of signing-service/signing-key, the key the signing service signs with."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.payer_address == null || can(regex("^0x[0-9a-fA-F]{40}$", var.payer_address))
+    error_message = "payer_address must be a 0x-prefixed 20-byte hex address, 0x followed by 40 hex digits."
+  }
+}
+
 variable "seed_trigger" {
   description = "Change to force the seed phase to run again."
   type        = string

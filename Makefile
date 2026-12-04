@@ -231,7 +231,8 @@ check:
 # CI compares the list with the keys of the stages' appliances.
 	scripts/check-appliance-regions.sh
 # Each module's tofu tests, planned against a mock AWS: the appliances map, the
-# signing service's admitted addresses, and the backup writer's policy.
+# signing service's admitted addresses, the backup writer's policy, and the
+# payer address.
 	set -euo pipefail; for module in platform platform/appliance-backups platform/appliance-machines apps shared/ecs-service; do \
 		tofu -chdir=terraform/modules/$$module init -backend=false -input=false >/dev/null; \
 		tofu -chdir=terraform/modules/$$module test; \

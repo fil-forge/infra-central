@@ -1,5 +1,21 @@
 locals {
   seed = jsondecode(aws_lambda_invocation.seed.result)
+
+  # A seed run by a provision image from before the rename lists the signing
+  # key as payer-key.
+  signing_service_key_address = try(
+    local.seed.addresses["signing-service/signing-key"],
+    local.seed.addresses["signing-service/payer-key"],
+    null,
+  )
+  payer_address = var.payer_address != null ? var.payer_address : local.signing_service_key_address
+
+  # A lookup of the payer by this map's key fails once the payer is configured,
+  # where it would otherwise return the session key's address.
+  wallet_addresses = {
+    for name, address in try(local.seed.addresses, {}) : name => address
+    if !(var.payer_address != null && contains(["signing-service/signing-key", "signing-service/payer-key"], name))
+  }
 }
 
 # --- Consumed by the apps root through terraform_remote_state ---
@@ -109,9 +125,19 @@ output "service_dids" {
   value       = try(local.seed.dids, {})
 }
 
+output "payer_address" {
+  description = "The Filecoin Pay payer, the PAYER_ADDRESS of every Piri node: payer_address where the stage sets it, otherwise the address of signing-service/signing-key."
+  value       = local.payer_address
+}
+
+output "signing_service_key_address" {
+  description = "Address of signing-service/signing-key, the key the signing service signs with. It is the payer only where the stage sets no payer_address; otherwise it is a session key the payer grants, and it holds no funds."
+  value       = local.signing_service_key_address
+}
+
 output "wallet_addresses" {
-  description = "Wallet name to EIP-55 address. These are the accounts to fund with FIL — tFIL on Calibration — and USDFC."
-  value       = try(local.seed.addresses, {})
+  description = "Wallet name to EIP-55 address, for the wallets the seed phase minted. Each needs FIL for gas, tFIL on Calibration. Where the stage sets payer_address, the signing-service/signing-key entry is left out, because that key is no longer the payer; payer_address and signing_service_key_address name both."
+  value       = local.wallet_addresses
 }
 
 output "secret_arns" {

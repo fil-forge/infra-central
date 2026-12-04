@@ -361,10 +361,10 @@ locked objects under `<region>/check/` that expire after 36 days.
 
 ## Admitting the node to the signing service
 
-The signing service signs with the stage's payer key for whoever reaches it, so its route at
-`signer.<hostname suffix>` admits only the addresses in `appliances`, every machine's. Committing a
-region or a machine admits it once the platform and then the apps root have applied; there is no
-separate step.
+The signing service signs for whoever reaches it, and its signatures spend from the stage's payer,
+so its route at `signer.<hostname suffix>` admits only the addresses in `appliances`, every
+machine's. Committing a region or a machine admits it once the platform and then the apps root have
+applied; there is no separate step.
 
 Any other address gets a `403` from the load balancer saying the host does not accept requests from
 it, so a Piri that fails to sign with that error is calling from an address other than its entry in

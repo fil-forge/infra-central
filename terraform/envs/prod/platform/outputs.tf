@@ -32,8 +32,18 @@ output "service_dids" {
   value       = module.platform.service_dids
 }
 
+output "payer_address" {
+  description = "The Filecoin Pay payer, the PAYER_ADDRESS of every Piri node of this stage: payer_address where terraform.tfvars sets it, otherwise the address of signing-service/signing-key."
+  value       = module.platform.payer_address
+}
+
+output "signing_service_key_address" {
+  description = "Address of signing-service/signing-key, the key the signing service signs with. The payer only where payer_address is unset."
+  value       = module.platform.signing_service_key_address
+}
+
 output "wallet_addresses" {
-  description = "Fund these with FIL, and the payer with USDFC."
+  description = "Wallets the seed phase minted, each to fund with gas. Leaves out signing-service/signing-key where payer_address is set."
   value       = module.platform.wallet_addresses
 }
 

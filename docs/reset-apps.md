@@ -20,7 +20,9 @@ services back up.
   unseal token and hilt's AppRole are untouched, so no vault phase, no new
   unseal token and no trigger bump is needed.
 - **`signing-service/signing-key` and `delegator/transactor-key`.** Real funds
-  live at these addresses.
+  live at these addresses, except on a stage that sets `payer_address`. There
+  the signing key is the session key the payer granted, and a new key would
+  need a new grant.
 - **Every service identity and the three central proofs.**
 - **Each machine's `unseal-token.accessor` and each region's `hilt-ingot-s3-proof`.** hilt's key
   and the Ingot DID are unchanged, so the stored delegation still verifies and
