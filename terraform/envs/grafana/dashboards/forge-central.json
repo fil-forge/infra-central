@@ -1512,7 +1512,7 @@
           {
             "kind": "TabsLayoutTab",
             "spec": {
-              "title": "⚙️ $service",
+              "title": "$service",
               "layout": {
                 "kind": "GridLayout",
                 "spec": {
