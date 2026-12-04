@@ -32,6 +32,10 @@ type fakeSecrets struct {
 	// replicateStatus is what ReplicateSecretToRegions reports per region.
 	replicateStatus []types.ReplicationStatusType
 
+	// pending names secrets scheduled for deletion. GetSecretValue refuses
+	// them, and DescribeSecret reports their deletion date.
+	pending map[string]bool
+
 	creates    []*secretsmanager.CreateSecretInput
 	puts       []*secretsmanager.PutSecretValueInput
 	describes  int
@@ -48,6 +52,9 @@ func fakeARN(name string) string {
 
 func (f *fakeSecrets) GetSecretValue(ctx context.Context, in *secretsmanager.GetSecretValueInput, optFns ...func(*secretsmanager.Options)) (*secretsmanager.GetSecretValueOutput, error) {
 	name := aws.ToString(in.SecretId)
+	if f.pending[name] {
+		return nil, &types.InvalidRequestException{Message: aws.String("You can't perform this operation on the secret because it was marked for deletion.")}
+	}
 	for stored, value := range f.values {
 		if name == stored || name == fakeARN(stored) {
 			return &secretsmanager.GetSecretValueOutput{
@@ -90,6 +97,9 @@ func (f *fakeSecrets) DescribeSecret(ctx context.Context, in *secretsmanager.Des
 	if f.primaryRegion != "" {
 		out.PrimaryRegion = aws.String(f.primaryRegion)
 	}
+	if f.pending[aws.ToString(in.SecretId)] {
+		out.DeletedDate = aws.Time(time.Unix(0, 0))
+	}
 	return out, nil
 }
 
@@ -119,6 +129,34 @@ func TestNameMirrorsTheSSMLayoutWithoutTheLeadingSlash(t *testing.T) {
 
 	if got, want := store.Name("signing-service", "signing-key"), "forge-central/test/signing-service/signing-key"; got != want {
 		t.Errorf("Name() = %q, want %q", got, want)
+	}
+}
+
+func TestLookupReportsASecretScheduledForDeletion(t *testing.T) {
+	secrets := newFakeSecrets()
+	secrets.pending = map[string]bool{"forge-central/test/svc/key": true}
+	store := newTestStore(secrets)
+
+	_, _, err := store.Lookup(context.Background(), "svc", "key")
+	if !errors.Is(err, ErrPendingDeletion) {
+		t.Errorf("Lookup() error = %v, want ErrPendingDeletion", err)
+	}
+}
+
+// invalidSecrets fails every read with InvalidRequestException, as Secrets
+// Manager does for reasons other than a pending deletion.
+type invalidSecrets struct{ *fakeSecrets }
+
+func (invalidSecrets) GetSecretValue(ctx context.Context, in *secretsmanager.GetSecretValueInput, optFns ...func(*secretsmanager.Options)) (*secretsmanager.GetSecretValueOutput, error) {
+	return nil, &types.InvalidRequestException{}
+}
+
+func TestLookupKeepsAnInvalidRequestForASecretNotPendingDeletion(t *testing.T) {
+	store := newTestStore(invalidSecrets{newFakeSecrets()})
+
+	_, _, err := store.Lookup(context.Background(), "svc", "key")
+	if err == nil || errors.Is(err, ErrPendingDeletion) {
+		t.Errorf("Lookup() error = %v, want an error other than ErrPendingDeletion", err)
 	}
 }
 

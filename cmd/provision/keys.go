@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -137,12 +138,19 @@ func ensureKey(ctx context.Context, keys keyStore, legacy legacyStore, spec keyS
 // The former secret is left in place. ECS reads it until the apps root
 // applies, and the provision Lambda may not delete secrets, so the operator
 // deletes it by hand. Until then every run checks that both names still hold
-// the same key.
+// the same key. A former secret pending deletion is skipped where the key
+// exists under its current name, and fails the run where it does not, so
+// that no new key is minted in its place.
 func copyRenamedKey(ctx context.Context, keys keyStore, legacy legacyStore, spec keySpec, current secretstore.Secret, currentFound bool) (secretstore.Secret, bool, error) {
 	secretName := spec.service + "/" + spec.name
 	formerSecretName := spec.service + "/" + spec.formerName
 
 	former, formerFound, err := keys.Lookup(ctx, spec.service, spec.formerName)
+	if currentFound && errors.Is(err, secretstore.ErrPendingDeletion) {
+		// The operator deleted the former secret once the rename was done.
+		// It cannot be read during its recovery window, and needs no check.
+		return current, true, nil
+	}
 	if err != nil {
 		return secretstore.Secret{}, false, err
 	}

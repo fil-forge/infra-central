@@ -49,9 +49,14 @@ type fakeKeys struct {
 	// raced holds values a concurrent writer stores just before a Create of
 	// the same name.
 	raced map[string]string
+	// pending names secrets scheduled for deletion, which Lookup cannot read.
+	pending map[string]bool
 }
 
 func (f *fakeKeys) Lookup(ctx context.Context, service, name string) (secretstore.Secret, bool, error) {
+	if f.pending[service+"/"+name] {
+		return secretstore.Secret{}, false, secretstore.ErrPendingDeletion
+	}
 	value, ok := f.values[service+"/"+name]
 	return secretstore.Secret{Value: value, ARN: "arn:" + service + "/" + name}, ok, nil
 }
@@ -211,6 +216,7 @@ func TestEnsureKeyCopiesARenamedKey(t *testing.T) {
 		name       string
 		secrets    map[string]string
 		raced      map[string]string
+		pending    map[string]bool
 		ssm        map[string]string
 		public     map[string]string
 		wantResult keyMoveOutcome
@@ -275,6 +281,27 @@ func TestEnsureKeyCopiesARenamedKey(t *testing.T) {
 			},
 		},
 		{
+			name:    "keeps the current key while the former secret is pending deletion",
+			secrets: map[string]string{"svc/key": "k1"},
+			pending: map[string]bool{"svc/old-key": true},
+			public:  map[string]string{"svc/key.address": "public-of-k1"},
+			wantResult: keyMoveOutcome{
+				Secrets: map[string]string{"svc/key": "k1"},
+				SSM:     map[string]string{},
+			},
+		},
+		{
+			name:    "refuses to mint while the former secret is pending deletion and no current key exists",
+			secrets: map[string]string{},
+			pending: map[string]bool{"svc/old-key": true},
+			public:  map[string]string{"svc/old-key.address": "public-of-k1"},
+			wantResult: keyMoveOutcome{
+				Failed:  true,
+				Secrets: map[string]string{},
+				SSM:     map[string]string{},
+			},
+		},
+		{
 			name:    "keeps a key found only under its current name",
 			secrets: map[string]string{"svc/key": "k1"},
 			public:  map[string]string{"svc/key.address": "public-of-k1"},
@@ -312,7 +339,7 @@ func TestEnsureKeyCopiesARenamedKey(t *testing.T) {
 			if ssm == nil {
 				ssm = map[string]string{}
 			}
-			keys := &fakeKeys{values: tc.secrets, raced: tc.raced}
+			keys := &fakeKeys{values: tc.secrets, raced: tc.raced, pending: tc.pending}
 			legacy := &fakeLegacy{secrets: ssm, public: tc.public}
 
 			_, created, moved, err := ensureKey(context.Background(), keys, legacy, testRenamedKeySpec, func() (string, error) {
