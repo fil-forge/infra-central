@@ -110,13 +110,20 @@ type walletSpec struct {
 	service string
 	name    string
 	encode  func(*keygen.EVMWallet) string
+
+	// formerName is the name the wallet was stored under before a rename, or
+	// empty.
+	formerName string
 }
 
-// These two hold real funds on Filecoin. Their private keys are the most
-// valuable material this function handles, and the reason every write goes
-// through ensureKey, which never overwrites.
+// These two hold real funds on Filecoin: the transactor's gas, and the signing
+// key's Filecoin Pay deposit wherever the signing key is the stage's payer.
+// Their private keys are the most valuable material this function handles,
+// and the reason every write goes through ensureKey, which never overwrites.
 var wallets = []walletSpec{
-	{service: "signing-service", name: "payer-key", encode: (*keygen.EVMWallet).RawHex},
+	// The key the signing service signs with. It was named payer-key until
+	// the payer could be a separate wallet that grants it a session key.
+	{service: "signing-service", name: "signing-key", encode: (*keygen.EVMWallet).RawHex, formerName: "payer-key"},
 	{service: "delegator", name: "transactor-key", encode: (*keygen.EVMWallet).Hex0x},
 }
 
@@ -414,8 +421,15 @@ func identitySpec(service string) keySpec {
 	}
 }
 
-// keySpec describes a wallet for ensureKey.
+// keySpec describes a wallet for ensureKey. A renamed wallet left SSM under
+// its former name.
 func (spec walletSpec) keySpec() keySpec {
+	ssmName := spec.name
+	formerPublicName := ""
+	if spec.formerName != "" {
+		ssmName = spec.formerName
+		formerPublicName = spec.formerName + ".address"
+	}
 	return keySpec{
 		service:    spec.service,
 		name:       spec.name,
@@ -427,7 +441,9 @@ func (spec walletSpec) keySpec() keySpec {
 			}
 			return w.Address, nil
 		},
-		legacyNames: []string{spec.name},
+		legacyNames:      []string{ssmName},
+		formerName:       spec.formerName,
+		formerPublicName: formerPublicName,
 	}
 }
 

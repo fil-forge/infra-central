@@ -23,9 +23,9 @@ const (
 // money, so the caller is an operator running `make fund-payer`, which shows the
 // plan and asks before it lets this sign anything.
 //
-// The payer key is read from SSM into this function's memory and handed
-// straight to the signer. It is never returned, never logged, and never leaves
-// AWS, which is the whole reason this is a Lambda phase rather than a script
+// The payer's key, signing-service/signing-key, is read from Secrets Manager
+// into this function's memory and handed straight to the signer. It is never
+// returned, never logged, and never leaves AWS, which is the whole reason this is a Lambda phase rather than a script
 // with a `cast` invocation.
 func (d *deps) fund(ctx context.Context, req Request) (*Response, error) {
 	cfg := fund.Config{
@@ -44,7 +44,7 @@ func (d *deps) fund(ctx context.Context, req Request) (*Response, error) {
 		ForceDeposit:    req.ForceDeposit,
 	}
 
-	payer, err := d.keys.Get(ctx, "signing-service", "payer-key")
+	payer, err := d.keys.Get(ctx, "signing-service", "signing-key")
 	if err != nil {
 		return nil, fmt.Errorf("read the payer key: %w", err)
 	}

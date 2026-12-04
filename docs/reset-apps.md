@@ -19,7 +19,7 @@ services back up.
 - **OpenBao and its `openbao` database.** The transit keys, each appliance's
   unseal token and hilt's AppRole are untouched, so no vault phase, no new
   unseal token and no trigger bump is needed.
-- **`signing-service/payer-key` and `delegator/transactor-key`.** Real funds
+- **`signing-service/signing-key` and `delegator/transactor-key`.** Real funds
   live at these addresses.
 - **Every service identity and the three central proofs.**
 - **Each machine's `unseal-token.accessor` and each region's `hilt-ingot-s3-proof`.** hilt's key

@@ -109,7 +109,7 @@ func newEVMWalletFromKeyBytes(key []byte) (*EVMWallet, error) {
 }
 
 // RawHex returns the private key as 64 lowercase hex chars with no 0x prefix —
-// the format the signing-service expects at --signing-key-path (payer-key.hex).
+// the format the signing-service expects at --signing-key-path (signing-key.hex).
 func (w *EVMWallet) RawHex() string {
 	return hex.EncodeToString(w.priv)
 }

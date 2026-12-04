@@ -117,7 +117,7 @@ func newTestStore(client api) *Store {
 func TestNameMirrorsTheSSMLayoutWithoutTheLeadingSlash(t *testing.T) {
 	store := newTestStore(newFakeSecrets())
 
-	if got, want := store.Name("signing-service", "payer-key"), "forge-central/test/signing-service/payer-key"; got != want {
+	if got, want := store.Name("signing-service", "signing-key"), "forge-central/test/signing-service/signing-key"; got != want {
 		t.Errorf("Name() = %q, want %q", got, want)
 	}
 }

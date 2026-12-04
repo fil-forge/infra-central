@@ -124,9 +124,10 @@ module "platform" {
   # Bumped to re-issue proofs with the stable service identities from the Forge
   # identity RFC. Stored proofs retain their original issuer and audience, so a
   # hostname migration must explicitly replace them. Bumped again to move the
-  # identity and wallet keys from SSM to Secrets Manager, and again to create
-  # the delegator's database.
-  seed_trigger = "5"
+  # identity and wallet keys from SSM to Secrets Manager, again to create
+  # the delegator's database, and again to copy signing-service/payer-key to
+  # signing-service/signing-key.
+  seed_trigger = "6"
 
   # Bumped to move OpenBao's root token and recovery keys from SSM to Secrets
   # Manager and replicate them, and again to make OpenBao audit the

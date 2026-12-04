@@ -59,7 +59,7 @@ variables {
     hilt              = { identity = "arn:aws:secretsmanager:us-east-2:000000000000:secret:any-b" }
     swarf             = { identity = "arn:aws:secretsmanager:us-east-2:000000000000:secret:any-c" }
     delegator         = { identity-multibase = "arn:aws:secretsmanager:us-east-2:000000000000:secret:any-d", transactor-key = "arn:aws:secretsmanager:us-east-2:000000000000:secret:any-e" }
-    "signing-service" = { identity-multibase = "arn:aws:secretsmanager:us-east-2:000000000000:secret:any-f", payer-key = "arn:aws:secretsmanager:us-east-2:000000000000:secret:any-g" }
+    "signing-service" = { identity-multibase = "arn:aws:secretsmanager:us-east-2:000000000000:secret:any-f", signing-key = "arn:aws:secretsmanager:us-east-2:000000000000:secret:any-g" }
   }
 }
 
@@ -105,5 +105,47 @@ run "admits_only_the_current_address_of_a_region_whose_address_changed" {
   assert {
     condition     = local.signer_cidrs == ["198.51.100.9/32"]
     error_message = "The signing service should admit the region's current address and nothing else."
+  }
+}
+
+run "passes_the_signing_key_to_the_signing_service" {
+  command = plan
+
+  plan_options {
+    target = [module.signing_service]
+  }
+
+  variables {
+    signer_allowed_sources = { any-region = "203.0.113.7" }
+  }
+
+  assert {
+    condition     = local.key["signing-service/signing-key"] == "arn:aws:secretsmanager:us-east-2:000000000000:secret:any-g"
+    error_message = "The signing service should sign with signing-service/signing-key."
+  }
+}
+
+# A stage whose seed has not yet run an image that knows the new name.
+run "falls_back_to_the_signing_key_under_its_former_name" {
+  command = plan
+
+  plan_options {
+    target = [module.signing_service]
+  }
+
+  variables {
+    signer_allowed_sources = { any-region = "203.0.113.7" }
+    secret_arns = {
+      sprue             = { identity = "arn:aws:secretsmanager:us-east-2:000000000000:secret:any-a" }
+      hilt              = { identity = "arn:aws:secretsmanager:us-east-2:000000000000:secret:any-b" }
+      swarf             = { identity = "arn:aws:secretsmanager:us-east-2:000000000000:secret:any-c" }
+      delegator         = { identity-multibase = "arn:aws:secretsmanager:us-east-2:000000000000:secret:any-d", transactor-key = "arn:aws:secretsmanager:us-east-2:000000000000:secret:any-e" }
+      "signing-service" = { identity-multibase = "arn:aws:secretsmanager:us-east-2:000000000000:secret:any-f", payer-key = "arn:aws:secretsmanager:us-east-2:000000000000:secret:any-old" }
+    }
+  }
+
+  assert {
+    condition     = local.key["signing-service/signing-key"] == "arn:aws:secretsmanager:us-east-2:000000000000:secret:any-old"
+    error_message = "The signing service should sign with payer-key where the seed lists no signing-key."
   }
 }
