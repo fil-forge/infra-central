@@ -6578,7 +6578,7 @@
           {
             "kind": "TabsLayoutTab",
             "spec": {
-              "title": "📍 $region",
+              "title": "$region",
               "layout": {
                 "kind": "RowsLayout",
                 "spec": {
