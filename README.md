@@ -881,7 +881,7 @@ chain id the stage expects, and the payer wallet must already hold at least the
 deposit amount. None is recoverable by this tooling, so all three fail loudly.
 
 **A separate payer wallet.** The steps above assume the key in
-`signing-service/payer-key` is the payer, which is how staging runs. On mainnet
+`signing-service/signing-key` is the payer, which is how staging runs. On mainnet
 the payer is a hardware wallet, set as the stage's `payer_address`, and that
 key becomes a session key the payer grants for CreateDataSet, AddPieces
 and SchedulePieceRemovals. `make fund-payer` then refuses to run, because the

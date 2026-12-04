@@ -121,7 +121,7 @@ variable "backup_replica_region" {
 }
 
 variable "payer_address" {
-  description = "The stage's configured Filecoin Pay payer, or null where the payer is signing-service/payer-key. The fund phase refuses to run when it names another wallet, because it can sign only with that key."
+  description = "The stage's configured Filecoin Pay payer, or null where the payer is signing-service/signing-key. The fund phase refuses to run when it names another wallet, because it can sign only with that key."
   type        = string
   default     = null
 }
