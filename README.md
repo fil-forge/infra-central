@@ -141,7 +141,8 @@ internal/ssmstore/            the never-overwrite parameter store
 internal/fund/                the three FilecoinPay transactions
 internal/onboard/             the appliance registration writes and their verification
 build/                        Lambda container image
-fwss/                         FWSS deployment ledger, the upstream release it pins, josuke's ledger schema
+fwss/                         FWSS deployment ledger, the upstream release it pins, josuke's ledger schema,
+                              the storage terms registered on each proxy
 scripts/compose-bump-title.sh  titles an image bump pull request after its service commit
 scripts/fund-payer.sh         invokes the fund phase, with a confirmation prompt
 scripts/fwss-checkout.sh      checks out the pinned FWSS release for josuke and the deploy scripts
@@ -160,7 +161,7 @@ scripts/wait-services-stable.sh  waits for a cluster's ECS services to reach ste
 
 # Documentation beyond this file
 docs/appliance-onboarding.md  the runbook for admitting a regional appliance
-docs/fwss-upgrade.md          deploying and upgrading Forge's FWSS proxies
+docs/fwss-upgrade.md          deploying and upgrading Forge's FWSS proxies, and registering storage terms
 docs/jump-host.md             the static-IP SSH jump host, and how to connect through it
 docs/observability.md         what a stage ships to Grafana and the queries that find it
 docs/reset-apps.md            the runbook for wiping staging's app state

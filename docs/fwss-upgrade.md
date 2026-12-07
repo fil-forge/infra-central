@@ -1,9 +1,9 @@
-# Upgrading FWSS
+# Deploying and upgrading FWSS
 
 Each stage reads its FilecoinWarmStorageService (FWSS) proxy from `chain.contracts.fwss` in
 `terraform/envs/<stage>/platform/terraform.tfvars`. Stages that list the same address share one proxy, and an upgrade
 of that proxy reaches all of them at once. The proxy's owner is whatever `owner()` returns; only the owner can announce
-and run a migration.
+and run a migration, register storage terms or approve providers.
 
 ```bash
 export FWSS_PROXY_ADDRESS=<chain.contracts.fwss from the stage's tfvars>
@@ -11,8 +11,11 @@ export ETH_RPC_URL=<chain.rpc_url from the same file>
 cast call "$FWSS_PROXY_ADDRESS" 'owner()(address)'
 ```
 
-Every command below that names `<owner>` means that address. Every send is signed with the owner's keystore
-(`--account <keystore name>`). Never pass a private key in a flag, an environment variable or a file.
+Every command below that names `<owner>` means that address. [Owner sends](#owner-sends) describes how a call is sent
+from it, for an owner that is a keystore account and for one that is a Safe.
+
+Forge runs FWSS from FilOzone's filecoin-services releases, checked out at the tag `fwss/upstream.env` pins, and
+records its own proxies in `fwss/josuke.json`. [Decision record](decisions/2026-12-fwss-operations-from-upstream.md).
 
 A new FWSS release reaches the stages one of two ways:
 
@@ -23,7 +26,10 @@ A new FWSS release reaches the stages one of two ways:
   has to start over on a proxy of its own. Every Piri on the stage loses its stored blobs, because a proof set stays
   bound to the FWSS it was created under. Never use it in production.
 
-FilOzone's [`UPGRADE-CHECKLIST.md`](https://github.com/fil-forge/filecoin-services/blob/main/service_contracts/tools/UPGRADE-CHECKLIST.md)
+A proxy's first deployment on Filecoin mainnet has its own section, [First deploy on mainnet](#first-deploy-on-mainnet).
+
+Upstream's `service_contracts/tools/UPGRADE-CHECKLIST.md` in the checkout
+([v1.7.0](https://github.com/FilOzone/filecoin-services/blob/v1.7.0/service_contracts/tools/UPGRADE-CHECKLIST.md))
 also names its paths A and B, for a different split. Forge's path A is its Procedure B, the josuke migration. Forge
 has no use for its Path A, which moves a proxy off the v1.4.0 monolith once.
 
@@ -59,17 +65,51 @@ working tree and go in a pull request here. The josuke and evm CLIs come from th
 (`make install-josuke`, `make install-evm` in the checkout). Moving to a new release changes `fwss/upstream.env`, and
 `fwss/josuke.schema.json` too when the release pins another josuke.
 
+Every contract step below runs from `service_contracts/` in that checkout, with `JOSUKE_LEDGER` set. Nothing is
+written inside the checkout except forge's `broadcast/` and `out/` directories, which upstream ignores.
+
+## Owner sends
+
+The calls only the owner can make are `announceMigration`, `migrate`, `registerStorageTerms`, `disableStorageTerms`,
+`addApprovedProvider`, `removeApprovedProvider`, `configureProvingPeriod` and `transferOwnership`. Each goes the same
+way: build the calldata, simulate it as the owner, then send it from the owner.
+
+```bash
+export CALLDATA=$(cast calldata '<function signature>' <arguments>)
+OWNER=$(cast call "$FWSS_PROXY_ADDRESS" 'owner()(address)')
+cast code "$OWNER"                                         # 0x for a keystore account, code for a Safe
+cast chain-id                                              # the chain in tfvars; stop on any other
+cast call --from "$OWNER" "$FWSS_PROXY_ADDRESS" "$CALLDATA" # the simulation; stop if it reverts
+```
+
+Foundry unlocks a configured keystore even for read-only calls, and then sends the call from the keystore's address,
+so keep `ETH_KEYSTORE` and `ETH_PASSWORD` out of the environment for every `cast call`.
+
+**A keystore account** signs with Foundry's keystore. Never pass a private key in a flag, an environment variable or a
+file.
+
+```bash
+cast send --account <owner keystore> "$FWSS_PROXY_ADDRESS" --data "$CALLDATA"
+```
+
+**A Safe** signs in the Safe Transaction Builder: the target is `$FWSS_PROXY_ADDRESS`, the value is `0`, the operation
+is a call and the data is `$CALLDATA`. Every signer runs the commands above on their own machine and compares the
+result with the Safe UI before signing, as the checklist's "Reproduce and Decode Safe Calldata" describes. Upstream
+drives its own Safe-owned proxy the same way: its scripts print the Safe transaction when run with
+`CALLDATA_ONLY=true`, and its Procedure B builds the `announceMigration` and `migrate` calldata with `cast calldata`.
+For approved providers, upstream's `tools/warm-storage-manage-approved-provider.sh` prints it with
+`FWSS_PROXY_ADDRESS` set and `CALLDATA_ONLY=true`.
+
+This repository is public and records no key or signer details.
+
 ## Path A: upgrade in place
 
-The steps run in the [fil-forge/filecoin-services](https://github.com/fil-forge/filecoin-services) fork, from
-`service_contracts/`. They need the josuke and evm CLIs at the revisions its `Makefile` pins (`make install-josuke`,
-`make install-evm`) and Foundry at the version its localdev `Dockerfile` names. The proxy must be recorded in the
-fork's `josuke.json` for its chain; josuke cannot upgrade a proxy it has no `current` entry for.
+Contract steps run from the pinned checkout, as [Ledger and release pin](#ledger-and-release-pin) shows. They need
+the josuke and evm CLIs at the revisions the release's `Makefile` pins and Foundry at `FOUNDRY_VERSION` in
+`fwss/upstream.env`. The proxy must be recorded in `fwss/josuke.json` for its chain; josuke cannot upgrade a proxy it
+has no `current` entry for.
 
-### 1. Merge the release into the fork
-
-Merge the upstream release tag into the fork's `main` in a pull request. Its `smoke-test` jobs build the localdev
-image, and merging publishes it as `ghcr.io/fil-forge/filecoin-localdev:<commit>`.
+### 1. Pin the release and build the localdev image
 
 Read the release notes for two things before going further:
 
@@ -78,6 +118,16 @@ Read the release notes for two things before going further:
 - Steps the release adds to the migration, such as a wrapper migration for existing proxies. The checklist describes
   them under B1.
 
+In a pull request here, move `FWSS_UPSTREAM_TAG` and `FWSS_UPSTREAM_COMMIT` in `fwss/upstream.env` to the release,
+with `FOUNDRY_VERSION` if upstream's CI builds it with another Foundry, and copy `josuke.schema.json` from the josuke
+revision the release pins when that changed. Then prepare the checkout with `scripts/fwss-checkout.sh`. The `proposed`
+entry from step 3 goes in the same pull request.
+
+smelt still takes its chain image from the [fil-forge/filecoin-services](https://github.com/fil-forge/filecoin-services)
+fork. Merge the release tag into the fork's `main` in a pull request there. Its `smoke-test` jobs build the localdev
+image, and merging publishes it as `ghcr.io/fil-forge/filecoin-localdev:<commit>`. The fork serves only the image; no
+contract step below uses it.
+
 ### 2. Prove it on smelt
 
 Move smelt to the new localdev image, as `systems/blockchain/README.md` in smelt describes, and run its end-to-end
@@ -85,31 +135,40 @@ tests. A fresh deploy inside the image can move the FWSS address in smelt's conf
 about the stages' proxy.
 
 To rehearse the upgrade itself, run steps 3 to 6 against a smelt stack still on the previous image, with a data set
-that has pieces and a proof. Record smelt's proxy on chain 31337 in a local copy of `josuke.json` first. After the
-migration, the same data set should record a proof after the migration's block and take new pieces. smelt's delegator
-signs with the owner's Anvil key, so send `josuke deploy` from another Anvil account (see step 3), and expect the
-owner's sends to clash with the delegator's nonce now and then ("replacement transaction underpriced"); resend them.
+that has pieces and a proof. Record smelt's proxy on chain 31337 in a scratch copy of `fwss/josuke.json` first, and
+pass that copy to josuke with `-f`. After the migration, the same data set should record a proof after the
+migration's block and take new pieces. smelt's delegator signs with the owner's Anvil key, so send `josuke deploy`
+from another Anvil account (see step 3), and expect the owner's sends to clash with the delegator's nonce now and then
+("replacement transaction underpriced"); resend them.
 
 ### 3. Deploy the modules
 
 ```bash
+eval "$(scripts/fwss-checkout.sh <dir>)"
+export ETH_RPC_URL=<chain.rpc_url from the stage's tfvars>
+export FWSS_PROXY_ADDRESS=<chain.contracts.fwss from the same file>
 export CHAIN=$(cast chain-id)
 ```
 
 Confirm the proxy runs the dispatcher with the check under "Choose the Upgrade Path" in the checklist, then follow its
-B1. `josuke deploy` builds the modules that changed since the `current` deployment `josuke.json` records for this
-proxy, deploys them, and records them and the migration under `proposed`. `josuke verify` rebuilds them from source
-and checks the migration installs exactly those routes.
+B1 with the ledger passed by path:
 
-`josuke deploy` deploys for every proxy `josuke.json` records on the chain, and the fork also records FilOzone's
-proxies. Run it on a copy of the ledger that holds only the proxy you upgrade (`josuke deploy -f <file>`), then copy
-that proxy's `proposed` entry into `josuke.json`.
+```bash
+josuke deploy -f "$JOSUKE_LEDGER"
+josuke verify -f "$JOSUKE_LEDGER"
+export MIGRATION=$(source tools/josuke.sh; josuke_proposed_migration "$FWSS_PROXY_ADDRESS")
+```
+
+`josuke deploy` builds the modules that changed since the `current` deployment the ledger records for this proxy,
+deploys them, and records them and the migration under `proposed`. It deploys for every proxy the ledger records on
+the connected chain, and Forge's ledger records one per chain. `josuke verify` rebuilds them from source and checks the
+migration installs exactly those routes. `tools/josuke.sh` reads the ledger from `JOSUKE_LEDGER`.
 
 Set the signing wallet for `josuke deploy` only. Foundry unlocks a configured keystore even for read-only calls, so
 keep it out of the environment for every other step. Any funded account can deploy the modules; only the announcement
 and the migration need the owner. `josuke deploy` reserves its nonces before it builds and sends minutes later, so
 nothing else may send from that account while it runs, or the deploy fails with "nonce too low". Commit the
-`proposed` entry in a pull request to the fork.
+`proposed` entry in the pull request from step 1.
 
 `josuke verify` rebuilds every commit the entry records from scratch. On a laptop that took 45 minutes for two
 commits, so plan for each run in steps 3, 5 and 6.
@@ -121,36 +180,31 @@ person time to check the pending plan and run `josuke verify` before it can run;
 for a mainnet proxy with outside integrators.
 
 ```bash
-export MIGRATION=<the migration from step 3>
 export UPGRADE_DELAY_EPOCHS=<delay>
-cast chain-id                         # the chain in tfvars; stop on any other
-cast call --from <owner> "$FWSS_PROXY_ADDRESS" \
-  'announceMigration(address,uint96)' "$MIGRATION" "$UPGRADE_DELAY_EPOCHS"
-cast send --account <owner keystore> "$FWSS_PROXY_ADDRESS" \
-  'announceMigration(address,uint96)' "$MIGRATION" "$UPGRADE_DELAY_EPOCHS"
+export CALLDATA=$(cast calldata 'announceMigration(address,uint96)' "$MIGRATION" "$UPGRADE_DELAY_EPOCHS")
 ```
 
-The `cast call` simulates the announcement as the owner without sending it. Read the pending plan afterwards, as the
-checklist's "Read the pending plan" shows: its target is `$MIGRATION`, and its `afterEpoch` is the announcement's
-block plus the delay.
+Simulate and send it as [Owner sends](#owner-sends) shows. Read the pending plan afterwards, as the checklist's "Read
+the pending plan" shows: its target is `$MIGRATION`, and its `afterEpoch` is the announcement's block plus the delay.
 
 ### 5. Review during the delay
 
-Someone other than the announcer reads the pending plan again and runs `josuke verify` against the committed
-`josuke.json`. A later announcement replaces a pending one, so a plan whose target changed is a reason to stop.
+Someone other than the announcer reads the pending plan again and runs `josuke verify -f "$JOSUKE_LEDGER"` against the
+`fwss/josuke.json` committed in step 3. A later announcement replaces a pending one, so a plan whose target changed is
+a reason to stop.
 
 ### 6. Run the migration
 
-After `afterEpoch`, rerun the checks, simulate as the owner and send:
+After `afterEpoch`, rerun the checks, then simulate and send as the owner:
 
 ```bash
-cast call --from <owner> "$FWSS_PROXY_ADDRESS" 'migrate(address)' "$MIGRATION"
-cast send --account <owner keystore> "$FWSS_PROXY_ADDRESS" 'migrate(address)' "$MIGRATION"
+export CALLDATA=$(cast calldata 'migrate(address)' "$MIGRATION")
 ```
 
 Then run the checklist's post-upgrade checks: `VERSION()` returns the release, the owner is unchanged, the
-implementation is still the dispatcher and the pending plan is empty. `josuke accept` confirms on chain that every
-proposed selector routes to its module, and moves `proposed` to `current`. Commit that to the fork.
+implementation is still the dispatcher and the pending plan is empty. `josuke accept -f "$JOSUKE_LEDGER"` confirms on
+chain that every proposed selector routes to its module, and moves `proposed` to `current`. Commit that here. The
+checklist's step that records `fwss_version` in `deployments.json` is upstream's own record and does not apply.
 
 ### 7. Check the stages
 
@@ -162,12 +216,12 @@ running Piri for a test with `piri client admin config set`, and set back after.
 
 ### Recovery
 
-Decide how to recover before the announcement, and record the decision in the fork's pull request. A migration that
-ran cannot be reversed in one call: recovery is another migration, under the same delay. Routing back to the previous
-`current` facets is safe only when the release leaves storage as the old code reads it. A release whose migration
-writes storage the old facets would misread needs either a reverse migration, reviewed and run on smelt like the
-forward one, or a decision to fix forward. A shared proxy moves every stage on it together, so a bad recovery reaches
-all of them.
+Decide how to recover before the announcement, and record the decision in the pull request that carries the
+`proposed` entry. A migration that ran cannot be reversed in one call: recovery is another migration, under the same
+delay. Routing back to the previous `current` facets is safe only when the release leaves storage as the old code
+reads it. A release whose migration writes storage the old facets would misread needs either a reverse migration,
+reviewed and run on smelt like the forward one, or a decision to fix forward. A shared proxy moves every stage on it
+together, so a bad recovery reaches all of them.
 
 ## Path B: deploy a fresh proxy and reset a stage onto it
 
@@ -180,8 +234,8 @@ Read the dependencies from the proxy the stage leaves, so the new one uses the s
 `usdfcTokenAddress()`, `filBeamBeneficiaryAddress()`, `filBeamControllerAddress()`, and `getPDPConfig()` for the
 proving period and challenge window.
 
-From `service_contracts/` in a checkout of the release commit, simulate first. The simulation broadcasts nothing and
-prints the proxy address the deploy will produce at the deployer's current nonce:
+From the pinned checkout, simulate first. The simulation broadcasts nothing and prints the proxy address the deploy
+will produce at the deployer's current nonce:
 
 ```bash
 FILECOIN_PAY_ADDRESS=<payments> \
@@ -204,7 +258,9 @@ with "contract source info format must be `<path>:<contractname>`".
 
 Check the new proxy with read-only calls: `VERSION()`, `owner()`, the ERC-1967 implementation slot (the dispatcher),
 `viewContractAddress()` (the proxy itself, so `FWSS_VIEW_ADDRESS` is the proxy address), `getPDPConfig()` and every
-dependency getter above. Record the proxy in the fork's `josuke.json`, or path A cannot upgrade it later.
+dependency getter above. Record the proxy in `fwss/josuke.json` as [Record the proxy in the
+ledger](#4-record-the-proxy-in-the-ledger) describes, with the chain id in place of `314`, or path A cannot upgrade it
+later.
 
 ### 2. Point central at it
 
@@ -256,3 +312,239 @@ Continue from step 5 of [reset-apps.md](reset-apps.md): onboard each Piri with t
 `bin/reset-region-provisioning.ts`, and run `make smoke STAGE=<stage>`. Each Piri keeps its keys and wallet, so its
 provider registration is reused and its wallet needs no funding. Check that each new proof set has the new FWSS as its
 listener, then that it gains pieces and records a proof, as in path A step 7.
+
+## Storage terms
+
+A storage-terms record sets the token a data set pays in and its storage price. The client picks a record when it
+creates a data set, and the data set keeps that record for its life: its rail is priced from it, and
+`getDataSetV2(<data set id>)` returns its `storageTermsId`. A client picks a record other than record zero only by
+signing the `CreateDataSetWithStorageTerms` EIP-712 type. The `eip712` Go package Forge's services import from the
+fork's `legacy/main` branch has no such type, so the data sets they create use record zero.
+
+### What a record holds
+
+| Field | Meaning |
+|---|---|
+| `token` | The ERC-20 the data set pays in, or `address(0)` for native FIL |
+| `tokenDecimals` | Must equal the token's `decimals()` (18 for FIL), and at most 18 |
+| `salt` | Any 32 bytes; two records with the same token and price differ only by it |
+| `pricePerTiBPerMonth` | In the token's smallest unit. At least 2.5 tokens per TiB per month, scaled to its decimals |
+
+The proxy stores each record under an id, the keccak256 of a type hash and the four fields, which
+`getStorageTermsId` returns. Record zero is the exception: the proxy's initializer writes it at id zero when the proxy
+is deployed, for USDFC at 2.5 USDFC per TiB per month. Every other record is written by `registerStorageTerms`.
+
+### What cannot change
+
+- **A record's fields never change.** Registering the same four fields again re-enables the same record. A new price
+  or token is a new record with a new id, and data sets already on the old record keep it.
+- **Disabling only stops new data sets.** `disableStorageTerms(<id>)` stops data sets from being created on a record;
+  data sets already on it keep paying under it. Registering its fields again enables it again.
+- **Record zero cannot be disabled** with `disableStorageTerms`, which reverts with `CannotDisableLegacyStorageTerms`.
+  Only a migration can write its enabled flag.
+- **Everything else in the price list is compiled in.** The data set fee, the per-operation fees, CDN and cache-miss
+  egress prices, lockup periods and the service commission (zero) are constants in the release's
+  `src/lib/PriceListUSDFC.sol`. Changing them takes other module code.
+
+### Register terms
+
+Which terms a proxy carries, and who approves each registration, is decided outside this runbook. The four fields are
+the inputs.
+
+```bash
+export TERMS='(<token>,<token decimals>,<salt>,<price per TiB per month>)'
+cast call "$FWSS_PROXY_ADDRESS" 'getStorageTermsId((address,uint8,bytes32,uint96))(bytes32)' "$TERMS"
+export CALLDATA=$(cast calldata 'registerStorageTerms((address,uint8,bytes32,uint96))' "$TERMS")
+```
+
+The first call prints the id the record will have. Simulate and send `$CALLDATA` as [Owner sends](#owner-sends) shows.
+The simulation reverts with `InvalidTokenDecimals` or `PriceBelowMinimum` when a field breaks the rules above.
+Disabling a record is the same with `cast calldata 'disableStorageTerms(bytes32)' <id>`.
+
+### Read registered terms
+
+```bash
+cast call "$FWSS_PROXY_ADDRESS" 'getStorageTerms(bytes32)((address,uint8,bytes32,uint96),bool)' <id>
+```
+
+It returns the four fields and whether the record is enabled, and reverts with `UnknownStorageTerms` for an id the
+proxy has no record for. The proxy keeps no list of ids. Its `StorageTermsRegistered` and `StorageTermsDisabled`
+events have one, from its deploy block onward:
+
+```bash
+cast logs --address "$FWSS_PROXY_ADDRESS" --from-block <from> --to-block <to> \
+  'StorageTermsRegistered(bytes32 indexed,(address,uint8,bytes32,uint96))'
+cast logs --address "$FWSS_PROXY_ADDRESS" --from-block <from> --to-block <to> 'StorageTermsDisabled(bytes32 indexed)'
+```
+
+The public Glif calibration RPC serves at most 360 blocks per query and about the last 14 days of logs, so a full
+list from it takes many queries and stops at that window. The block explorer's API serves the rest.
+
+### Forge's record
+
+[`fwss/storage-terms.json`](../fwss/storage-terms.json) lists every record on each Forge proxy: its id, the four
+fields, whether it is enabled, `registeredBy` (`initializer` for record zero, `registerStorageTerms` for the rest) and
+the transaction and block that wrote it. Update it in a pull request after each registration or disable, with the
+`getStorageTerms` output. `make check` fails when a proxy in it is missing from `fwss/josuke.json` or when a record's
+id is not the one the proxy gives its fields.
+
+On calibration the proxy holds record zero only: no `StorageTermsRegistered` or `StorageTermsDisabled` event between
+its deploy at block 4262795 and block 4310083.
+
+## First deploy on mainnet
+
+A Forge proxy on Filecoin mainnet (chain 314) is deployed once from the pinned checkout with upstream's
+`script/FWSSDeploy.s.sol`. The deploy fixes several values that later need a migration or the FilBeam controller to
+change, and those values are owner decisions. Moving prod onto the proxy is a separate change to prod's tfvars.
+
+### 1. Inputs
+
+`FWSSDeploy` reads each dependency from the environment, else from the checkout's `deployments.json`. An unset
+variable falls back to upstream's records without a warning, so set every one.
+
+| Input | Value |
+|---|---|
+| `FILECOIN_PAY_ADDRESS` | Shared with upstream's mainnet proxy 0x8408502033C418E1bbC97cE9ac48E5528F371A9f: its `paymentsContractAddress()` |
+| `PDP_VERIFIER_PROXY_ADDRESS` | Upstream's proxy's `pdpVerifierAddress()` |
+| `SERVICE_PROVIDER_REGISTRY_PROXY_ADDRESS` | Upstream's proxy's `serviceProviderRegistry()` |
+| `SESSION_KEY_REGISTRY_ADDRESS` | Upstream's proxy's `sessionKeyRegistry()` |
+| `USDFC_TOKEN_ADDRESS` | Upstream's proxy's `usdfcTokenAddress()`. Upstream's `deployments.json` has none for chain 314, so the deploy stops without it |
+| `FWSS_DISPATCHER_ADDRESS` | The ERC-1967 implementation of upstream's proxy (`cast implementation`). The deploy reuses it and checks its code hash against the one the release pins |
+| `FILBEAM_BENEFICIARY_ADDRESS` | Owner input: the address CDN egress payments go to. It is built into `FWSSDataSetModule`, so changing it takes a new module and a migration. Upstream's `deployments.json` has none for chain 314 |
+| `FILBEAM_CONTROLLER_ADDRESS` | Owner input: the address that settles CDN payment rails and can terminate a data set's CDN service. Only the controller can hand the role on (`transferFilBeamController`); the owner cannot. Read from the environment only. The default in `tools/warm-storage-deploy-all.sh` is a calibration value |
+| `MAX_PROVING_PERIOD`, `CHALLENGE_WINDOW_SIZE` | Owner input, in epochs. The owner can change them later with `configureProvingPeriod`. Upstream's mainnet proxy runs 2880 and 60, and the Piri alerts in `terraform/envs/grafana/alerts.tf` assume a 2880-epoch period on mainnet |
+| `SKIP_UPDATE_DEPLOYMENTS=true` | Keeps the checkout clean. Without it the deploy writes the new proxy over upstream's recorded mainnet proxy in `deployments.json`, and josuke stops building from a checkout with changes |
+| The deployer account | Owner input: it becomes the proxy's owner and pays the gas. A Safe owner takes over in step 3 |
+| `ETH_RPC_URL` | A mainnet RPC. Accepting the ledger entry with `josuke audit` needs one that serves the proxy's logs from its deploy block |
+
+Read the shared addresses from upstream's proxy, and check that the registry and PDPVerifier run the versions the
+release's `CHANGELOG.md` names:
+
+```bash
+eval "$(scripts/fwss-checkout.sh <dir>)"
+export ETH_RPC_URL=<mainnet RPC>
+cast chain-id                                   # 314; stop on any other
+UPSTREAM=0x8408502033C418E1bbC97cE9ac48E5528F371A9f
+export FILECOIN_PAY_ADDRESS=$(cast call "$UPSTREAM" 'paymentsContractAddress()(address)')
+export PDP_VERIFIER_PROXY_ADDRESS=$(cast call "$UPSTREAM" 'pdpVerifierAddress()(address)')
+export SERVICE_PROVIDER_REGISTRY_PROXY_ADDRESS=$(cast call "$UPSTREAM" 'serviceProviderRegistry()(address)')
+export SESSION_KEY_REGISTRY_ADDRESS=$(cast call "$UPSTREAM" 'sessionKeyRegistry()(address)')
+export USDFC_TOKEN_ADDRESS=$(cast call "$UPSTREAM" 'usdfcTokenAddress()(address)')
+export FWSS_DISPATCHER_ADDRESS=$(cast implementation "$UPSTREAM")
+cast call "$SERVICE_PROVIDER_REGISTRY_PROXY_ADDRESS" 'VERSION()(string)'
+cast call "$PDP_VERIFIER_PROXY_ADDRESS" 'VERSION()(string)'
+export FILBEAM_BENEFICIARY_ADDRESS=<owner input>
+export FILBEAM_CONTROLLER_ADDRESS=<owner input>
+export MAX_PROVING_PERIOD=<owner input> CHALLENGE_WINDOW_SIZE=<owner input>
+export SKIP_UPDATE_DEPLOYMENTS=true
+```
+
+### 2. Deploy
+
+```bash
+make erc8167
+forge script script/FWSSDeploy.s.sol --rpc-url "$ETH_RPC_URL" --sender <deployer address>
+```
+
+`make erc8167` builds the dispatcher artifacts with the evm CLI, as the script asks. The simulation sends nothing and
+prints the proxy address. Then add `--account <deployer keystore> --broadcast --skip-simulation` to deploy, as path B
+step 1 describes, including what to do when it stops partway. The deploy creates each module, the `selectors()`
+contract, the migration, the initializer and the proxy, one transaction each.
+
+```bash
+export PROXY=<the proxy address the deploy printed>
+```
+
+Check the proxy with read-only calls: `VERSION()` is the release, `owner()` is the deployer, `cast implementation`
+is `$FWSS_DISPATCHER_ADDRESS`, `viewContractAddress()` is the proxy, `getPDPConfig()` returns the proving period and
+challenge window, every dependency getter in step 1 returns its input, and `getStorageTerms` of id zero returns
+`$USDFC_TOKEN_ADDRESS`, 18, a zero salt, 2.5 USDFC and `true`.
+
+### 3. Hand the proxy to its owner
+
+When the owner is the deployer's keystore account, there is nothing to do.
+
+When the owner is a Safe, the deployer transfers the proxy to it. `transferOwnership` takes effect in the one call,
+with no accept step, so check the Safe's address on chain first:
+
+```bash
+export SAFE=<the owner Safe>
+cast code "$SAFE"                                # contract code, never 0x
+export CALLDATA=$(cast calldata 'transferOwnership(address)' "$SAFE")
+cast call --from <deployer address> "$PROXY" "$CALLDATA"
+cast send --account <deployer keystore> "$PROXY" --data "$CALLDATA"
+cast call "$PROXY" 'owner()(address)'            # the Safe
+```
+
+Upstream's `tools/transfer-ownership.sh` also transfers the provider registry, which Forge does not own; call the
+proxy directly as above. Every owner call after this goes through the Safe, as [Owner sends](#owner-sends) shows.
+
+### 4. Record the proxy in the ledger
+
+`FWSSDeploy` writes no ledger entry. The entry is built from forge's record of the deploy,
+`broadcast/FWSSDeploy.s.sol/314/run-latest.json` in the checkout, and goes in `fwss/josuke.json` beside the
+calibration entry. That entry runs the same release, so it serves as the template: its modules, in order, are the
+first contracts the deploy created, and it says which modules take which constructor arguments and which record the
+deployer's address and nonce. Run this from `service_contracts/` in the same shell as the deploy:
+
+```bash
+B=broadcast/FWSSDeploy.s.sol/314/run-latest.json
+TEMPLATE=0x55325AB46CDAB0FbDef559c810cd6bc95cBFEfFd
+ARGS=$(jq -n '{_paymentsContractAddress: env.FILECOIN_PAY_ADDRESS, _pdpVerifierAddress: env.PDP_VERIFIER_PROXY_ADDRESS,
+  _usdfc: env.USDFC_TOKEN_ADDRESS, _filBeamBeneficiaryAddress: env.FILBEAM_BENEFICIARY_ADDRESS,
+  _serviceProviderRegistry: env.SERVICE_PROVIDER_REGISTRY_PROXY_ADDRESS, _sessionKeyRegistry: env.SESSION_KEY_REGISTRY_ADDRESS}')
+CREATES=$(jq -c '[.transactions[] | select(.transactionType == "CREATE")]' "$B")
+TPL=$(jq --arg t "$TEMPLATE" '.[] | select(.address == $t) | .deployments["314159"].current.facets' "$JOSUKE_LEDGER")
+N=$(jq length <<<"$TPL")
+[ "$(jq length <<<"$CREATES")" -eq $((N + 4)) ] || echo "STOP: expected $((N + 4)) contract creations"
+[ "$(jq -r '.[-1].contractAddress' <<<"$CREATES" | cast to-check-sum-address)" = "$(cast to-check-sum-address "$PROXY")" ] ||
+  echo "STOP: the last creation is not the proxy"
+
+FACETS='{}'
+for i in $(seq 0 $((N - 1))); do
+  tx=$(jq -c ".[$i]" <<<"$CREATES")
+  addr=$(jq -r .contractAddress <<<"$tx" | cast to-check-sum-address)
+  FACETS=$(jq --arg src "$(jq -r "keys_unsorted[$i]" <<<"$TPL")" --arg addr "$addr" --argjson tx "$tx" \
+    --argjson tpl "$TPL" --argjson args "$ARGS" --arg code "$(cast keccak "$(cast code "$addr")")" \
+    --arg init "$(cast keccak "$(jq -r .transaction.input <<<"$tx")")" \
+    --arg from "$(jq -r .transaction.from <<<"$tx" | cast to-check-sum-address)" \
+    --argjson nonce "$(cast to-dec "$(jq -r .transaction.nonce <<<"$tx")")" '
+    .[$src] = {address: $addr, codeHash: $code, initcodeHash: $init}
+      + if $tpl[$src].constructorArgs
+        then {constructorArgs: ($args | with_entries(select(.key | in($tpl[$src].constructorArgs))))} else {} end
+      + {createTxHash: $tx.hash}
+      + if $tpl[$src].from then {from: $from, nonce: $nonce} else {} end' <<<"$FACETS")
+done
+
+jq --indent 4 --arg tpl "$TEMPLATE" --arg proxy "$(cast to-check-sum-address "$PROXY")" \
+  --arg commit "$(git rev-parse HEAD)" --argjson args "$ARGS" --argjson facets "$FACETS" \
+  --arg sel "$(jq -r ".[$N].contractAddress" <<<"$CREATES" | cast to-check-sum-address)" \
+  --arg mig "$(jq -r ".[$((N + 1))].contractAddress" <<<"$CREATES" | cast to-check-sum-address)" '
+  . + [{address: $proxy, facetSrc: (.[] | select(.address == $tpl) | .facetSrc),
+        deployments: {"314": {constructorArgs: $args, current: {gitCommit: $commit, facets: $facets,
+          selectors: {address: $sel}, migration: {address: $mig}}}}}]' \
+  "$JOSUKE_LEDGER" >"$JOSUKE_LEDGER.new" && mv "$JOSUKE_LEDGER.new" "$JOSUKE_LEDGER"
+```
+
+Each module's `codeHash` is read from chain and its `initcodeHash` is the hash of its creation transaction's input.
+`josuke verify` then rebuilds every module from the pinned commit and checks both, and checks that the proxy routes
+every selector to the recorded module, so a module recorded under the wrong source fails there:
+
+```bash
+josuke verify -f "$JOSUKE_LEDGER"
+josuke check -f "$JOSUKE_LEDGER" --chain 314
+josuke audit -f "$JOSUKE_LEDGER"
+```
+
+`josuke audit` reads every delegate the proxy has installed from its logs and checks each is recorded. Whether an
+audit is part of accepting the entry is an owner decision. It needs an RPC that serves the proxy's logs and state from
+its deploy block; on calibration the public Glif RPC keeps about 14 days. Add record zero to `fwss/storage-terms.json` with the
+proxy's creation transaction and block, and commit both files in one pull request. Register any further terms as
+[Register terms](#register-terms) shows.
+
+### 5. Before a stage uses it
+
+Pointing prod at the proxy is separate work: the `chain` block in `terraform/envs/prod/platform/terraform.tfvars`,
+the payer's funding and operator approval, and each node's `node.env` in infra-nodes. The delegator approves each new
+provider with `addApprovedProvider`, which only the owner can call, so how providers get approved on this proxy has to
+be settled before a stage uses it.
