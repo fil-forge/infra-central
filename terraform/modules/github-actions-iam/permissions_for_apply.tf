@@ -205,6 +205,28 @@ data "aws_iam_policy_document" "apply" {
     resources = ["*"]
   }
 
+  # The schedules a stage runs its functions on, such as the FWSS proxy watch.
+  # Every rule is named for its stage. A Lambda target needs no role, so the
+  # role cannot hand a rule a principal through this statement.
+  statement {
+    sid       = "ManageStageSchedules"
+    resources = ["arn:aws:events:*:${var.account_id}:rule/fc-*"]
+
+    actions = [
+      "events:DeleteRule",
+      "events:DescribeRule",
+      "events:DisableRule",
+      "events:EnableRule",
+      "events:ListTagsForResource",
+      "events:ListTargetsByRule",
+      "events:PutRule",
+      "events:PutTargets",
+      "events:RemoveTargets",
+      "events:TagResource",
+      "events:UntagResource",
+    ]
+  }
+
   # kms:Decrypt and CreateGrant are here because RDS and ECS use the stage key
   # on the apply's behalf, not because the apply reads anything with it.
   statement {

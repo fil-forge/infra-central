@@ -87,6 +87,20 @@ data "aws_iam_policy_document" "plan" {
     resources = ["arn:aws:lambda:*:${var.account_id}:function:fc-*"]
   }
 
+  # The stage's EventBridge schedules, by the same prefix. Describing a rule
+  # returns its pattern and schedule, and listing its targets their ARNs and
+  # inputs, none of which carries a secret.
+  statement {
+    sid       = "DescribeStageSchedules"
+    resources = ["arn:aws:events:*:${var.account_id}:rule/fc-*"]
+
+    actions = [
+      "events:DescribeRule",
+      "events:ListTagsForResource",
+      "events:ListTargetsByRule",
+    ]
+  }
+
   # A plan reads state and takes a lock, and use_lockfile keeps the lock in a
   # separate <key>.tflock object. That is what lets the plan role write the lock
   # without being able to write the state file it locks: a pull request that
