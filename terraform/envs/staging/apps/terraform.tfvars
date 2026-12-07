@@ -12,7 +12,7 @@
 # adjacent lines, so six consecutive pins made every pair of open bump pull
 # requests a conflict waiting for the second one to merge.
 image_digests = {
-  sprue = "sha256:e9cd607c5a5e6f40ab893c18d5d8decfe2fd8acb2eb1957348e315712f86153d"
+  sprue = "sha256:e85b94755d2258dfd4a6317ad95db9bd424dc4df6f634a68a4cc5d142e2f5900"
 
   hilt = "sha256:63cfb9ff65c3e6f2f85f867998568a7de4cee526077d4deaf59ef90e79332671"
 
