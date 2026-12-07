@@ -206,8 +206,11 @@ data "aws_iam_policy_document" "apply" {
   }
 
   # The schedules a stage runs its functions on, such as the FWSS proxy watch.
-  # Every rule is named for its stage. A Lambda target needs no role, so the
-  # role cannot hand a rule a principal through this statement.
+  # Every rule is named for its stage. A Lambda target needs no role, but
+  # PutTargets accepts one, and WriteStageRoles lets this role create an fc-*
+  # role with any policy and pass it, so a rule here could run a target under
+  # such a role. That path belongs to the wider narrowing of this role tracked
+  # in FIL-1156.
   statement {
     sid       = "ManageStageSchedules"
     resources = ["arn:aws:events:*:${var.account_id}:rule/fc-*"]
