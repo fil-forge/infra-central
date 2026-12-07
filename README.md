@@ -112,9 +112,10 @@ These each cost an afternoon to rediscover.
   `desired_count = 1` until someone sets the relevant `*_SKIP_MIGRATIONS`.
 - **No service exposes Prometheus metrics.** Observability is JSON logs on
   stdout, collected by CloudWatch into `/forge-central/<stage>/<service>` and
-  the provision Lambda into `/aws/lambda/fc-<stage>-provision`, both kept for
-  30 days, and forwarded from there to Grafana Cloud together with the AWS
-  metrics for ECS, the ALB, RDS and the NAT gateway. See
+  the provision Lambda into `/aws/lambda/fc-<stage>-provision` and the FWSS
+  proxy watch into `/aws/lambda/fc-<stage>-fwss-watch`, all kept for 30 days,
+  and forwarded from there to Grafana Cloud together with the AWS metrics for
+  ECS, the ALB, RDS and the NAT gateway. See
   [docs/observability.md](docs/observability.md) for the labels and queries.
 - **swarf's `/revocations/:since` is a long-lived SSE stream**, so the ALB idle
   timeout is raised well above its 60-second default.
@@ -133,13 +134,15 @@ These each cost an afternoon to rediscover.
 
 ```
 # Go binary executed in AWS to provision DB & secrets
-cmd/provision/                the Lambda: phase dispatch, seeding, OpenBao, funding, appliances
+cmd/provision/                the Lambda: phase dispatch, seeding, OpenBao, funding, appliances,
+                              and the FWSS proxy watch the same image runs
 internal/keygen/              Ed25519 identities, secp256k1 wallets, UCAN proofs
 internal/dbinit/              idempotent role and database creation
 internal/vaultinit/           OpenBao init, mounts, hilt's AppRole
 internal/ssmstore/            the never-overwrite parameter store
 internal/fund/                the three FilecoinPay transactions
 internal/onboard/             the appliance registration writes and their verification
+internal/fwsswatch/           the FWSS proxy reads the watch logs for Grafana
 build/                        Lambda container image
 fwss/                         FWSS deployment ledger, the upstream release it pins, josuke's ledger schema,
                               the storage terms registered on each proxy
@@ -636,9 +639,9 @@ The regional root, `bootstrap/<account>/<region>/`, holds three things:
 - `forge-central/provision`, the **ECR repository** for the provision Lambda
   image. Lambda pulls an image only from ECR in the same region as the
   function. Stages sharing an account and region share the repository and pin
-  different digests. Its repository policy is what lets Lambda pull the image;
-  without it, creating a stage's provision Lambda fails with
-  `AccessDeniedException`.
+  different digests. Its repository policy is what lets Lambda pull the image
+  for the provision Lambda and the FWSS proxy watch, which runs the same image;
+  without it, creating either function fails with `AccessDeniedException`.
 - The **telemetry egress** to Grafana Cloud: one log Firehose per stage, from
   the stage list in `terraform/modules/shared/constants`, and one CloudWatch
   metric stream, which covers one account in one region.
