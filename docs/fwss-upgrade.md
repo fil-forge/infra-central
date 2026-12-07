@@ -27,6 +27,34 @@ FilOzone's [`UPGRADE-CHECKLIST.md`](https://github.com/fil-forge/filecoin-servic
 also names its paths A and B, for a different split. Forge's path A is its Procedure B, the josuke migration. Forge
 has no use for its Path A, which moves a proxy off the v1.4.0 monolith once.
 
+## Ledger and release pin
+
+[`fwss/josuke.json`](../fwss/josuke.json) is Forge's josuke ledger. It records each Forge proxy, its modules and the
+upstream commit each module was built from, and holds Forge's proxies only. Today that is the calibration proxy
+0x55325AB46CDAB0FbDef559c810cd6bc95cBFEfFd. [`fwss/upstream.env`](../fwss/upstream.env) pins the FilOzone
+filecoin-services release Forge runs (tag and commit) and the Foundry version that builds it. `make check` validates
+the ledger against josuke's schema, copied to `fwss/josuke.schema.json` from the josuke revision the pinned release's
+`Makefile` names.
+
+`scripts/fwss-checkout.sh <dir>` clones upstream into `<dir>`, or updates a clone already there, and checks out the
+pinned tag with its submodules and full history. josuke rebuilds every commit the ledger records in a worktree of that
+clone, so a shallow clone cannot serve. The script stops if the tag has moved, if the ledger names a commit upstream
+lacks, if the release pins another josuke than the schema came from, or if `forge` is another version. It prints the
+lines that move the shell into `service_contracts/` and set `JOSUKE_LEDGER`, which upstream's helper scripts read.
+josuke itself takes the ledger with `-f`:
+
+```bash
+eval "$(scripts/fwss-checkout.sh ~/src/filecoin-services-upstream)"
+export ETH_RPC_URL=<chain.rpc_url from the stage's tfvars>
+josuke verify -f "$JOSUKE_LEDGER"
+josuke check -f "$JOSUKE_LEDGER"
+```
+
+`josuke deploy` and `josuke accept` write the ledger at that path, so their changes land in this repository's working
+tree and go in a pull request here. The josuke and evm CLIs come from the pinned release's `Makefile`
+(`make install-josuke`, `make install-evm` in the checkout). Moving to a new release changes `fwss/upstream.env`, and
+`fwss/josuke.schema.json` too when the release pins another josuke.
+
 ## Path A: upgrade in place
 
 The steps run in the [fil-forge/filecoin-services](https://github.com/fil-forge/filecoin-services) fork, from
