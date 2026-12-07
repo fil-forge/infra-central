@@ -33,7 +33,7 @@
 set -euo pipefail
 
 STAGE="${STAGE:-staging}"
-TOKEN="${TOKEN:-usdfc}"
+TOKEN=usdfc
 DEPOSIT="${DEPOSIT:-3}"
 LOCKUP_ALLOWANCE="${LOCKUP_ALLOWANCE:-3}"
 RATE_ALLOWANCE="${RATE_ALLOWANCE:-0.1}"
@@ -111,6 +111,15 @@ echo
 
 echo "Reading the chain (nothing is signed yet)…"
 plan="$(invoke false)"
+
+# An image built before payment tokens drops the token from the request and
+# plans USDFC, so the plan must name the token that was asked for.
+planned="$(jq -r '.fund_plan.token.symbol // empty' <<<"$plan")"
+if [ "$(tr '[:upper:]' '[:lower:]' <<<"$planned")" != "$(tr '[:upper:]' '[:lower:]' <<<"$TOKEN")" ]; then
+  echo "ERROR: the $FUNCTION Lambda did not plan for token $TOKEN, so its image predates payment tokens." >&2
+  echo "Set a newer provision image for $STAGE; nothing was signed." >&2
+  exit 1
+fi
 
 jq -r '
   "  Payer:          \(.fund_plan.payer)",

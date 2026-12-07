@@ -879,6 +879,10 @@ then fund it by name:
 make fund-payer STAGE=staging FUND_ARGS="--token ausdc"
 ```
 
+The stage's provision image must include payment tokens. The script refuses,
+before anything is signed, when the Lambda plans for a token other than the
+one named.
+
 Amounts are always typed in whole tokens and scaled by the token's decimals, so
 `--deposit 3` is 3,000,000 base units at 6 decimals. With no `payment_tokens`
 the Lambda's environment carries no token list and `--token` accepts only
