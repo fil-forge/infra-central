@@ -18,10 +18,11 @@
 # On success it prints two lines on stdout, a `cd` into the checkout's
 # service_contracts/ and an `export JOSUKE_LEDGER=<ledger>`, so
 #
-#   eval "$(scripts/fwss-checkout.sh ~/src/fwss-upstream)"
+#   out=$(scripts/fwss-checkout.sh ~/src/fwss-upstream) && eval "$out"
 #   josuke verify -f "$JOSUKE_LEDGER"
 #
-# runs josuke against Forge's ledger. Upstream's helper scripts read
+# runs josuke against Forge's ledger. A bare `eval "$(...)"` returns 0 when the
+# script fails and leaves the shell where it was. Upstream's helper scripts read
 # JOSUKE_LEDGER; josuke itself needs `-f`, and without it reads upstream's own
 # josuke.json in the checkout. Everything a person reads goes to stderr.
 #

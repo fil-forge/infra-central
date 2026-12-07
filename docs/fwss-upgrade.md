@@ -44,7 +44,7 @@ lines that move the shell into `service_contracts/` and set `JOSUKE_LEDGER`, whi
 josuke itself takes the ledger with `-f`:
 
 ```bash
-eval "$(scripts/fwss-checkout.sh ~/src/filecoin-services-upstream)"
+out=$(scripts/fwss-checkout.sh ~/src/filecoin-services-upstream) && eval "$out"
 export ETH_RPC_URL=<chain.rpc_url from the stage's tfvars>
 josuke verify -f "$JOSUKE_LEDGER"
 josuke check -f "$JOSUKE_LEDGER"
