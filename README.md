@@ -854,9 +854,10 @@ scripts/fund-payer.sh --stage staging --deposit 3 --force-deposit
 Terraform never invokes this phase. An apply must not move money, so funding is
 always an explicit operator action.
 
-Two preconditions are checked before anything is signed: the RPC must report the
-chain id the stage expects, and the payer wallet must already hold at least the
-deposit amount. Neither is recoverable by this tooling, so both fail loudly.
+Three preconditions are checked before anything is signed: the RPC must report
+the chain id the stage expects, the token's `decimals()` must equal the
+configured decimals, and the payer wallet must already hold at least the
+deposit amount. None is recoverable by this tooling, so each fails loudly.
 
 **Paying in another token.** The phase funds USDFC at 18 decimals unless the
 request names another token. A data set created under a storage terms record

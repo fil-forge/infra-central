@@ -124,7 +124,7 @@ fi
 jq -r '
   "  Payer:          \(.fund_plan.payer)",
   "  Chain:          \(.fund_plan.chain_id)",
-  "  Token:          \(.fund_plan.token.symbol) \(.fund_plan.token.address), \(.fund_plan.token.decimals) decimals",
+  "  Token:          \(.fund_plan.token.symbol) \(.fund_plan.token.address), \(.fund_plan.token.decimals) decimals, matching the token",
   "  Wallet balance: \(.fund_plan.wallet_balance) \(.fund_plan.token.symbol)",
   "  Account funds:  \(.fund_plan.account_funds) \(.fund_plan.token.symbol)",
   "",

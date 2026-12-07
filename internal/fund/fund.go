@@ -47,7 +47,10 @@ const (
 		 "outputs":[{"type":"bool"}]},
 		{"name":"balanceOf","type":"function","stateMutability":"view",
 		 "inputs":[{"name":"account","type":"address"}],
-		 "outputs":[{"type":"uint256"}]}
+		 "outputs":[{"type":"uint256"}]},
+		{"name":"decimals","type":"function","stateMutability":"view",
+		 "inputs":[],
+		 "outputs":[{"type":"uint8"}]}
 	]`
 
 	filecoinPayABI = `[
@@ -294,12 +297,28 @@ func newSession(ctx context.Context, cfg Config, payerKeyHex string, req Request
 		return nil, fmt.Errorf("parse FilecoinPay ABI: %w", err)
 	}
 
+	// Every amount is scaled by the configured decimals, so a value that
+	// differs from the token's own would sign amounts other than the ones the
+	// operator confirmed.
+	tokenAddr := common.HexToAddress(cfg.Token.Address)
+	var out []any
+	if err := bind.NewBoundContract(tokenAddr, erc20, client, client, client).
+		Call(&bind.CallOpts{Context: ctx}, &out, "decimals"); err != nil {
+		client.Close()
+		return nil, fmt.Errorf("read %s decimals: %w", cfg.Token.Symbol, err)
+	}
+	if onChain := out[0].(uint8); onChain != decimals {
+		client.Close()
+		return nil, fmt.Errorf("%s is configured with %d decimals and the token at %s has %d: refusing to sign",
+			cfg.Token.Symbol, decimals, cfg.Token.Address, onChain)
+	}
+
 	return &session{
 		client:          client,
 		erc20:           erc20,
 		pay:             pay,
 		token:           cfg.Token,
-		tokenAddr:       common.HexToAddress(cfg.Token.Address),
+		tokenAddr:       tokenAddr,
 		filecoinPay:     common.HexToAddress(cfg.FilecoinPay),
 		operator:        common.HexToAddress(cfg.Operator),
 		payer:           crypto.PubkeyToAddress(key.PublicKey),
