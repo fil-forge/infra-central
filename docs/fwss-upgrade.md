@@ -248,7 +248,8 @@ chain that every proposed selector routes to its module, and moves `proposed` to
 `josuke check` on the accepted ledger; the upgrade is accepted when both pass, and `josuke audit` runs too when an RPC
 with the proxy's full history is at hand. Commit the ledger here. The
 checklist's step that records `fwss_version` in `deployments.json` is upstream's own record and does not apply.
-The new `VERSION()` fires "FWSS proxy VERSION changed" for each stage on the proxy; silence it on `stage` for a day.
+The new `VERSION()` fires "FWSS proxy VERSION changed" for each stage on the proxy, and the announcement and the
+migration fire "FWSS proxy announced or ran a migration"; silence both on `stage` for a day.
 
 ### 7. Check the stages
 

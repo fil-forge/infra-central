@@ -265,8 +265,25 @@ and when it was first seen:
 ```
 
 Check first: whether the new owner is the one a planned handover named. If not, the new owner
-controls migrations from now on, and the stages have to move to a proxy Forge owns, as
-[fwss-upgrade.md](fwss-upgrade.md)'s Path B describes.
+controls migrations from now on. Staging can move to a proxy Forge owns, as
+[fwss-upgrade.md](fwss-upgrade.md)'s Path B describes. Path B is not for prod, which would lose its
+data; what prod does then is an owner decision.
+
+## FWSS proxy announced or ran a migration
+
+The proxy emitted `UpgradeAnnounced` (a migration was announced) or `DiamondDelegateCall` (a
+migration ran) in the transaction the alert names. This catches an announce and a migrate that land
+between two runs of the watch, which can leave the owner, `VERSION()`, implementation and pending
+plan as they were.
+
+```logql
+{aws_log_group="/aws/lambda/fc-<stage>-fwss-watch"} | json | msg = "fwss proxy migration event"
+```
+
+Check first: whether the target is the migration a [fwss-upgrade.md](fwss-upgrade.md) Path A run
+announced. If so, silence the rule on `stage` until the day has passed. If nobody planned it, treat
+the owner key as compromised and compare the proxy's routes with the ledger:
+`josuke check -f "$JOSUKE_LEDGER"` from the pinned checkout.
 
 ## FWSS proxy VERSION changed
 
@@ -289,8 +306,8 @@ planned the change, treat the owner key as compromised.
 
 ## FWSS proxy watch is not reporting
 
-`fc-<stage>-fwss-watch` has logged no proxy state for twenty minutes, so the other FWSS proxy rules
-cannot fire for the stage. With no `stage` label, no stage has logged one in a day.
+`fc-<stage>-fwss-watch` has logged no proxy state for twenty minutes, or never has, so the other
+FWSS proxy rules cannot fire for the stage.
 
 Check first: the function's log.
 

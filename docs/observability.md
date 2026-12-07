@@ -194,6 +194,7 @@ which "Provision Lambda errors" reports.
 | Appliance ZFS cache squeezed by other memory use     | Forge capacity           | node exporter                 | sc-1280  |
 | Appliance host CPU high                              | Forge capacity           | node exporter                 | FIL-1214 |
 | FWSS proxy has a pending migration plan              | Forge FWSS proxy         | fwss-watch's log, Loki        | —        |
+| FWSS proxy announced or ran a migration              | Forge FWSS proxy         | fwss-watch's log, Loki        | —        |
 | FWSS proxy implementation changed                    | Forge FWSS proxy         | fwss-watch's log, Loki        | —        |
 | FWSS proxy owner changed                             | Forge FWSS proxy         | fwss-watch's log, Loki        | —        |
 | FWSS proxy VERSION changed                           | Forge FWSS proxy         | fwss-watch's log, Loki        | —        |
@@ -246,15 +247,25 @@ plan in storage slot 19, its target and `afterEpoch`. The reads follow the relea
 `fwss/upstream.env` pins, and [fwss-upgrade.md](fwss-upgrade.md) is the procedure that changes these
 values on purpose.
 
+Those four values can miss a migration. The owner can announce with a one-epoch delay and migrate
+within one five-minute run, and a migration clears the plan and keeps the implementation, so one that
+keeps the `VERSION()` route leaves all four as they were. Each run therefore also reads the proxy's
+`UpgradeAnnounced` and `DiamondDelegateCall` logs over the last 40 blocks, twenty minutes, and logs
+each on a `fwss proxy migration event` line with the event, its target and its transaction. An event
+appears in up to four runs.
+
 ```logql
 {aws_log_group="/aws/lambda/fc-staging-fwss-watch"} | json | msg = "fwss proxy state"
+{aws_log_group="/aws/lambda/fc-staging-fwss-watch"} | json | msg = "fwss proxy migration event"
 ```
 
 "FWSS proxy has a pending migration plan" fires while the plan's target is not the zero address.
 The three change rules count the distinct values a stage logged in the last day, so each fires once
-the value changes and resolves a day later; a planned upgrade fires them too. "FWSS proxy watch is
-not reporting" fires for a stage that logged a state line in the last day and none in the last
-twenty minutes, and on no data when no stage has logged one in a day. Every rule is a warning: an
+the value changes and resolves a day later; a planned upgrade fires them too. "FWSS proxy announced
+or ran a migration" fires for each event's transaction for a day. "FWSS proxy watch is not
+reporting" fires for each alerting stage whose watch has logged no state line in the last twenty
+minutes, including one whose function never ran. The watch logs neither line when it cannot read
+both the state and the events. Every rule is a warning: an
 announced migration can run one epoch later, so a page would rarely stop it, and only the owner key
 can replace the plan. Staging and prod both use calibration's proxy, so each alert arrives once per
 stage.

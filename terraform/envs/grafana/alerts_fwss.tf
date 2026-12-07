@@ -15,12 +15,27 @@
 # new proxy.
 #
 # The change rules count the distinct values seen in a day, so each fires on the
-# first evaluation after a change and resolves a day later. A planned upgrade
-# fires them too; silence them on stage for the day. They read no data while no
-# state line arrives, which "FWSS proxy watch is not reporting" raises.
+# first evaluation after a change and resolves a day later. An announce and
+# migrate inside one run can leave all four values as they were, so the watch
+# also logs each UpgradeAnnounced and DiamondDelegateCall the proxy emitted, and
+# "FWSS proxy announced or ran a migration" fires on any of them for a day. A
+# planned upgrade fires these rules too; silence them on stage for the day.
+#
+# Every rule but the last returns a series only on its condition, so no data is
+# OK. They read nothing while no state line arrives, which "FWSS proxy watch is
+# not reporting" raises.
 locals {
   fwss_watch_matcher = "aws_log_group=~\"/aws/lambda/fc-(${local.stages})-fwss-watch\""
-  fwss_state_line    = "{${local.fwss_watch_matcher}} | json msg=\"msg\", proxy=\"proxy\", value=\"%s\" | msg = \"fwss proxy state\" | value != \"\""
+
+  # One clause per alerting stage, each returning a series only while that
+  # stage's watch has logged no state line for 20 minutes, four missed runs.
+  # That covers a function that never ran. absent_over_time keeps no label from
+  # a line filter, so label_replace adds the stage.
+  fwss_watch_absent_expr = join("\nor\n", [
+    for stage in var.alert_stages :
+    "label_replace(absent_over_time({aws_log_group=\"/aws/lambda/fc-${stage}-fwss-watch\"} |= `\"msg\":\"fwss proxy state\"` [20m]), \"environment\", \"${stage}\", \"\", \"\")"
+  ])
+  fwss_state_line = "{${local.fwss_watch_matcher}} | json msg=\"msg\", proxy=\"proxy\", value=\"%s\" | msg = \"fwss proxy state\" | value != \"\""
 
   fwss_labels = {
     team_name = "forge"
@@ -79,26 +94,37 @@ locals {
       LOGQL
     }],
     [{
-      # A stage seen in the last day but silent for 20 minutes, four missed
-      # runs. With no state line from any stage in a day, the rule reads no data
-      # and alerts on that, which covers a stage whose function never ran.
-      name          = "FWSS proxy watch is not reporting"
+      # One series per event, by transaction. The watch reads 40 blocks each
+      # run, so an event is logged up to four times; the count is not used.
+      name          = "FWSS proxy announced or ran a migration"
       window        = 86400
-      no_data_state = "Alerting"
+      no_data_state = "OK"
       annotations = {
-        summary     = "The FWSS proxy watch on {{ $labels.environment }} has logged no state for 20 minutes"
-        description = "fc-{{ $labels.environment }}-fwss-watch has logged no FWSS proxy state for 20 minutes, so the other FWSS proxy rules cannot fire for this stage. With no stage label, no stage has logged one in a day. The function's log says why: usually the chain RPC, or an image published before the watch existed."
-        runbook_url = "${local.central_runbook}#fwss-proxy-watch-is-not-reporting"
+        summary     = "FWSS proxy {{ $labels.proxy }} on {{ $labels.environment }} emitted {{ $labels.event }} for {{ $labels.target }}"
+        description = "FWSS proxy {{ $labels.proxy }} emitted {{ $labels.event }} with target {{ $labels.target }} in transaction {{ $labels.tx }}. UpgradeAnnounced is an announcement and DiamondDelegateCall a migration that ran. Check that it is a planned upgrade in docs/fwss-upgrade.md. If nobody planned it, treat the owner key as compromised."
+        runbook_url = "${local.central_runbook}#fwss-proxy-announced-or-ran-a-migration"
       }
       expr = <<-LOGQL
-        sum by (environment) (
-          count_over_time({${local.fwss_watch_matcher}} |= `"msg":"fwss proxy state"` [1d])
-        )
-          unless
-        sum by (environment) (
-          count_over_time({${local.fwss_watch_matcher}} |= `"msg":"fwss proxy state"` [20m])
+        count by (environment, proxy, event, target, tx) (
+          count_over_time(
+            {${local.fwss_watch_matcher}}
+              | json msg="msg", proxy="proxy", event="event", target="target", tx="tx"
+              | msg = "fwss proxy migration event"
+            [1d]
+          )
         )
       LOGQL
+    }],
+    [{
+      name          = "FWSS proxy watch is not reporting"
+      window        = 1200
+      no_data_state = "OK"
+      annotations = {
+        summary     = "The FWSS proxy watch on {{ $labels.environment }} has logged no state for 20 minutes"
+        description = "fc-{{ $labels.environment }}-fwss-watch has logged no FWSS proxy state for 20 minutes, so the other FWSS proxy rules cannot fire for this stage. The function's log says why: usually the chain RPC, or an image published before the watch existed."
+        runbook_url = "${local.central_runbook}#fwss-proxy-watch-is-not-reporting"
+      }
+      expr = local.fwss_watch_absent_expr
     }],
   )
 }
