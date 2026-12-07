@@ -92,7 +92,7 @@ func TestStorageTermsRecord(t *testing.T) {
 // address, fails the check.
 func TestRegisteredTermsNeedAnApprover(t *testing.T) {
 	price, _ := new(big.Int).SetString("2500000", 10)
-	token := common.HexToAddress("0xb3042734b608a1B16e9e86B374A3f3e389B4cDf0")
+	token := common.HexToAddress("0x0000000000000000000000000000000000000006")
 	salt := common.HexToHash("0x01")
 	terms := storageTerms{
 		ID:                  termsID(token, 6, salt, price).Hex(),
@@ -108,7 +108,7 @@ func TestRegisteredTermsNeedAnApprover(t *testing.T) {
 			t.Errorf("approvedBy %q passed the check", approver)
 		}
 	}
-	terms.ApprovedBy = "0x55325AB46CDAB0FbDef559c810cd6bc95cBFEfFd"
+	terms.ApprovedBy = "0x00000000000000000000000000000000000000A1"
 	if err := checkTerms(terms); err != nil {
 		t.Errorf("approvedBy an address: %v", err)
 	}
