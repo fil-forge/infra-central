@@ -1,7 +1,9 @@
 package fund
 
 import (
+	"fmt"
 	"math/big"
+	"strings"
 	"testing"
 )
 
@@ -30,7 +32,7 @@ func TestParseAmount(t *testing.T) {
 	}
 
 	for _, c := range cases {
-		t.Run(c.input, func(t *testing.T) {
+		t.Run(fmt.Sprintf("%s@%d", c.input, c.decimals), func(t *testing.T) {
 			got, err := ParseAmount(c.input, c.decimals)
 			if err != nil {
 				t.Fatalf("ParseAmount(%q, %d): %v", c.input, c.decimals, err)
@@ -54,6 +56,7 @@ func TestParseAmountRejectsBadInput(t *testing.T) {
 		{"a non-number", "three", 18},
 		{"an empty string", "", 18},
 		{"hex", "0x10", 18},
+		{"more than a uint256 holds", "2" + strings.Repeat("0", 59), 18},
 	}
 
 	for _, c := range rejected {
@@ -84,7 +87,7 @@ func TestFormatAmount(t *testing.T) {
 	}
 
 	for _, c := range cases {
-		t.Run(c.input, func(t *testing.T) {
+		t.Run(fmt.Sprintf("%s@%d", c.input, c.decimals), func(t *testing.T) {
 			value, _ := new(big.Int).SetString(c.input, 10)
 			if got := FormatAmount(value, c.decimals); got != c.want {
 				t.Errorf("FormatAmount(%s, %d) = %q, want %q", c.input, c.decimals, got, c.want)
@@ -101,7 +104,7 @@ func TestAmountRoundTrips(t *testing.T) {
 
 	for decimals, list := range amounts {
 		for _, amount := range list {
-			t.Run(amount, func(t *testing.T) {
+			t.Run(fmt.Sprintf("%s@%d", amount, decimals), func(t *testing.T) {
 				parsed, err := ParseAmount(amount, decimals)
 				if err != nil {
 					t.Fatalf("ParseAmount: %v", err)

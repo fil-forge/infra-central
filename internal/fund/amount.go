@@ -44,6 +44,11 @@ func ParseAmount(amount string, decimals uint8) (*big.Int, error) {
 	if !ok {
 		return nil, fmt.Errorf("amount %q is not a decimal number", amount)
 	}
+	// ABI packing reduces a uint256 modulo 2^256 without an error, so a larger
+	// value would sign an amount other than the one typed.
+	if value.BitLen() > 256 {
+		return nil, fmt.Errorf("amount %q is more than a uint256 holds at %d decimals", amount, decimals)
+	}
 	return value, nil
 }
 
