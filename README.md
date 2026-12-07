@@ -820,7 +820,7 @@ wallet. Both need tFIL on Calibration or FIL on mainnet. Faucet:
 USDFC per day, which is why the amounts below stay small.
 
 **Depositing into FilecoinPay.** USDFC sitting in the payer's wallet is not
-enough. Creating a proof set locks up around 0.9 USDFC, and lockup can only draw
+enough. Creating a proof set locks up 0.62 USDFC, and lockup can only draw
 on funds _deposited into_ the FilecoinPay contract, so a freshly faucet-funded
 wallet still fails with `InsufficientLockupFunds(..., Available=0)`.
 
