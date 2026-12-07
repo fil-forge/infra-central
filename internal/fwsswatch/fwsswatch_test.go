@@ -10,6 +10,7 @@ import (
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
 )
 
 // fakeChain answers like an RPC serving one proxy at one head. It records the
@@ -20,7 +21,9 @@ type fakeChain struct {
 	owner   common.Address
 	version string
 	storage map[common.Hash][]byte
+	logs    []types.Log
 	blocks  []string
+	queries []ethereum.FilterQuery
 }
 
 func (f *fakeChain) ChainID(context.Context) (*big.Int, error) { return big.NewInt(f.chainID), nil }
@@ -42,6 +45,20 @@ func (f *fakeChain) StorageAt(_ context.Context, _ common.Address, key common.Ha
 	f.blocks = append(f.blocks, block.String())
 	return f.storage[key], nil
 }
+
+func (f *fakeChain) FilterLogs(_ context.Context, q ethereum.FilterQuery) ([]types.Log, error) {
+	f.queries = append(f.queries, q)
+	return f.logs, nil
+}
+
+// The slots and topics as upstream v1.7.0 defines them, written out so that a
+// wrong constant in the package fails these tests.
+var (
+	erc1967Slot      = common.HexToHash("0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc")
+	nextUpgradeSlot  = common.BigToHash(big.NewInt(19))
+	upgradeAnnounced = common.HexToHash("0xbcf8666408d712c75c2cbd790925afbec6495ca9e04186b1182902260a1d53cd")
+	delegateCall     = common.HexToHash("0xfb4514022f0c20335bef459c51d3b7d7ec4a30ac3ab8ccc1b3f83422c51ff3fc")
+)
 
 var (
 	proxy  = common.HexToAddress("0x55325AB46CDAB0FbDef559c810cd6bc95cBFEfFd")
@@ -72,8 +89,8 @@ func TestReadDecodesEachValue(t *testing.T) {
 				owner:   owner,
 				version: "1.7.0",
 				storage: map[common.Hash][]byte{
-					ImplementationSlot: common.LeftPadBytes(impl.Bytes(), 32),
-					PendingPlanSlot:    tc.plan,
+					erc1967Slot:     common.LeftPadBytes(impl.Bytes(), 32),
+					nextUpgradeSlot: tc.plan,
 				},
 			}
 
@@ -110,5 +127,40 @@ func TestReadRefusesAnotherChain(t *testing.T) {
 	_, err := Read(context.Background(), chain, proxy, 314159)
 	if err == nil || !strings.Contains(err.Error(), "RPC serves chain 314, configured for chain 314159") {
 		t.Fatalf("Read() error = %v, want a chain mismatch", err)
+	}
+}
+
+func TestEventsReadsAnnouncementsAndMigrations(t *testing.T) {
+	announceTx := common.HexToHash("0x01")
+	migrateTx := common.HexToHash("0x02")
+	// The plan as announceMigration emits it: target, then afterEpoch.
+	planData := append(common.LeftPadBytes(target.Bytes(), 32), common.LeftPadBytes(big.NewInt(4310101).Bytes(), 32)...)
+	chain := &fakeChain{logs: []types.Log{
+		{Topics: []common.Hash{upgradeAnnounced}, Data: planData, BlockNumber: 4310100, TxHash: announceTx},
+		{Topics: []common.Hash{delegateCall, common.BytesToHash(target.Bytes())}, BlockNumber: 4310101, TxHash: migrateTx},
+	}}
+
+	got, err := Events(context.Background(), chain, proxy, 4310114)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := []Event{
+		{Name: "UpgradeAnnounced", Block: 4310100, Tx: announceTx.Hex(), Target: target.Hex()},
+		{Name: "DiamondDelegateCall", Block: 4310101, Tx: migrateTx.Hex(), Target: target.Hex()},
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("Events() = %+v\nwant       %+v", got, want)
+	}
+	if len(chain.queries) != 1 {
+		t.Fatalf("got %d log queries, want 1", len(chain.queries))
+	}
+	q := chain.queries[0]
+	if q.FromBlock.Uint64() != 4310075 || q.ToBlock.Uint64() != 4310114 {
+		t.Errorf("queried blocks %s to %s, want the 40 blocks 4310075 to 4310114", q.FromBlock, q.ToBlock)
+	}
+	if fmt.Sprint(q.Addresses) != fmt.Sprint([]common.Address{proxy}) ||
+		fmt.Sprint(q.Topics) != fmt.Sprint([][]common.Hash{{upgradeAnnounced, delegateCall}}) {
+		t.Errorf("queried addresses %v topics %v, want the proxy and both events", q.Addresses, q.Topics)
 	}
 }

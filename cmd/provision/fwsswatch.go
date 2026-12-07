@@ -23,14 +23,18 @@ import (
 // that records who invokes the provision function.
 const fwssWatchFunction = "fwss-watch"
 
-// fwssStateMessage is the message of the line Grafana's FWSS proxy rules read.
-// Changing it silences them.
-const fwssStateMessage = "fwss proxy state"
+// fwssStateMessage and fwssEventMessage are the messages of the lines Grafana's
+// FWSS proxy rules read. Changing either silences them.
+const (
+	fwssStateMessage = "fwss proxy state"
+	fwssEventMessage = "fwss proxy migration event"
+)
 
-// fwssWatch reads the stage's FWSS proxy and logs its state on one line.
+// fwssWatch reads the stage's FWSS proxy and logs its state on one line, and
+// each migration event of the last few runs' blocks on a line of its own.
 // EventBridge invokes it on a schedule with an event it ignores. It returns an
-// error when it cannot read the proxy, which leaves no state line for the
-// window; the pending-plan rule alerts on that silence.
+// error when it cannot read the state or the events, and then logs neither, so
+// "FWSS proxy watch is not reporting" alerts on the silence.
 func fwssWatch(ctx context.Context) error {
 	beginInvocation(ctx, baseLogger)
 
@@ -67,10 +71,19 @@ func fwssWatch(ctx context.Context) error {
 	}
 	defer client.Close()
 
-	state, err := fwsswatch.Read(ctx, client, common.HexToAddress(rawProxy), chainID)
+	proxy := common.HexToAddress(rawProxy)
+	state, err := fwsswatch.Read(ctx, client, proxy, chainID)
 	if err != nil {
 		slog.Error("reading the fwss proxy failed", "proxy", rawProxy, "error", err)
 		return err
+	}
+	events, err := fwsswatch.Events(ctx, client, proxy, state.Block)
+	if err != nil {
+		slog.Error("reading the fwss proxy failed", "proxy", rawProxy, "error", err)
+		return err
+	}
+	for _, e := range events {
+		slog.Info(fwssEventMessage, e.LogArgs(state.Proxy)...)
 	}
 	slog.Info(fwssStateMessage, state.LogArgs()...)
 	return nil

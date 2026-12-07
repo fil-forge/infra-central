@@ -18,6 +18,14 @@
 //
 // The pending plan is read from raw storage, as tools/UPGRADE-CHECKLIST.md
 // does, so the result does not depend on any route or view contract.
+//
+// The four values can miss a migration. announceMigration accepts a one-epoch
+// delay, so an owner can announce and migrate inside one five-minute run, and
+// migrate clears the plan and leaves the implementation as it was. A migration
+// that keeps the VERSION() route then changes nothing Read returns. Events
+// reads the proxy's UpgradeAnnounced and DiamondDelegateCall logs
+// (modules/FWSSMigrateModule.sol) over the last LookbackBlocks, which catches
+// it.
 package fwsswatch
 
 import (
@@ -29,6 +37,8 @@ import (
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/crypto"
 )
 
 // Only the two view functions read here.
@@ -46,6 +56,13 @@ var (
 	// PendingPlanSlot is NEXT_UPGRADE_SLOT.
 	PendingPlanSlot = common.BigToHash(big.NewInt(19))
 
+	// UpgradeAnnouncedTopic is emitted by announceMigration, with the plan's
+	// target and afterEpoch as data.
+	UpgradeAnnouncedTopic = crypto.Keccak256Hash([]byte("UpgradeAnnounced((address,uint96))"))
+	// DiamondDelegateCallTopic is emitted by migrate, and by the proxy's
+	// initializer, with the delegate as the first indexed topic.
+	DiamondDelegateCallTopic = crypto.Keccak256Hash([]byte("DiamondDelegateCall(address,bytes)"))
+
 	parsedABI = func() abi.ABI {
 		parsed, err := abi.JSON(strings.NewReader(proxyABI))
 		if err != nil {
@@ -61,7 +78,13 @@ type Chain interface {
 	BlockNumber(ctx context.Context) (uint64, error)
 	CallContract(ctx context.Context, msg ethereum.CallMsg, block *big.Int) ([]byte, error)
 	StorageAt(ctx context.Context, account common.Address, key common.Hash, block *big.Int) ([]byte, error)
+	FilterLogs(ctx context.Context, q ethereum.FilterQuery) ([]types.Log, error)
 }
+
+// LookbackBlocks is how far back Events reads: twenty minutes of 30-second
+// epochs, four runs of the five-minute schedule, so a run or three that fail
+// lose nothing. An event appears in up to four runs' output.
+const LookbackBlocks = 40
 
 // State is the proxy's state at one block. Addresses are EIP-55 strings and
 // numbers are decimal strings, so the log line carries them as Grafana's rules
@@ -168,4 +191,53 @@ func storageWord(ctx context.Context, chain Chain, proxy common.Address, slot co
 		return nil, fmt.Errorf("got %d bytes, want 32", len(raw))
 	}
 	return common.LeftPadBytes(raw, 32), nil
+}
+
+// Event is one UpgradeAnnounced or DiamondDelegateCall log from the proxy.
+type Event struct {
+	Name  string
+	Block uint64
+	Tx    string
+	// Target is the announced migration for UpgradeAnnounced and the delegate
+	// for DiamondDelegateCall.
+	Target string
+}
+
+// LogArgs returns the event as slog key-value pairs.
+func (e Event) LogArgs(proxy string) []any {
+	return []any{"proxy", proxy, "event", e.Name, "block", e.Block, "tx", e.Tx, "target", e.Target}
+}
+
+// Events returns the proxy's UpgradeAnnounced and DiamondDelegateCall logs from
+// the LookbackBlocks ending at head.
+func Events(ctx context.Context, chain Chain, proxy common.Address, head uint64) ([]Event, error) {
+	from := uint64(0)
+	if head >= LookbackBlocks {
+		from = head - LookbackBlocks + 1
+	}
+	logs, err := chain.FilterLogs(ctx, ethereum.FilterQuery{
+		FromBlock: new(big.Int).SetUint64(from),
+		ToBlock:   new(big.Int).SetUint64(head),
+		Addresses: []common.Address{proxy},
+		Topics:    [][]common.Hash{{UpgradeAnnouncedTopic, DiamondDelegateCallTopic}},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read migration logs: %w", err)
+	}
+	events := make([]Event, 0, len(logs))
+	for _, l := range logs {
+		e := Event{Block: l.BlockNumber, Tx: l.TxHash.Hex()}
+		switch {
+		case len(l.Topics) == 1 && l.Topics[0] == UpgradeAnnouncedTopic && len(l.Data) >= 32:
+			e.Name = "UpgradeAnnounced"
+			e.Target = common.BytesToAddress(l.Data[12:32]).Hex()
+		case len(l.Topics) == 2 && l.Topics[0] == DiamondDelegateCallTopic:
+			e.Name = "DiamondDelegateCall"
+			e.Target = common.BytesToAddress(l.Topics[1][12:]).Hex()
+		default:
+			return nil, fmt.Errorf("unexpected log in tx %s: topics %v", l.TxHash.Hex(), l.Topics)
+		}
+		events = append(events, e)
+	}
+	return events, nil
 }
