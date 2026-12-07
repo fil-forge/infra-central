@@ -29,7 +29,30 @@ modules have the same code hashes as upstream's own v1.7.0 modules, and `josuke 
 `josuke check` pass on the ledger from a clone of upstream alone. Upstream at the tag is already
 the source of what Forge runs.
 
-Contract code upstream does not ship would need a fork again, and its own decision.
+Forge carries no contract changes. Upstream v1.7.0 sets the service commission to zero, and Forge
+runs it unmodified, so the commission the fork's ADR 0001 planned does not apply. Contract code
+upstream does not ship would need a fork again, and its own decision.
+
+## How Forge runs its proxies
+
+- **Ownership.** The mainnet proxy is owned by a Safe whose address, signers and threshold are
+  supplied at deploy. Every owner call on mainnet goes through the Safe as calldata the signers
+  reproduce and check before signing. The calibration proxy is owned by a keystore wallet.
+- **Mainnet deploy.** The proving period is 2880 epochs and the challenge window 60. The owner Safe
+  is also the FilBeam controller and the FilBeam beneficiary. v1.7.0 accepts one address in all
+  three roles, and a Safe that holds the controller role can hand it on with
+  `transferFilBeamController`.
+- **Providers.** Forge sends no `addApprovedProvider` on mainnet. The signing service decides which
+  data sets Forge pays for. The mainnet payer is a wallet of its own that holds the payment token
+  and grants the signing service's key a session key; the signing key holds no funds, and each
+  node's worker wallet holds FIL only.
+- **Storage terms.** The mainnet payment token is axlUSDC, with 6 decimals. Each deal gets its own
+  storage-terms record with its own salt. A registration is approved by the Safe's signers, who
+  sign it, and `fwss/storage-terms.json` names the approver when the record is added. Prices and
+  counterparties are written nowhere until a record is registered on chain. On calibration the
+  stand-in is a 6-decimal test token that Forge deploys.
+- **Acceptance.** A deploy or an upgrade is accepted when `josuke check` and `josuke verify` pass.
+  `josuke audit` is optional and runs when an RPC with the proxy's full history is at hand.
 
 ## What the fork still serves
 
@@ -37,6 +60,9 @@ The fork stays readable. smelt and forge-perf pin the localdev image it publishe
 signing service and forgectl import the Go module on its `legacy/main` branch. Until those move,
 the fork's `main` takes the upstream release merge that builds the image, as the runbook's path A
 step 1 describes, and nothing else.
+
+smelt will build the localdev image under the same package name. The Go bindings and signing
+helpers will move to a new small Go module. Once every importer has switched, the fork is archived.
 
 ## Supersedes
 
