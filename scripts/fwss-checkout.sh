@@ -38,7 +38,7 @@ usage() {
 }
 
 case "${1-}" in
-  -h|--help) sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help) sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   "") usage ;;
   -*) echo "unknown option: $1" >&2; exit 2 ;;
 esac

@@ -13,7 +13,8 @@ failures=0
 gitq() { git -c user.name=test -c user.email=test@example.com -c init.defaultBranch=main "$@" >/dev/null; }
 
 # The stand-in upstream: a release commit tagged v9.9.9 whose Makefile pins josuke
-# at r1, and a later commit on main.
+# at r1, and a later commit on main. The script reaches it by file:// URL, since git
+# ignores --depth on a plain path and a shallow clone would then go unnoticed.
 upstream="$WORK/upstream"
 mkdir -p "$upstream/service_contracts"
 gitq init --quiet "$upstream"
@@ -41,7 +42,7 @@ new_tree() {
   mkdir -p "$tree/scripts" "$tree/fwss"
   cp "$here/fwss-checkout.sh" "$tree/scripts/"
   cat >"$tree/fwss/upstream.env" <<EOF
-FWSS_UPSTREAM_REPO=$upstream
+FWSS_UPSTREAM_REPO=file://$upstream
 FWSS_UPSTREAM_TAG=v9.9.9
 FWSS_UPSTREAM_COMMIT=$1
 FOUNDRY_VERSION=v1.2.3
@@ -79,6 +80,12 @@ status=0
 out="$("$tree/scripts/fwss-checkout.sh" "$WORK/clone" 2>&1)" || status=$?
 expect "an existing clone is reused" 0 "$status" "$out" "Fetching"
 
+# An existing clone with an uncommitted change is left alone.
+echo edit >>"$WORK/clone/service_contracts/Makefile"
+status=0
+out="$("$tree/scripts/fwss-checkout.sh" "$WORK/clone" 2>&1)" || status=$?
+expect "an existing clone with uncommitted changes fails" 1 "$status" "$out" "uncommitted changes"
+
 # A ledger commit the upstream does not have stops before anything is printed.
 tree="$(new_tree "$release" r1 "$(printf 'f%.0s' {1..40})")"
 status=0
@@ -105,7 +112,7 @@ expect "a forge at another version fails" 1 "$status" "$out" "foundryup --instal
 
 # A shallow clone cannot rebuild the ledger's older commits.
 git clone --quiet --depth 1 "file://$upstream" "$WORK/shallow"
-git -C "$WORK/shallow" remote set-url origin "$upstream"
+git -C "$WORK/shallow" remote set-url origin "file://$upstream"
 status=0
 out="$("$tree/scripts/fwss-checkout.sh" "$WORK/shallow" 2>&1)" || status=$?
 expect "a shallow clone fails" 1 "$status" "$out" "shallow clone"
