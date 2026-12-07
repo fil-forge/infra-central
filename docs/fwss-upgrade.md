@@ -64,7 +64,7 @@ scripts/fwss-verify.sh staging ~/src/filecoin-services-upstream
 `josuke deploy` and `josuke accept` write the ledger at `$JOSUKE_LEDGER`, so their changes land in this repository's
 working tree and go in a pull request here.
 
-A deploy or an upgrade is accepted into the ledger only when `josuke check` and `josuke verify` both pass on the entry.
+A deploy or an upgrade is accepted, and its ledger change committed, only when `josuke check` and `josuke verify` both pass on the entry.
 `josuke audit` is optional, and runs when an RPC that serves the proxy's full history is at hand.
 
 The josuke and evm CLIs come from the pinned release's `Makefile`
@@ -91,8 +91,8 @@ cast call --from "$OWNER" "$FWSS_PROXY_ADDRESS" "$CALLDATA" # the simulation; st
 Foundry unlocks a configured keystore even for read-only calls, and then sends the call from the keystore's address,
 so keep `ETH_KEYSTORE` and `ETH_PASSWORD` out of the environment for every `cast call`.
 
-**On mainnet the owner is a Safe**, and every owner call goes through it on upstream's `CALLDATA_ONLY` path: the
-calldata is built and printed on the signers' machines, and the Safe sends it. Upstream drives its own Safe-owned proxy
+**On mainnet the owner is a Safe.** Every owner call's calldata comes from `cast calldata` as above, built and checked
+on each signer's machine, and the Safe sends it. Upstream drives its own Safe-owned proxy
 the same way: its scripts print the Safe transaction when run with `CALLDATA_ONLY=true`, and its Procedure B builds the
 `announceMigration` and `migrate` calldata with `cast calldata`, as above. One signer proposes the transaction in the
 Safe Transaction Builder: the target is `$FWSS_PROXY_ADDRESS`, the value is `0`, the operation is a call and the data is
@@ -393,12 +393,13 @@ export CALLDATA=$(cast calldata 'registerStorageTerms((address,uint8,bytes32,uin
 ```
 
 `TERMS_ID` is the record's id, computed from the four fields alone. The proxy's `getStorageTermsId` must return the
-same value, and `getStorageTerms` must revert with `UnknownStorageTerms`, which shows the salt is unused. Simulate
+same value, and `getStorageTerms` must revert with `UnknownStorageTerms` (cast prints its selector, `0x7808aefc`),
+which shows the salt is unused. Simulate
 `$CALLDATA` as [Owner sends](#owner-sends) shows; the simulation reverts with `InvalidTokenDecimals` or
 `PriceBelowMinimum` when a field breaks the rules above.
 
 On mainnet the proposer hands the signers the four fields and `TERMS_ID`. Before signing, each signer runs the block
-above with those fields on their own machine, checks that both ids match the one they were given, and checks that the
+above with those fields on their own machine, setting `SALT` to the proposer's salt in place of the `openssl` line, checks that both ids match the one they were given, and checks that the
 Safe transaction's data equals their `$CALLDATA`. On calibration the owner wallet sends `$CALLDATA` once the same
 checks pass.
 
@@ -613,10 +614,14 @@ Register Forge's axlUSDC terms as [Register terms](#register-terms) shows, one r
 ### 5. Before a stage uses it
 
 Pointing prod at the proxy is separate work: the `chain` block in `terraform/envs/prod/platform/terraform.tfvars`,
-the payer's funding and operator approval, and each node's `node.env` in infra-nodes.
+the payer's funding and operator approval, and each node's `node.env` in infra-nodes. The payer's deposit and operator
+approval are in axlUSDC.
 
-Forge sends no `addApprovedProvider` on mainnet, from the Safe or from the delegator, which approves each new provider
-on the other stages. The approved-provider list gates no data set in v1.7.0. The signing service decides which data
+Forge's data sets pay in axlUSDC only once Piri and the signing service create them with `CreateDataSetWithStorageTerms`
+naming the deal's record. Until then they use record zero, which pays in USDFC, and a payer that holds only axlUSDC
+fails the lockup check on every data set.
+
+Forge sends no `addApprovedProvider` on mainnet. The approved-provider list gates no data set in v1.7.0. The signing service decides which data
 sets Forge pays for: a data set is created on the payer's account only with a signature from the session key the payer
 granted it.
 
