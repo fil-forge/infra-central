@@ -1,4 +1,4 @@
-# FWSS operations run from an upstream release, and the fork stops taking changes
+# FWSS operations run from an upstream release, and the fork takes only the localdev image's release merges
 
 Forge's FilecoinWarmStorageService (FWSS) proxies are deployed, upgraded and configured from this
 repository, using FilOzone/filecoin-services checked out at the release tag `fwss/upstream.env`
