@@ -50,4 +50,16 @@ if grep -q '"confirm":true' "$tree/bin/aws-calls"; then
   failures=$((failures + 1))
 fi
 
+# The same image still funds USDFC, the token it plans for: the default run
+# goes through and prints the balances from the old field names.
+tree="$(new_tree '{"phase":"fund","fund_plan":{"payer":"0x01","chain_id":314159,"wallet_balance_usdfc":"5","account_funds_usdfc":"0","actions":["deposit 3 USDFC"]},"fund_result":{"transactions":[],"account_funds_after_usdfc":"3"}}')"
+status=0
+out="$(PATH="$tree/bin:$PATH" "$tree/scripts/fund-payer.sh" --stage any-stage --yes 2>&1)" || status=$?
+expect "USDFC funding works with a Lambda that predates payment tokens" 0 "$status" "$out" "Wallet balance: 5 USDFC"
+expect "USDFC funding reports the old result field" 0 "$status" "$out" "FilecoinPay account funds now: 3 USDFC"
+if ! grep -q '"confirm":true' "$tree/bin/aws-calls"; then
+  echo "FAIL: USDFC funding did not confirm with a Lambda that predates payment tokens" >&2
+  failures=$((failures + 1))
+fi
+
 [ "$failures" -eq 0 ] || { echo "$failures failed" >&2; exit 1; }

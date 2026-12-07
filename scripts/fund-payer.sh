@@ -113,20 +113,29 @@ echo "Reading the chain (nothing is signed yet)…"
 plan="$(invoke false)"
 
 # An image built before payment tokens drops the token from the request and
-# plans USDFC, so the plan must name the token that was asked for.
+# plans USDFC under its old field names, with no token in the plan. That is
+# still the right plan for USDFC, so only another token is refused.
 planned="$(jq -r '.fund_plan.token.symbol // empty' <<<"$plan")"
-if [ "$(tr '[:upper:]' '[:lower:]' <<<"$planned")" != "$(tr '[:upper:]' '[:lower:]' <<<"$TOKEN")" ]; then
+want="$(tr '[:upper:]' '[:lower:]' <<<"$TOKEN")"
+if [ -z "$planned" ] && [ "$want" = usdfc ]; then
+  :
+elif [ "$(tr '[:upper:]' '[:lower:]' <<<"$planned")" != "$want" ]; then
   echo "ERROR: the $FUNCTION Lambda did not plan for token $TOKEN, so its image predates payment tokens." >&2
   echo "Set a newer provision image for $STAGE; nothing was signed." >&2
   exit 1
 fi
 
 jq -r '
+  (.fund_plan.token.symbol // "USDFC") as $sym |
   "  Payer:          \(.fund_plan.payer)",
   "  Chain:          \(.fund_plan.chain_id)",
-  "  Token:          \(.fund_plan.token.symbol) \(.fund_plan.token.address), \(.fund_plan.token.decimals) decimals, matching the token",
-  "  Wallet balance: \(.fund_plan.wallet_balance) \(.fund_plan.token.symbol)",
-  "  Account funds:  \(.fund_plan.account_funds) \(.fund_plan.token.symbol)",
+  (if .fund_plan.token then
+    "  Token:          \($sym) \(.fund_plan.token.address), \(.fund_plan.token.decimals) decimals, matching the token"
+  else
+    "  Token:          USDFC"
+  end),
+  "  Wallet balance: \(.fund_plan.wallet_balance // .fund_plan.wallet_balance_usdfc) \($sym)",
+  "  Account funds:  \(.fund_plan.account_funds // .fund_plan.account_funds_usdfc) \($sym)",
   "",
   "Transactions to broadcast:",
   (.fund_plan.actions[] | "  - \(.)")
@@ -146,5 +155,5 @@ result="$(invoke true)"
 jq -r '
   (.fund_result.transactions[] | "  ✓ \(.action)  \(.hash)  block \(.block)"),
   "",
-  "FilecoinPay account funds now: \(.fund_result.account_funds_after) \(.fund_result.token.symbol)"
+  "FilecoinPay account funds now: \(.fund_result.account_funds_after // .fund_result.account_funds_after_usdfc) \(.fund_result.token.symbol // "USDFC")"
 ' <<<"$result"
