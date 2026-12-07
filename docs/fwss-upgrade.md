@@ -12,7 +12,8 @@ cast call "$FWSS_PROXY_ADDRESS" 'owner()(address)'
 ```
 
 Every command below that names `<owner>` means that address. [Owner sends](#owner-sends) describes how a call is sent
-from it, for an owner that is a keystore account and for one that is a Safe.
+from it, for an owner that is a keystore account, a hardware wallet or a Safe. Which of these Forge uses for a proxy is
+an owner decision, and the runbook takes it as an input.
 
 Forge runs FWSS from FilOzone's filecoin-services releases, checked out at the tag `fwss/upstream.env` pins, and
 records its own proxies in `fwss/josuke.json`. [Decision record](decisions/2026-12-fwss-operations-from-upstream.md).
@@ -77,7 +78,7 @@ way: build the calldata, simulate it as the owner, then send it from the owner.
 ```bash
 export CALLDATA=$(cast calldata '<function signature>' <arguments>)
 OWNER=$(cast call "$FWSS_PROXY_ADDRESS" 'owner()(address)')
-cast code "$OWNER"                                         # 0x for a keystore account, code for a Safe
+cast code "$OWNER"                                         # 0x for a single-key account, code for a Safe
 cast chain-id                                              # the chain in tfvars; stop on any other
 cast call --from "$OWNER" "$FWSS_PROXY_ADDRESS" "$CALLDATA" # the simulation; stop if it reverts
 ```
@@ -90,6 +91,15 @@ file.
 
 ```bash
 cast send --account <owner keystore> "$FWSS_PROXY_ADDRESS" --data "$CALLDATA"
+```
+
+**A hardware wallet** signs on the device. `cast send` takes `--ledger` or `--trezor` with
+`--mnemonic-derivation-path <path>` in place of `--account`, and `forge script` takes the same device flag with
+`--mnemonic-derivation-paths <path>` and `--sender <address>`. Every `--account <keystore>` in the steps below has
+this form for a hardware wallet:
+
+```bash
+cast send --ledger --mnemonic-derivation-path <path> "$FWSS_PROXY_ADDRESS" --data "$CALLDATA"
 ```
 
 **A Safe** signs in the Safe Transaction Builder: the target is `$FWSS_PROXY_ADDRESS`, the value is `0`, the operation
@@ -144,7 +154,7 @@ from another Anvil account (see step 3), and expect the owner's sends to clash w
 ### 3. Deploy the modules
 
 ```bash
-eval "$(scripts/fwss-checkout.sh <dir>)"
+out=$(scripts/fwss-checkout.sh <dir>) && eval "$out"
 export ETH_RPC_URL=<chain.rpc_url from the stage's tfvars>
 export FWSS_PROXY_ADDRESS=<chain.contracts.fwss from the same file>
 export CHAIN=$(cast chain-id)
@@ -160,9 +170,11 @@ export MIGRATION=$(source tools/josuke.sh; josuke_proposed_migration "$FWSS_PROX
 ```
 
 `josuke deploy` builds the modules that changed since the `current` deployment the ledger records for this proxy,
-deploys them, and records them and the migration under `proposed`. It deploys for every proxy the ledger records on
-the connected chain, and Forge's ledger records one per chain. `josuke verify` rebuilds them from source and checks the
-migration installs exactly those routes. `tools/josuke.sh` reads the ledger from `JOSUKE_LEDGER`.
+deploys them, and records them and the migration under `proposed`. It deploys for every proxy the ledger records on the
+connected chain. Forge's ledger usually records one per chain; after path B it holds the old and the new proxy on the
+same chain until the old one's entry is removed, and `josuke deploy` then deploys modules for both. `josuke verify`
+rebuilds them from source and checks the migration installs exactly those routes. `tools/josuke.sh` reads the ledger
+from `JOSUKE_LEDGER`.
 
 Set the signing wallet for `josuke deploy` only. Foundry unlocks a configured keystore even for read-only calls, so
 keep it out of the environment for every other step. Any funded account can deploy the modules; only the announcement
@@ -259,8 +271,10 @@ with "contract source info format must be `<path>:<contractname>`".
 Check the new proxy with read-only calls: `VERSION()`, `owner()`, the ERC-1967 implementation slot (the dispatcher),
 `viewContractAddress()` (the proxy itself, so `FWSS_VIEW_ADDRESS` is the proxy address), `getPDPConfig()` and every
 dependency getter above. Record the proxy in `fwss/josuke.json` as [Record the proxy in the
-ledger](#4-record-the-proxy-in-the-ledger) describes, with the chain id in place of `314`, or path A cannot upgrade it
-later.
+ledger](#4-record-the-proxy-in-the-ledger) describes, or path A cannot upgrade it later. That snippet reads the
+deploy's addresses from the environment, so export the variables above in the shell first. The old proxy's entry stays
+beside it while any stage still runs on the old proxy, so path A on that chain then deploys modules for both proxies.
+Remove the old entry in a pull request once no stage uses it.
 
 ### 2. Point central at it
 
@@ -414,14 +428,14 @@ variable falls back to upstream's records without a warning, so set every one.
 | `FILBEAM_CONTROLLER_ADDRESS` | Owner input: the address that settles CDN payment rails and can terminate a data set's CDN service. Only the controller can hand the role on (`transferFilBeamController`); the owner cannot. Read from the environment only. The default in `tools/warm-storage-deploy-all.sh` is a calibration value |
 | `MAX_PROVING_PERIOD`, `CHALLENGE_WINDOW_SIZE` | Owner input, in epochs. The owner can change them later with `configureProvingPeriod`. Upstream's mainnet proxy runs 2880 and 60, and the Piri alerts in `terraform/envs/grafana/alerts.tf` assume a 2880-epoch period on mainnet |
 | `SKIP_UPDATE_DEPLOYMENTS=true` | Keeps the checkout clean. Without it the deploy writes the new proxy over upstream's recorded mainnet proxy in `deployments.json`, and josuke stops building from a checkout with changes |
-| The deployer account | Owner input: it becomes the proxy's owner and pays the gas. A Safe owner takes over in step 3 |
+| The deployer account | Owner input: a keystore account or a hardware wallet. It becomes the proxy's owner and pays the gas. A Safe owner takes over in step 3 |
 | `ETH_RPC_URL` | A mainnet RPC. Accepting the ledger entry with `josuke audit` needs one that serves the proxy's logs from its deploy block |
 
 Read the shared addresses from upstream's proxy, and check that the registry and PDPVerifier run the versions the
 release's `CHANGELOG.md` names:
 
 ```bash
-eval "$(scripts/fwss-checkout.sh <dir>)"
+out=$(scripts/fwss-checkout.sh <dir>) && eval "$out"
 export ETH_RPC_URL=<mainnet RPC>
 cast chain-id                                   # 314; stop on any other
 UPSTREAM=0x8408502033C418E1bbC97cE9ac48E5528F371A9f
@@ -447,9 +461,10 @@ forge script script/FWSSDeploy.s.sol --rpc-url "$ETH_RPC_URL" --sender <deployer
 ```
 
 `make erc8167` builds the dispatcher artifacts with the evm CLI, as the script asks. The simulation sends nothing and
-prints the proxy address. Then add `--account <deployer keystore> --broadcast --skip-simulation` to deploy, as path B
-step 1 describes, including what to do when it stops partway. The deploy creates each module, the `selectors()`
-contract, the migration, the initializer and the proxy, one transaction each.
+prints the proxy address. Then add `--account <deployer keystore> --broadcast --skip-simulation` (or the hardware
+wallet's flags from [Owner sends](#owner-sends)) to deploy, as path B step 1 describes, including what to do when it
+stops partway. The deploy creates each module, the `selectors()` contract, the migration, the initializer and the proxy,
+one transaction each.
 
 ```bash
 export PROXY=<the proxy address the deploy printed>
@@ -462,7 +477,7 @@ challenge window, every dependency getter in step 1 returns its input, and `getS
 
 ### 3. Hand the proxy to its owner
 
-When the owner is the deployer's keystore account, there is nothing to do.
+When the owner is the deployer account, there is nothing to do.
 
 When the owner is a Safe, the deployer transfers the proxy to it. `transferOwnership` takes effect in the one call,
 with no accept step, so check the Safe's address on chain first:
@@ -482,13 +497,15 @@ proxy directly as above. Every owner call after this goes through the Safe, as [
 ### 4. Record the proxy in the ledger
 
 `FWSSDeploy` writes no ledger entry. The entry is built from forge's record of the deploy,
-`broadcast/FWSSDeploy.s.sol/314/run-latest.json` in the checkout, and goes in `fwss/josuke.json` beside the
-calibration entry. That entry runs the same release, so it serves as the template: its modules, in order, are the
-first contracts the deploy created, and it says which modules take which constructor arguments and which record the
-deployer's address and nonce. Run this from `service_contracts/` in the same shell as the deploy:
+`broadcast/FWSSDeploy.s.sol/<chain id>/run-latest.json` in the checkout, and goes in `fwss/josuke.json` beside the
+calibration entry. The calibration entry serves as the template when its `current` deployment was built from the
+checked-out commit: its modules, in order, are the first contracts the deploy created, and it says which modules take
+which constructor arguments and which record the deployer's address and nonce. Run this from `service_contracts/` in
+the same shell as the deploy. The checks come first, and the entry is written only when all three pass:
 
 ```bash
-B=broadcast/FWSSDeploy.s.sol/314/run-latest.json
+CHAIN=$(cast chain-id)
+B=broadcast/FWSSDeploy.s.sol/$CHAIN/run-latest.json
 TEMPLATE=0x55325AB46CDAB0FbDef559c810cd6bc95cBFEfFd
 ARGS=$(jq -n '{_paymentsContractAddress: env.FILECOIN_PAY_ADDRESS, _pdpVerifierAddress: env.PDP_VERIFIER_PROXY_ADDRESS,
   _usdfc: env.USDFC_TOKEN_ADDRESS, _filBeamBeneficiaryAddress: env.FILBEAM_BENEFICIARY_ADDRESS,
@@ -496,10 +513,19 @@ ARGS=$(jq -n '{_paymentsContractAddress: env.FILECOIN_PAY_ADDRESS, _pdpVerifierA
 CREATES=$(jq -c '[.transactions[] | select(.transactionType == "CREATE")]' "$B")
 TPL=$(jq --arg t "$TEMPLATE" '.[] | select(.address == $t) | .deployments["314159"].current.facets' "$JOSUKE_LEDGER")
 N=$(jq length <<<"$TPL")
-[ "$(jq length <<<"$CREATES")" -eq $((N + 4)) ] || echo "STOP: expected $((N + 4)) contract creations"
+ok=1
+[ "$(jq -r --arg t "$TEMPLATE" '.[] | select(.address == $t) | .deployments["314159"].current.gitCommit' \
+  "$JOSUKE_LEDGER")" = "$(git rev-parse HEAD)" ] ||
+  { echo "STOP: the template was built from another commit"; ok=0; }
+[ "$(jq length <<<"$CREATES")" -eq $((N + 4)) ] || { echo "STOP: expected $((N + 4)) contract creations"; ok=0; }
 [ "$(jq -r '.[-1].contractAddress' <<<"$CREATES" | cast to-check-sum-address)" = "$(cast to-check-sum-address "$PROXY")" ] ||
-  echo "STOP: the last creation is not the proxy"
+  { echo "STOP: the last creation is not the proxy"; ok=0; }
+```
 
+When any check prints STOP, stop here: the deploy did not produce what the template describes, and the entry has to be
+built by hand. Otherwise build and write the entry; the write runs only when `ok` is still 1:
+
+```bash
 FACETS='{}'
 for i in $(seq 0 $((N - 1))); do
   tx=$(jq -c ".[$i]" <<<"$CREATES")
@@ -516,12 +542,13 @@ for i in $(seq 0 $((N - 1))); do
       + if $tpl[$src].from then {from: $from, nonce: $nonce} else {} end' <<<"$FACETS")
 done
 
-jq --indent 4 --arg tpl "$TEMPLATE" --arg proxy "$(cast to-check-sum-address "$PROXY")" \
+[ "$ok" = 1 ] && jq --indent 4 --arg chain "$CHAIN" --arg tpl "$TEMPLATE" \
+  --arg proxy "$(cast to-check-sum-address "$PROXY")" \
   --arg commit "$(git rev-parse HEAD)" --argjson args "$ARGS" --argjson facets "$FACETS" \
   --arg sel "$(jq -r ".[$N].contractAddress" <<<"$CREATES" | cast to-check-sum-address)" \
   --arg mig "$(jq -r ".[$((N + 1))].contractAddress" <<<"$CREATES" | cast to-check-sum-address)" '
   . + [{address: $proxy, facetSrc: (.[] | select(.address == $tpl) | .facetSrc),
-        deployments: {"314": {constructorArgs: $args, current: {gitCommit: $commit, facets: $facets,
+        deployments: {($chain): {constructorArgs: $args, current: {gitCommit: $commit, facets: $facets,
           selectors: {address: $sel}, migration: {address: $mig}}}}}]' \
   "$JOSUKE_LEDGER" >"$JOSUKE_LEDGER.new" && mv "$JOSUKE_LEDGER.new" "$JOSUKE_LEDGER"
 ```
@@ -532,7 +559,7 @@ every selector to the recorded module, so a module recorded under the wrong sour
 
 ```bash
 josuke verify -f "$JOSUKE_LEDGER"
-josuke check -f "$JOSUKE_LEDGER" --chain 314
+josuke check -f "$JOSUKE_LEDGER" --chain "$CHAIN"
 josuke audit -f "$JOSUKE_LEDGER"
 ```
 
