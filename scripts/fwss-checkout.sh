@@ -96,10 +96,11 @@ pinned_josuke="$(sed -n 's/^JOSUKE_REVISION *:= *\([^[:space:]]*\).*/\1/p' "$DIR
   exit 1
 }
 
-# `forge --version` prints "forge Version: 1.7.1-v1.7.1" on its first line.
+# `forge --version` starts "forge Version: 1.7.1", and older releases add a
+# "-v1.7.1" suffix.
 forge_version="$(forge --version 2>/dev/null | head -n 1 || true)"
 case "$forge_version" in
-  *"-$FOUNDRY_VERSION") ;;
+  "forge Version: ${FOUNDRY_VERSION#v}" | "forge Version: ${FOUNDRY_VERSION#v}-$FOUNDRY_VERSION") ;;
   *)
     echo "ERROR: forge on PATH reports '${forge_version:-nothing}', the pin is Foundry $FOUNDRY_VERSION." >&2
     echo "Install it with: foundryup --install $FOUNDRY_VERSION" >&2

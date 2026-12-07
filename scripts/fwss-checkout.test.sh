@@ -28,7 +28,7 @@ later="$(git -C "$upstream" rev-parse HEAD)"
 mkdir "$WORK/bin"
 cat >"$WORK/bin/forge" <<'EOF'
 #!/usr/bin/env bash
-echo "forge Version: ${STUB_FORGE_VERSION:-1.2.3-v1.2.3}"
+echo "forge Version: ${STUB_FORGE_VERSION:-1.2.3}"
 EOF
 chmod +x "$WORK/bin/forge"
 export PATH="$WORK/bin:$PATH"
