@@ -808,17 +808,23 @@ retiring a region destroys are in
 ### Funding the wallets
 
 The seed phase mints two secp256k1 wallets and reports their addresses. Both
-start empty, and nothing works until they hold funds:
+start empty. On Calibration the signing key is the payer, and nothing works
+until it holds funds:
 
 ```bash
 tofu -chdir=terraform/envs/staging/platform output wallet_addresses
 ```
 
-**Gas, for both wallets.** The delegator's transactor sends provider approvals.
-The payer sends the three funding transactions below; its signatures on PDP
-operations cost no gas, because each Piri node submits those from its own
-wallet. Both need tFIL on Calibration or FIL on mainnet. Faucet:
-<https://faucet.calibnet.chainsafe-fil.io/>
+**Gas, for the payer.** The payer sends the three funding transactions below;
+its signatures on PDP operations cost no gas, because each Piri node submits
+those from its own wallet. It needs tFIL on Calibration. The delegator's
+transactor sends a provider approval only when one is requested through the
+delegator's `/registrar/request-approval` endpoint, and Piri no longer requests
+one. Faucet: <https://faucet.calibnet.chainsafe-fil.io/>
+
+On mainnet the payer is a separate wallet that holds the payment token and
+grants the signing key a session key. The signing key holds no funds there, and
+the delegator's transactor sends no approvals.
 
 **USDFC, for the payer only.** Faucet:
 <https://forest-explorer.chainsafe.dev/faucet/calibnet_usdfc> — capped at 10
