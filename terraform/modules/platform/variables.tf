@@ -47,6 +47,34 @@ variable "chain" {
   })
 }
 
+variable "payment_tokens" {
+  description = <<-EOT
+    Tokens the fund phase can deposit and approve in besides USDFC, which
+    chain.contracts.usdfc_token names and the phase funds at 18 decimals by
+    default. Each name, which an operator passes to choose the token, maps to
+    the token's address and its decimals: 6 for axlUSDC. FilecoinPay keeps
+    balances and operator approvals per token, so a data set that pays in a
+    token needs the payer funded and warm storage approved in that token.
+    Empty in a stage that pays in USDFC alone, and then the function's
+    environment carries no payment tokens at all.
+  EOT
+  type = map(object({
+    address  = string
+    decimals = number
+  }))
+  default = {}
+
+  validation {
+    condition = alltrue([
+      for name, token in var.payment_tokens :
+      can(regex("^[a-z][a-z0-9-]*$", name)) && name != "usdfc" &&
+      can(regex("^0x[0-9a-fA-F]{40}$", token.address)) &&
+      token.decimals == floor(token.decimals) && token.decimals >= 0 && token.decimals <= 77
+    ])
+    error_message = "Each payment token needs a lowercase name other than \"usdfc\", a 0x-prefixed 20-byte address and whole-number decimals from 0 to 77."
+  }
+}
+
 variable "db_engine" {
   description = <<-EOT
     "rds" for a single RDS PostgreSQL instance in the private subnets, "aurora"

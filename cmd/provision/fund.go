@@ -8,8 +8,12 @@ import (
 	"github.com/fil-forge/infra-central/internal/fund"
 )
 
-// Default amounts, matching smelt's. They stay well under the Calibration USDFC
-// faucet's 10-per-day cap so one grant covers a top-up with headroom.
+// Default amounts, in whole tokens of whichever token is funded, matching
+// smelt's. They stay well under the Calibration USDFC faucet's 10-per-day cap so
+// one grant covers a top-up with headroom. They also cover what creating a data
+// set checks in any token: 0.62 available, a lockup allowance of 0.62 above
+// current usage, a rate allowance of the per-epoch fee, and a maximum lockup
+// period of 86,400 epochs.
 const (
 	defaultDeposit         = "3"
 	defaultLockupAllowance = "3"
@@ -17,8 +21,10 @@ const (
 	defaultMaxLockupPeriod = 86400 // epochs, roughly 30 days at 30s each
 )
 
-// fundPhase moves USDFC into the Filecoin Pay account of
-// signing-service/signing-key.
+// fundPhase moves a payment token into the Filecoin Pay account of
+// signing-service/signing-key and approves warm storage as its operator in that
+// token. The token is USDFC unless the request names one of the stage's
+// payment_tokens.
 //
 // Unlike seed and vault, Terraform never calls this. An apply must not move
 // money, so the caller is an operator running `make fund-payer`, which shows the
@@ -34,10 +40,15 @@ const (
 // AWS, which is the whole reason this is a Lambda phase rather than a script
 // with a `cast` invocation.
 func (d *deps) fund(ctx context.Context, req Request) (*Response, error) {
+	token, err := d.cfg.paymentToken(req.Token)
+	if err != nil {
+		return nil, err
+	}
+
 	cfg := fund.Config{
 		RPCURL:      d.cfg.ChainRPCURL,
 		ChainID:     d.cfg.ChainID,
-		USDFC:       d.cfg.USDFCAddress,
+		Token:       token,
 		FilecoinPay: d.cfg.FilecoinPayAddress,
 		Operator:    d.cfg.FWSSAddress,
 	}
@@ -63,11 +74,11 @@ func (d *deps) fund(ctx context.Context, req Request) (*Response, error) {
 		if err != nil {
 			return nil, err
 		}
-		slog.Info("fund plan prepared", "payer", plan.Payer, "chain", plan.ChainID)
+		slog.Info("fund plan prepared", "payer", plan.Payer, "chain", plan.ChainID, "token", token.Symbol)
 		return &Response{Phase: "fund", DryRun: true, FundPlan: plan}, nil
 	}
 
-	slog.Info("broadcasting funding transactions", "chain", cfg.ChainID)
+	slog.Info("broadcasting funding transactions", "chain", cfg.ChainID, "token", token.Symbol)
 	result, err := fund.Execute(ctx, cfg, payerKey, fundReq)
 	if err != nil {
 		return nil, err

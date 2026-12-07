@@ -858,6 +858,32 @@ Two preconditions are checked before anything is signed: the RPC must report the
 chain id the stage expects, and the payer wallet must already hold at least the
 deposit amount. Neither is recoverable by this tooling, so both fail loudly.
 
+**Paying in another token.** The phase funds USDFC at 18 decimals unless the
+request names another token. A data set created under a storage terms record
+for a token such as axlUSDC locks up in that token, and FilecoinPay keeps
+balances and operator approvals per token, so the payer needs a deposit and a
+warm storage approval in it too. Creation checks 0.62 tokens available, a
+lockup allowance 0.62 above current usage, a rate allowance covering the
+per-epoch fee and a maximum lockup period of 86,400 epochs, all of which the
+defaults cover. List the token in the stage's platform `terraform.tfvars`:
+
+```hcl
+payment_tokens = {
+  ausdc = { address = "0x...", decimals = 6 }
+}
+```
+
+then fund it by name:
+
+```bash
+make fund-payer STAGE=staging FUND_ARGS="--token ausdc"
+```
+
+Amounts are always typed in whole tokens and scaled by the token's decimals, so
+`--deposit 3` is 3,000,000 base units at 6 decimals. With no `payment_tokens`
+the Lambda's environment carries no token list and `--token` accepts only
+`usdfc`.
+
 To read the balances without invoking anything:
 
 ```bash

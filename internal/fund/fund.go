@@ -1,12 +1,15 @@
-// Package fund moves USDFC into the payer's FilecoinPay account so that proof
-// set creation can lock up against it.
+// Package fund moves a payment token into the payer's FilecoinPay account so
+// that proof set creation can lock up against it. The token is USDFC unless the
+// stage configures another, such as a 6-decimal axlUSDC that a storage terms
+// record names. FilecoinPay keeps balances and operator approvals per token, so
+// each token is funded and approved on its own.
 //
 // It exists so the payer key never leaves AWS. smelt does the same three
 // transactions with `cast` on a developer's machine, reading the key out of
 // 1Password; running that against a wallet minted here would pull a funded key
 // onto a laptop, which is the one property this deployment is built to avoid.
 //
-// Three transactions, because USDFC sitting in the payer's wallet is not
+// Three transactions, because tokens sitting in the payer's wallet are not
 // spendable by the storage service. Lockup draws only on funds deposited into
 // the FilecoinPay contract, so a freshly faucet-funded wallet still fails with
 // InsufficientLockupFunds(..., Available=0):
@@ -63,11 +66,19 @@ const (
 	]`
 )
 
+// Token is an ERC-20 the payer deposits and approves in. Decimals is the
+// token's own precision: amounts typed by an operator are scaled by it.
+type Token struct {
+	Symbol   string `json:"symbol"`
+	Address  string `json:"address"`
+	Decimals uint8  `json:"decimals"`
+}
+
 // Config is the chain and contract wiring for one stage.
 type Config struct {
 	RPCURL      string
 	ChainID     int64
-	USDFC       string
+	Token       Token
 	FilecoinPay string
 	// Operator is the address allowed to lock the deposited funds up, which is
 	// the warm storage service contract.
@@ -90,8 +101,9 @@ type Request struct {
 type Plan struct {
 	Payer         string   `json:"payer"`
 	ChainID       int64    `json:"chain_id"`
-	WalletBalance string   `json:"wallet_balance_usdfc"`
-	AccountFunds  string   `json:"account_funds_usdfc"`
+	Token         Token    `json:"token"`
+	WalletBalance string   `json:"wallet_balance"`
+	AccountFunds  string   `json:"account_funds"`
 	Actions       []string `json:"actions"`
 	SkipDeposit   bool     `json:"skip_deposit"`
 }
@@ -100,7 +112,7 @@ type Plan struct {
 type Result struct {
 	Plan
 	Transactions []Transaction `json:"transactions"`
-	FundsAfter   string        `json:"account_funds_after_usdfc"`
+	FundsAfter   string        `json:"account_funds_after"`
 }
 
 // Transaction is one confirmed on-chain action.
@@ -115,7 +127,8 @@ type session struct {
 	client      *ethclient.Client
 	erc20       abi.ABI
 	pay         abi.ABI
-	usdfc       common.Address
+	token       Token
+	tokenAddr   common.Address
 	filecoinPay common.Address
 	operator    common.Address
 	payer       common.Address
@@ -163,7 +176,7 @@ func Execute(ctx context.Context, cfg Config, payerKeyHex string, req Request) (
 	}
 	auth.Context = ctx
 
-	usdfc := bind.NewBoundContract(s.usdfc, s.erc20, s.client, s.client, s.client)
+	token := bind.NewBoundContract(s.tokenAddr, s.erc20, s.client, s.client, s.client)
 	pay := bind.NewBoundContract(s.filecoinPay, s.pay, s.client, s.client, s.client)
 
 	result := &Result{Plan: *plan}
@@ -189,18 +202,18 @@ func Execute(ctx context.Context, cfg Config, payerKeyHex string, req Request) (
 		return nil
 	}
 
-	if err := send("approve", usdfc, "approve", s.filecoinPay, s.deposit); err != nil {
+	if err := send("approve", token, "approve", s.filecoinPay, s.deposit); err != nil {
 		return nil, err
 	}
 
 	if !plan.SkipDeposit {
-		if err := send("deposit", pay, "deposit", s.usdfc, s.payer, s.deposit); err != nil {
+		if err := send("deposit", pay, "deposit", s.tokenAddr, s.payer, s.deposit); err != nil {
 			return nil, err
 		}
 	}
 
 	if err := send("setOperatorApproval", pay, "setOperatorApproval",
-		s.usdfc, s.operator, true,
+		s.tokenAddr, s.operator, true,
 		s.rateAllowance, s.lockupAllowance, new(big.Int).SetUint64(req.MaxLockupPeriod),
 	); err != nil {
 		return nil, err
@@ -210,7 +223,7 @@ func Execute(ctx context.Context, cfg Config, payerKeyHex string, req Request) (
 	if err != nil {
 		return nil, err
 	}
-	result.FundsAfter = FormatUSDFC(funds)
+	result.FundsAfter = s.format(funds)
 
 	return result, nil
 }
@@ -218,7 +231,7 @@ func Execute(ctx context.Context, cfg Config, payerKeyHex string, req Request) (
 func newSession(ctx context.Context, cfg Config, payerKeyHex string, req Request) (*session, error) {
 	for name, value := range map[string]string{
 		"RPC URL":             cfg.RPCURL,
-		"USDFC address":       cfg.USDFC,
+		"token address":       cfg.Token.Address,
 		"FilecoinPay address": cfg.FilecoinPay,
 		"operator address":    cfg.Operator,
 	} {
@@ -227,15 +240,20 @@ func newSession(ctx context.Context, cfg Config, payerKeyHex string, req Request
 		}
 	}
 
-	deposit, err := ParseUSDFC(req.Deposit)
+	if !common.IsHexAddress(cfg.Token.Address) {
+		return nil, fmt.Errorf("token address %q is not an address", cfg.Token.Address)
+	}
+	decimals := cfg.Token.Decimals
+
+	deposit, err := ParseAmount(req.Deposit, decimals)
 	if err != nil {
 		return nil, fmt.Errorf("deposit: %w", err)
 	}
-	rate, err := ParseUSDFC(req.RateAllowance)
+	rate, err := ParseAmount(req.RateAllowance, decimals)
 	if err != nil {
 		return nil, fmt.Errorf("rate allowance: %w", err)
 	}
-	lockup, err := ParseUSDFC(req.LockupAllowance)
+	lockup, err := ParseAmount(req.LockupAllowance, decimals)
 	if err != nil {
 		return nil, fmt.Errorf("lockup allowance: %w", err)
 	}
@@ -280,7 +298,8 @@ func newSession(ctx context.Context, cfg Config, payerKeyHex string, req Request
 		client:          client,
 		erc20:           erc20,
 		pay:             pay,
-		usdfc:           common.HexToAddress(cfg.USDFC),
+		token:           cfg.Token,
+		tokenAddr:       common.HexToAddress(cfg.Token.Address),
 		filecoinPay:     common.HexToAddress(cfg.FilecoinPay),
 		operator:        common.HexToAddress(cfg.Operator),
 		payer:           crypto.PubkeyToAddress(key.PublicKey),
@@ -304,44 +323,61 @@ func (s *session) plan(ctx context.Context) (*Plan, error) {
 
 	// The wallet must already hold the tokens; this package moves funds it
 	// cannot create.
+	sym := s.token.Symbol
 	if balance.Cmp(s.deposit) < 0 {
-		return nil, fmt.Errorf(
-			"payer %s holds %s USDFC, less than the %s USDFC deposit; faucet it first at https://forest-explorer.chainsafe.dev/faucet/calibnet_usdfc",
-			s.payer, FormatUSDFC(balance), FormatUSDFC(s.deposit))
+		return nil, fmt.Errorf("payer %s holds %s %s, less than the %s %s deposit; %s",
+			s.payer, s.format(balance), sym, s.format(s.deposit), sym, s.topUpHint())
 	}
 
 	skipDeposit := funds.Cmp(s.deposit) >= 0 && !s.forceDeposit
 
 	actions := []string{
-		fmt.Sprintf("approve: let FilecoinPay pull %s USDFC from %s", FormatUSDFC(s.deposit), s.payer),
+		fmt.Sprintf("approve: let FilecoinPay pull %s %s from %s", s.format(s.deposit), sym, s.payer),
 	}
 	if skipDeposit {
 		actions = append(actions, fmt.Sprintf(
-			"deposit: SKIPPED, account already holds %s USDFC", FormatUSDFC(funds)))
+			"deposit: SKIPPED, account already holds %s %s", s.format(funds), sym))
 	} else {
 		actions = append(actions, fmt.Sprintf(
-			"deposit: credit %s USDFC to the payer's FilecoinPay account", FormatUSDFC(s.deposit)))
+			"deposit: credit %s %s to the payer's FilecoinPay account", s.format(s.deposit), sym))
 	}
 	actions = append(actions, fmt.Sprintf(
-		"setOperatorApproval: let %s lock up to %s USDFC at %s USDFC/epoch",
-		s.operator, FormatUSDFC(s.lockupAllowance), FormatUSDFC(s.rateAllowance)))
+		"setOperatorApproval: let %s lock up to %s %s at %s %s/epoch",
+		s.operator, s.format(s.lockupAllowance), sym, s.format(s.rateAllowance), sym))
 
 	return &Plan{
 		Payer:         s.payer.Hex(),
 		ChainID:       s.chainID.Int64(),
-		WalletBalance: FormatUSDFC(balance),
-		AccountFunds:  FormatUSDFC(funds),
+		Token:         s.token,
+		WalletBalance: s.format(balance),
+		AccountFunds:  s.format(funds),
 		Actions:       actions,
 		SkipDeposit:   skipDeposit,
 	}, nil
 }
 
+// format renders an on-chain amount of the session's token.
+func (s *session) format(value *big.Int) string {
+	return FormatAmount(value, s.token.Decimals)
+}
+
+// topUpHint says where to get more of the token. Only USDFC on Calibration has
+// a public faucet.
+func (s *session) topUpHint() string {
+	if strings.EqualFold(s.token.Symbol, "USDFC") && s.chainID.Int64() == calibrationChainID {
+		return "faucet it first at https://forest-explorer.chainsafe.dev/faucet/calibnet_usdfc"
+	}
+	return "transfer " + s.token.Symbol + " to it first"
+}
+
+const calibrationChainID = 314159
+
 func (s *session) walletBalance(ctx context.Context) (*big.Int, error) {
-	contract := bind.NewBoundContract(s.usdfc, s.erc20, s.client, s.client, s.client)
+	contract := bind.NewBoundContract(s.tokenAddr, s.erc20, s.client, s.client, s.client)
 
 	var out []any
 	if err := contract.Call(&bind.CallOpts{Context: ctx}, &out, "balanceOf", s.payer); err != nil {
-		return nil, fmt.Errorf("read USDFC balance: %w", err)
+		return nil, fmt.Errorf("read %s balance: %w", s.token.Symbol, err)
 	}
 	return out[0].(*big.Int), nil
 }
@@ -352,7 +388,7 @@ func (s *session) accountFunds(ctx context.Context) (*big.Int, error) {
 	contract := bind.NewBoundContract(s.filecoinPay, s.pay, s.client, s.client, s.client)
 
 	var out []any
-	if err := contract.Call(&bind.CallOpts{Context: ctx}, &out, "accounts", s.usdfc, s.payer); err != nil {
+	if err := contract.Call(&bind.CallOpts{Context: ctx}, &out, "accounts", s.tokenAddr, s.payer); err != nil {
 		return nil, fmt.Errorf("read FilecoinPay account: %w", err)
 	}
 	return out[0].(*big.Int), nil

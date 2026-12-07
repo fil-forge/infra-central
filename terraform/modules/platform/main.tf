@@ -241,6 +241,7 @@ module "provision" {
   hostname_suffix       = var.hostname_suffix
   ingot_hostname_suffix = var.ingot_hostname_suffix
   chain                 = var.chain
+  payment_tokens        = var.payment_tokens
   image_repository_url  = var.provision_image_repository_url
   image_digest          = var.provision_image_digest
 

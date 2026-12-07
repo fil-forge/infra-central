@@ -117,6 +117,7 @@ login:
 # Amounts are overridable:
 #   make fund-payer STAGE=staging DEPOSIT=5
 #   make fund-payer FUND_ARGS="--rate-allowance 0.2 --force-deposit"
+#   make fund-payer FUND_ARGS="--token ausdc"   (a token from payment_tokens)
 FUND_ARGS ?=
 DEPOSIT   ?= 3
 
