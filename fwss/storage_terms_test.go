@@ -2,6 +2,7 @@ package fwss
 
 import (
 	"encoding/json"
+	"fmt"
 	"math/big"
 	"os"
 	"strings"
@@ -12,8 +13,9 @@ import (
 )
 
 // storageTerms is one record of storage-terms.json: the four fields a
-// StorageTerms struct holds, the id the proxy stores them under, and the
-// transaction that wrote them.
+// StorageTerms struct holds, the id the proxy stores them under, the
+// transaction that wrote them and, for a registration, the address that
+// approved it.
 type storageTerms struct {
 	ID                  string `json:"id"`
 	Token               string `json:"token"`
@@ -22,6 +24,7 @@ type storageTerms struct {
 	PricePerTiBPerMonth string `json:"pricePerTiBPerMonth"`
 	Enabled             bool   `json:"enabled"`
 	RegisteredBy        string `json:"registeredBy"`
+	ApprovedBy          string `json:"approvedBy,omitempty"`
 	Tx                  string `json:"tx"`
 	Block               uint64 `json:"block"`
 }
@@ -57,8 +60,7 @@ func TestTermsIDMatchesTheContract(t *testing.T) {
 }
 
 // Every proxy in storage-terms.json is one the ledger records on that chain,
-// and every record sits under the id the proxy would give it: zero for the
-// record the initializer writes, the hash of its fields for a registration.
+// and every record passes checkTerms.
 func TestStorageTermsRecord(t *testing.T) {
 	var ledger []struct {
 		Address     string                     `json:"address"`
@@ -79,25 +81,62 @@ func TestStorageTermsRecord(t *testing.T) {
 			t.Errorf("storage-terms.json: proxy %s on chain %d is not in josuke.json", p.Proxy, p.Chain)
 		}
 		for _, terms := range p.Terms {
-			price, ok := new(big.Int).SetString(terms.PricePerTiBPerMonth, 10)
-			if !ok {
-				t.Errorf("%s: pricePerTiBPerMonth %q is not a decimal integer", terms.ID, terms.PricePerTiBPerMonth)
-				continue
-			}
-			var want common.Hash
-			switch terms.RegisteredBy {
-			case "initializer":
-			case "registerStorageTerms":
-				want = termsID(common.HexToAddress(terms.Token), terms.TokenDecimals, common.HexToHash(terms.Salt), price)
-			default:
-				t.Errorf("%s: registeredBy %q is neither initializer nor registerStorageTerms", terms.ID, terms.RegisteredBy)
-				continue
-			}
-			if common.HexToHash(terms.ID) != want {
-				t.Errorf("%s on %s: the proxy stores these terms under %s", terms.ID, p.Proxy, want)
+			if err := checkTerms(terms); err != nil {
+				t.Errorf("%s on %s: %v", terms.ID, p.Proxy, err)
 			}
 		}
 	}
+}
+
+// A registration that names no approver, or names something other than an
+// address, fails the check.
+func TestRegisteredTermsNeedAnApprover(t *testing.T) {
+	price, _ := new(big.Int).SetString("2500000", 10)
+	token := common.HexToAddress("0xb3042734b608a1B16e9e86B374A3f3e389B4cDf0")
+	salt := common.HexToHash("0x01")
+	terms := storageTerms{
+		ID:                  termsID(token, 6, salt, price).Hex(),
+		Token:               token.Hex(),
+		TokenDecimals:       6,
+		Salt:                salt.Hex(),
+		PricePerTiBPerMonth: price.String(),
+		RegisteredBy:        "registerStorageTerms",
+	}
+	for _, approver := range []string{"", "the signers", "0x0000000000000000000000000000000000000000"} {
+		terms.ApprovedBy = approver
+		if checkTerms(terms) == nil {
+			t.Errorf("approvedBy %q passed the check", approver)
+		}
+	}
+	terms.ApprovedBy = "0x55325AB46CDAB0FbDef559c810cd6bc95cBFEfFd"
+	if err := checkTerms(terms); err != nil {
+		t.Errorf("approvedBy an address: %v", err)
+	}
+}
+
+// checkTerms reports a record whose id is not the one the proxy gives it (zero
+// for the record the initializer writes, the hash of its fields for a
+// registration), or a registration that names no approving address.
+func checkTerms(terms storageTerms) error {
+	price, ok := new(big.Int).SetString(terms.PricePerTiBPerMonth, 10)
+	if !ok {
+		return fmt.Errorf("pricePerTiBPerMonth %q is not a decimal integer", terms.PricePerTiBPerMonth)
+	}
+	var want common.Hash
+	switch terms.RegisteredBy {
+	case "initializer":
+	case "registerStorageTerms":
+		want = termsID(common.HexToAddress(terms.Token), terms.TokenDecimals, common.HexToHash(terms.Salt), price)
+		if !common.IsHexAddress(terms.ApprovedBy) || common.HexToAddress(terms.ApprovedBy) == (common.Address{}) {
+			return fmt.Errorf("approvedBy %q is not the address that approved the registration", terms.ApprovedBy)
+		}
+	default:
+		return fmt.Errorf("registeredBy %q is neither initializer nor registerStorageTerms", terms.RegisteredBy)
+	}
+	if common.HexToHash(terms.ID) != want {
+		return fmt.Errorf("the proxy stores these terms under %s", want)
+	}
+	return nil
 }
 
 func readJSON(t *testing.T, path string, v any) {
