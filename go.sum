@@ -150,8 +150,8 @@ github.com/felixge/httpsnoop v1.1.0 h1:3YtUj32ZZkqZtt3sZZsClsymw/QDuVfpNhoA31zeO
 github.com/felixge/httpsnoop v1.1.0/go.mod h1:Zqxgdd+1Rkcz8euOqdr7lqgCRJztwr5hp9vDSi5UZCE=
 github.com/ferranbt/fastssz v0.1.4 h1:OCDB+dYDEQDvAgtAGnTSidK1Pe2tW3nFV40XyMkTeDY=
 github.com/ferranbt/fastssz v0.1.4/go.mod h1:Ea3+oeoRGGLGm5shYAeDgu6PGUlcvQhE2fILyD9+tGg=
-github.com/fil-forge/hilt v0.0.1-0.20261205094541-b1a562faeae0 h1:PKk+HwU2yHNY19DPeA/Uz6kwCvvgjWuxDACMeOGnVRI=
-github.com/fil-forge/hilt v0.0.1-0.20261205094541-b1a562faeae0/go.mod h1:OZkxRvtJoNddYEMPncuDUDJq35Z/McENPFS+aWuUx1Q=
+github.com/fil-forge/hilt v0.0.1-0.20261207133848-af34b7efc269 h1:6hvicTKFjEZkvNKVkVQcFsujl7nFoAMWRGq+sNrFSIw=
+github.com/fil-forge/hilt v0.0.1-0.20261207133848-af34b7efc269/go.mod h1:OZkxRvtJoNddYEMPncuDUDJq35Z/McENPFS+aWuUx1Q=
 github.com/fil-forge/libforge v0.0.0-20261205094333-308fc513522e h1:5ZaNuen2QYuW9hCYa7P3VU7n5xbHga0tYNGcWNnYgh0=
 github.com/fil-forge/libforge v0.0.0-20261205094333-308fc513522e/go.mod h1:3215A6H3hEru/LiEgU9odBIc/pH1yL5PNVNW6iVC+z8=
 github.com/fil-forge/sprue v0.0.0-20261020153451-7b9480480595 h1:1A2BB9+6YfOnvvoavbqS1Jv3hOnvXSZqyQAuBctOwKk=
