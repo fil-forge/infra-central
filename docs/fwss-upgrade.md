@@ -40,18 +40,22 @@ the ledger against josuke's schema, copied to `fwss/josuke.schema.json` from the
 pinned tag with its submodules and full history. josuke rebuilds every commit the ledger records in a worktree of that
 clone, so a shallow clone cannot serve. The script stops if the tag has moved, if the ledger names a commit upstream
 lacks, if the release pins another josuke than the schema came from, or if `forge` is another version. It prints the
-lines that move the shell into `service_contracts/` and set `JOSUKE_LEDGER`, which upstream's helper scripts read.
-josuke itself takes the ledger with `-f`:
+lines that move the shell into `service_contracts/` and set `JOSUKE_LEDGER`, which upstream's helper scripts read
+and josuke takes with `-f`:
 
 ```bash
 out=$(scripts/fwss-checkout.sh ~/src/filecoin-services-upstream) && eval "$out"
-export ETH_RPC_URL=<chain.rpc_url from the stage's tfvars>
-josuke verify -f "$JOSUKE_LEDGER"
-josuke check -f "$JOSUKE_LEDGER"
 ```
 
-`josuke deploy` and `josuke accept` write the ledger at that path, so their changes land in this repository's working
-tree and go in a pull request here. The josuke and evm CLIs come from the pinned release's `Makefile`
+`scripts/fwss-verify.sh <stage> <dir>` runs that checkout, sets `ETH_RPC_URL` to `chain.rpc_url` from the stage's
+tfvars, and runs `josuke verify` and `josuke check` against the ledger:
+
+```bash
+scripts/fwss-verify.sh staging ~/src/filecoin-services-upstream
+```
+
+`josuke deploy` and `josuke accept` write the ledger at `$JOSUKE_LEDGER`, so their changes land in this repository's
+working tree and go in a pull request here. The josuke and evm CLIs come from the pinned release's `Makefile`
 (`make install-josuke`, `make install-evm` in the checkout). Moving to a new release changes `fwss/upstream.env`, and
 `fwss/josuke.schema.json` too when the release pins another josuke.
 
