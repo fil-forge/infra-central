@@ -108,9 +108,8 @@ The rules watch staging and prod, the stages listed in `alert_stages` in
 `fc-<stage>` names, and an appliance rule matches the `<stage>-<region>`
 appliance label.
 
-The rules that read absence, "Appliance has stopped reporting", "Appliance
-OpenBao snapshot is stale" and "Appliance Postgres base backup is stale", watch
-only the live appliances listed in
+The rules that read absence, "Appliance has stopped reporting" and "Appliance
+OpenBao snapshot is stale", watch only the live appliances listed in
 `live_appliances`: every `<stage>-<region>` in the alert stages'
 `appliances`. A retired appliance and a dead one both stop reporting,
 and the list is what tells them apart. A listed appliance with no data alerts
@@ -121,9 +120,11 @@ stages in `appliance_backup_stages`, the alert stages whose platform root sets
 `scripts/check-backup-stages.sh` fail `make check` when either list disagrees
 with the platform roots. The three Postgres archive rules keep to
 `appliance_postgres_archive_appliances`, the appliances whose infra-nodes
-`platform/versions.env` turns WAL archiving on. An appliance joins it once its
+`platform/versions.env` turns WAL archiving on, and "Appliance Postgres base
+backup is stale" reads absence over that list. An appliance joins it once its
 first base backup has reported, since the base backup rule fires for a listed
-appliance without one. While the list is empty the rules are left out, and a
+appliance without one, and leaves it before archiving is turned off. While the
+list is empty their group, Forge Regions Postgres archive, is left out, and a
 validation refuses an appliance that is not in `live_appliances` or not in a
 backup stage.
 
@@ -185,9 +186,9 @@ which "Provision Lambda errors" reports.
 | Ingot catalog shipping has stalled                   | Forge Regions            | Ingot's metrics               | FIL-1596 |
 | Ingot is not reporting usage                         | Forge Regions            | Ingot's metrics               |          |
 | Appliance OpenBao snapshot is stale                  | Forge Regions            | snapshot stamp                | FIL-1745 |
-| Appliance Postgres base backup is stale              | Forge Regions            | base backup stamp             | FIL-1599 |
-| Appliance Postgres WAL archive is failing            | Forge Regions            | archiver stamp                | FIL-1599 |
-| Appliance Postgres WAL archive is switched off       | Forge Regions            | archiver stamp                | FIL-1599 |
+| Appliance Postgres base backup is stale              | Forge Regions Postgres archive | base backup stamp       | FIL-1599 |
+| Appliance Postgres WAL archive is failing            | Forge Regions Postgres archive | archiver stamp          | FIL-1599 |
+| Appliance Postgres WAL archive is switched off       | Forge Regions Postgres archive | off-switch stamp        | FIL-1599 |
 | Appliance container is not running                   | Forge Regions containers | cAdvisor, staging             | FIL-1163 |
 | OpenBao cannot unseal                                | Forge Regions outages    | OpenBao's logs, Loki          | FIL-1164 |
 | Appliance site is failing most requests              | Forge Regions outages    | Caddy                         | FIL-1164 |
@@ -229,10 +230,12 @@ no data when none of them reports anything.
 `postgres_basebackup_last_success_timestamp`, which infra-nodes' `backup-postgres.sh` stamps after
 each daily base backup, and also fires for a listed appliance that reports no stamp at all.
 "Appliance Postgres WAL archive is failing" fires when a WAL segment has waited over 15 minutes to
-be archived, from `postgres_wal_archive_oldest_pending_timestamp`, which each reconcile pass
-writes; infra-nodes' `docs/observability.md` says why it reads that and not the failure count.
-"Appliance Postgres WAL archive is switched off" fires when the node's off switch has been set for
-over 15 minutes, from `postgres_wal_archive_discarding_since_timestamp`. While it is set, Postgres
+be archived, and still has ten minutes later, so about 25 to 30 minutes after it became ready. It
+reads `postgres_wal_archive_oldest_pending_timestamp`, which each reconcile pass writes;
+infra-nodes' `docs/observability.md` says why it reads that and not the failure count.
+"Appliance Postgres WAL archive is switched off" fires as soon as the node's off switch has been
+set for over 15 minutes, so 15 to 20 minutes after it was set, from
+`postgres_wal_archive_discarding_since_timestamp`. While it is set, Postgres
 reports every segment archived and uploads none, so the other two rules stay quiet and the archive
 has a gap. All three are [FIL-1599](https://linear.app/filecoin-foundation/issue/FIL-1599)'s. Whether the backup bucket and a region's writer are set up correctly is
 checked by `scripts/check-appliance-backup-access.sh <stage> <region>`, described in

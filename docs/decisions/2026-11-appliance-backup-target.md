@@ -35,8 +35,9 @@ cluster initialised again on the same node, after it lost its control volume, st
 the segment names the earlier one used. Under a shared prefix its uploads would become the current
 versions of the earlier cluster's segments, and a restore of that cluster would read them. Each
 cluster archiving under its own identifier keeps the earlier archive whole. An archive encrypted
-to an OpenPGP public key goes under `<system identifier>-pgp-<16 hex digits>` instead, the digits
-from the key's SHA-256, so a new key starts a new archive with a base backup of its own rather than
+to an OpenPGP public key goes under `<system identifier>-pgp-<16 hex digits>` instead, the first
+16 hex digits of the SHA-256 of the armoured key followed by a newline (infra-nodes'
+`walg_archive_name`), so a new key starts a new archive with a base backup of its own rather than
 mixing segments that need different keys. The writer's grants below cover both, since a `*` in an
 IAM resource matches `/` too.
 

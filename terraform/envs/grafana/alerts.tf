@@ -45,7 +45,7 @@ variable "appliance_backup_stages" {
 }
 
 variable "appliance_postgres_archive_appliances" {
-  description = "The live appliances whose Postgres archives its WAL, as <stage>-<region> appliance labels: those whose infra-nodes platform/versions.env sets POSTGRES_ARCHIVE_MODE=on. Each is expected to report a base backup stamp, and the WAL archive rules watch its archiver. Add an appliance once archiving is on and its first base backup has reported, since the base backup rule fires for a listed appliance without one; remove it in the change that turns archiving off. Empty leaves the three Postgres archive rules out."
+  description = "The live appliances whose Postgres archives its WAL, as <stage>-<region> appliance labels: those whose infra-nodes platform/versions.env sets POSTGRES_ARCHIVE_MODE=on. Each is expected to report a base backup stamp, and the WAL archive rules watch its archiver. Add an appliance once archiving is on and its first base backup has reported, since the base backup rule fires for a listed appliance without one; remove it before archiving is turned off. Empty leaves out the Postgres archive rule group."
   type        = list(string)
   default     = []
 
@@ -115,8 +115,8 @@ locals {
   # The appliances that archive Postgres's WAL, which the Postgres archive rules
   # watch. A list of its own rather than backup_appliances: the archive is
   # turned on per appliance, after its base backups can run, and an appliance
-  # with archiving off reports none of the series. Empty leaves the rules out,
-  # for the reason backup_appliances gives.
+  # with archiving off reports none of the series. Empty leaves their group
+  # out, for the reason backup_appliances gives.
   postgres_archive_appliance_matcher = "appliance=~\"(${join("|", var.appliance_postgres_archive_appliances)})\", service_name=~\"appliance-.*-host\""
 
   # The load balancer publishes each metric three times: once per availability
@@ -5010,16 +5010,28 @@ resource "grafana_rule_group" "appliance" {
       })
     }
   }
+}
 
-  # The three Postgres archive rules watch the appliances in
-  # appliance_postgres_archive_appliances and are left out while it is empty.
-  # An appliance archives once its infra-nodes platform/versions.env turns
-  # archiving on, which takes a Postgres restart behind each Piri's proving
-  # gate, and joins the list once its first base backup has reported; before
-  # that the base backup rule would fire for it. infra-nodes
-  # docs/observability.md lists the
-  # series, and its RUNBOOK has an entry for each rule under "When something
-  # is wrong".
+# The Postgres WAL archive, on the appliances in
+# appliance_postgres_archive_appliances. An appliance archives once its
+# infra-nodes platform/versions.env turns archiving on, which takes a Postgres
+# restart behind each Piri's proving gate, and joins the list once its first
+# base backup has reported; before that the base backup rule would fire for it.
+# infra-nodes docs/observability.md lists the series, and its RUNBOOK has an
+# entry for each rule under "When something is wrong".
+#
+# A group of its own, created only while the list names an appliance, for the
+# reason backup_appliances gives: the base backup rule alerts on no data, and
+# an empty alternation matches nothing. In the appliance group the rules would
+# come and go at its end, and the provider keeps a rule's uid by its position,
+# so a rule added after them while the list was empty would be handed one of
+# their uids when they appeared. At 300s, as the appliance group.
+resource "grafana_rule_group" "appliance_postgres_archive" {
+  count = length(var.appliance_postgres_archive_appliances) > 0 ? 1 : 0
+
+  name             = "Forge Regions Postgres archive"
+  folder_uid       = grafana_folder.alerts.uid
+  interval_seconds = 300
 
   # An archiving appliance's last Postgres base backup is over 26 hours old. Same
   # shape as "Appliance OpenBao snapshot is stale", on the stamp infra-nodes
@@ -5036,88 +5048,81 @@ resource "grafana_rule_group" "appliance" {
   #
   # A warning, for the reason the snapshot rule gives: the node keeps serving,
   # and what is at risk is a restore if it is lost.
-  #
-  # Appended after the group's last rule, so that adding it moved no other
-  # rule's uid.
-  dynamic "rule" {
-    for_each = length(var.appliance_postgres_archive_appliances) > 0 ? [1] : []
+  rule {
+    name           = "Appliance Postgres base backup is stale"
+    condition      = "B"
+    for            = "10m"
+    no_data_state  = "Alerting"
+    exec_err_state = "Error"
 
-    content {
-      name           = "Appliance Postgres base backup is stale"
-      condition      = "B"
-      for            = "10m"
-      no_data_state  = "Alerting"
-      exec_err_state = "Error"
+    annotations = {
+      summary     = "{{ $labels.region }} ({{ $labels.node }}) has not uploaded a Postgres base backup for over 26 hours"
+      description = "The appliance's last Postgres base backup in the backup bucket is over 26 hours old, so its daily run failed or the timer stopped. The WAL archive restores only on top of a base backup. An age of centuries means the appliance reconciles but reports no base backup stamp: its first base backup has not succeeded, which each reconcile pass retries; `journalctl -u filone-postgres-backup.service` on the host says why each attempt failed, and an empty journal means the timer is disabled. With no data at all, no appliance in appliance_postgres_archive_appliances is reporting. Otherwise the same journal says why the last daily run failed."
+      runbook_url = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#when-something-is-wrong"
+    }
 
-      annotations = {
-        summary     = "{{ $labels.region }} ({{ $labels.node }}) has not uploaded a Postgres base backup for over 26 hours"
-        description = "The appliance's last Postgres base backup in the backup bucket is over 26 hours old, so its daily run failed or the timer stopped. The WAL archive restores only on top of a base backup. An age of centuries means the appliance reconciles but reports no base backup stamp: its first base backup has not succeeded, which each reconcile pass retries; `journalctl -u filone-postgres-backup.service` on the host says why each attempt failed, and an empty journal means the timer is disabled. With no data at all, no appliance in appliance_postgres_archive_appliances is reporting. Otherwise the same journal says why the last daily run failed."
-        runbook_url = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#when-something-is-wrong"
+    labels = {
+      team_name = "forge"
+      component = "appliance"
+      stage     = local.appliance_stage_label
+      severity  = "warning"
+    }
+
+    notification_settings {
+      policy = local.forge_policy
+    }
+
+    data {
+      ref_id         = "A"
+      datasource_uid = var.prometheus_datasource_uid
+
+      relative_time_range {
+        from = 600
+        to   = 0
       }
 
-      labels = {
-        team_name = "forge"
-        component = "appliance"
-        stage     = local.appliance_stage_label
-        severity  = "warning"
+      model = jsonencode(merge(local.query_defaults, {
+        refId        = "A"
+        instant      = true
+        range        = false
+        legendFormat = "{{appliance}}"
+        expr         = <<-PROMQL
+            max by (node, region, appliance) (
+              time() - postgres_basebackup_last_success_timestamp{${local.postgres_archive_appliance_matcher}}
+            )
+            or
+            max by (node, region, appliance) (
+              deploy_last_success_timestamp{project="reconcile", ${local.postgres_archive_appliance_matcher}}
+            ) * 0 + 1e10
+          PROMQL
+      }))
+    }
+
+    data {
+      ref_id         = "B"
+      query_type     = "expression"
+      datasource_uid = "__expr__"
+
+      relative_time_range {
+        from = 0
+        to   = 0
       }
 
-      notification_settings {
-        policy = local.forge_policy
-      }
-
-      data {
-        ref_id         = "A"
-        datasource_uid = var.prometheus_datasource_uid
-
-        relative_time_range {
-          from = 600
-          to   = 0
-        }
-
-        model = jsonencode(merge(local.query_defaults, {
-          refId        = "A"
-          instant      = true
-          range        = false
-          legendFormat = "{{appliance}}"
-          expr         = <<-PROMQL
-              max by (node, region, appliance) (
-                time() - postgres_basebackup_last_success_timestamp{${local.postgres_archive_appliance_matcher}}
-              )
-              or
-              max by (node, region, appliance) (
-                deploy_last_success_timestamp{project="reconcile", ${local.postgres_archive_appliance_matcher}}
-              ) * 0 + 1e10
-            PROMQL
-        }))
-      }
-
-      data {
-        ref_id         = "B"
-        query_type     = "expression"
-        datasource_uid = "__expr__"
-
-        relative_time_range {
-          from = 0
-          to   = 0
-        }
-
-        model = jsonencode({
-          refId         = "B"
-          type          = "threshold"
-          expression    = "A"
-          datasource    = { type = "__expr__", uid = "__expr__" }
-          intervalMs    = 1000
-          maxDataPoints = 43200
-          conditions = [{
-            type      = "query"
-            operator  = { type = "and" }
-            query     = { params = ["B"] }
-            reducer   = { type = "last", params = [] }
-            evaluator = { type = "gt", params = [93600] }
-          }]
-        })
-      }
+      model = jsonencode({
+        refId         = "B"
+        type          = "threshold"
+        expression    = "A"
+        datasource    = { type = "__expr__", uid = "__expr__" }
+        intervalMs    = 1000
+        maxDataPoints = 43200
+        conditions = [{
+          type      = "query"
+          operator  = { type = "and" }
+          query     = { params = ["B"] }
+          reducer   = { type = "last", params = [] }
+          evaluator = { type = "gt", params = [93600] }
+        }]
+      })
     }
   }
 
@@ -5141,81 +5146,77 @@ resource "grafana_rule_group" "appliance" {
   # backup rule above is the one that notices an appliance reporting nothing.
   #
   # A warning: the node keeps serving.
-  dynamic "rule" {
-    for_each = length(var.appliance_postgres_archive_appliances) > 0 ? [1] : []
+  rule {
+    name           = "Appliance Postgres WAL archive is failing"
+    condition      = "B"
+    for            = "10m"
+    no_data_state  = "OK"
+    exec_err_state = "Error"
 
-    content {
-      name           = "Appliance Postgres WAL archive is failing"
-      condition      = "B"
-      for            = "10m"
-      no_data_state  = "OK"
-      exec_err_state = "Error"
+    annotations = {
+      summary     = "{{ $labels.region }} ({{ $labels.node }}) has had a Postgres WAL segment waiting {{ humanizeDuration $values.A.Value }} to be archived"
+      description = "WAL-G has not uploaded the appliance's oldest waiting WAL segment to the backup bucket. Postgres keeps every segment and retries, so nothing is lost yet, but pg_wal grows on the control volume until archiving works, and a restore would stop at the last segment that made it. `docker logs filone-platform-postgres-1` has the error from WAL-G or filone-wal-push for each attempt."
+      runbook_url = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#when-something-is-wrong"
+    }
 
-      annotations = {
-        summary     = "{{ $labels.region }} ({{ $labels.node }}) has had a Postgres WAL segment waiting {{ humanizeDuration $values.A.Value }} to be archived"
-        description = "WAL-G has not uploaded the appliance's oldest waiting WAL segment to the backup bucket. Postgres keeps every segment and retries, so nothing is lost yet, but pg_wal grows on the control volume until archiving works, and a restore would stop at the last segment that made it. `docker logs filone-platform-postgres-1` has the error from WAL-G or filone-wal-push for each attempt."
-        runbook_url = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#when-something-is-wrong"
+    labels = {
+      team_name = "forge"
+      component = "appliance"
+      stage     = local.appliance_stage_label
+      severity  = "warning"
+    }
+
+    notification_settings {
+      policy = local.forge_policy
+    }
+
+    data {
+      ref_id         = "A"
+      datasource_uid = var.prometheus_datasource_uid
+
+      relative_time_range {
+        from = 600
+        to   = 0
       }
 
-      labels = {
-        team_name = "forge"
-        component = "appliance"
-        stage     = local.appliance_stage_label
-        severity  = "warning"
+      model = jsonencode(merge(local.query_defaults, {
+        refId        = "A"
+        instant      = true
+        range        = false
+        legendFormat = "{{appliance}}"
+        expr         = <<-PROMQL
+            max by (node, region, appliance) (
+              time() - postgres_wal_archive_oldest_pending_timestamp{${local.postgres_archive_appliance_matcher}}
+            )
+          PROMQL
+      }))
+    }
+
+    data {
+      ref_id         = "B"
+      query_type     = "expression"
+      datasource_uid = "__expr__"
+
+      relative_time_range {
+        from = 0
+        to   = 0
       }
 
-      notification_settings {
-        policy = local.forge_policy
-      }
-
-      data {
-        ref_id         = "A"
-        datasource_uid = var.prometheus_datasource_uid
-
-        relative_time_range {
-          from = 600
-          to   = 0
-        }
-
-        model = jsonencode(merge(local.query_defaults, {
-          refId        = "A"
-          instant      = true
-          range        = false
-          legendFormat = "{{appliance}}"
-          expr         = <<-PROMQL
-              max by (node, region, appliance) (
-                time() - postgres_wal_archive_oldest_pending_timestamp{${local.postgres_archive_appliance_matcher}}
-              )
-            PROMQL
-        }))
-      }
-
-      data {
-        ref_id         = "B"
-        query_type     = "expression"
-        datasource_uid = "__expr__"
-
-        relative_time_range {
-          from = 0
-          to   = 0
-        }
-
-        model = jsonencode({
-          refId         = "B"
-          type          = "threshold"
-          expression    = "A"
-          datasource    = { type = "__expr__", uid = "__expr__" }
-          intervalMs    = 1000
-          maxDataPoints = 43200
-          conditions = [{
-            type      = "query"
-            operator  = { type = "and" }
-            query     = { params = ["B"] }
-            reducer   = { type = "last", params = [] }
-            evaluator = { type = "gt", params = [900] }
-          }]
-        })
-      }
+      model = jsonencode({
+        refId         = "B"
+        type          = "threshold"
+        expression    = "A"
+        datasource    = { type = "__expr__", uid = "__expr__" }
+        intervalMs    = 1000
+        maxDataPoints = 43200
+        conditions = [{
+          type      = "query"
+          operator  = { type = "and" }
+          query     = { params = ["B"] }
+          reducer   = { type = "last", params = [] }
+          evaluator = { type = "gt", params = [900] }
+        }]
+      })
     }
   }
 
@@ -5226,8 +5227,9 @@ resource "grafana_rule_group" "appliance" {
   # archive fails faster than it can be fixed and pg_wal would fill the control
   # volume first. From then on the archive has a gap that no restore can
   # cross, and every other archive series looks healthy, so this rule is the
-  # only sign. It keeps firing until the switch is cleared, as a reminder; a
-  # reboot clears it too.
+  # only sign. It keeps firing until the switch is cleared, as a reminder. A
+  # reboot clears the switch too, and the series goes with the first
+  # reconcile pass that finds Postgres running again.
   #
   # The series is the time the switch was set, written by every reconcile pass
   # while it is set and absent otherwise, so no_data_state is OK and the age
@@ -5236,81 +5238,77 @@ resource "grafana_rule_group" "appliance" {
   # cannot flap, and waiting longer would add nothing.
   #
   # A warning: the node keeps serving.
-  dynamic "rule" {
-    for_each = length(var.appliance_postgres_archive_appliances) > 0 ? [1] : []
+  rule {
+    name           = "Appliance Postgres WAL archive is switched off"
+    condition      = "B"
+    for            = "0s"
+    no_data_state  = "OK"
+    exec_err_state = "Error"
 
-    content {
-      name           = "Appliance Postgres WAL archive is switched off"
-      condition      = "B"
-      for            = "0s"
-      no_data_state  = "OK"
-      exec_err_state = "Error"
+    annotations = {
+      summary     = "{{ $labels.region }} ({{ $labels.node }}) has discarded its Postgres WAL instead of archiving it for {{ humanizeDuration $values.A.Value }}"
+      description = "The appliance's WAL archive off switch, /run/fil-one/walg/discard-wal on the host, is set: Postgres reports every WAL segment archived and nothing reaches the backup bucket, so the archive has a gap that no restore can cross. Find out why it was set and fix that, then remove the file and take a base backup with `scripts/host/backup-postgres.sh`, since restores after the gap start from one."
+      runbook_url = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#when-something-is-wrong"
+    }
 
-      annotations = {
-        summary     = "{{ $labels.region }} ({{ $labels.node }}) has discarded its Postgres WAL instead of archiving it for {{ humanizeDuration $values.A.Value }}"
-        description = "The appliance's WAL archive off switch, /run/fil-one/walg/discard-wal on the host, is set: Postgres reports every WAL segment archived and nothing reaches the backup bucket, so the archive has a gap that no restore can cross. Find out why it was set and fix that, then remove the file and take a base backup with `scripts/host/backup-postgres.sh`, since restores after the gap start from one."
-        runbook_url = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#when-something-is-wrong"
+    labels = {
+      team_name = "forge"
+      component = "appliance"
+      stage     = local.appliance_stage_label
+      severity  = "warning"
+    }
+
+    notification_settings {
+      policy = local.forge_policy
+    }
+
+    data {
+      ref_id         = "A"
+      datasource_uid = var.prometheus_datasource_uid
+
+      relative_time_range {
+        from = 600
+        to   = 0
       }
 
-      labels = {
-        team_name = "forge"
-        component = "appliance"
-        stage     = local.appliance_stage_label
-        severity  = "warning"
+      model = jsonencode(merge(local.query_defaults, {
+        refId        = "A"
+        instant      = true
+        range        = false
+        legendFormat = "{{appliance}}"
+        expr         = <<-PROMQL
+            max by (node, region, appliance) (
+              time() - postgres_wal_archive_discarding_since_timestamp{${local.postgres_archive_appliance_matcher}}
+            )
+          PROMQL
+      }))
+    }
+
+    data {
+      ref_id         = "B"
+      query_type     = "expression"
+      datasource_uid = "__expr__"
+
+      relative_time_range {
+        from = 0
+        to   = 0
       }
 
-      notification_settings {
-        policy = local.forge_policy
-      }
-
-      data {
-        ref_id         = "A"
-        datasource_uid = var.prometheus_datasource_uid
-
-        relative_time_range {
-          from = 600
-          to   = 0
-        }
-
-        model = jsonencode(merge(local.query_defaults, {
-          refId        = "A"
-          instant      = true
-          range        = false
-          legendFormat = "{{appliance}}"
-          expr         = <<-PROMQL
-              max by (node, region, appliance) (
-                time() - postgres_wal_archive_discarding_since_timestamp{${local.postgres_archive_appliance_matcher}}
-              )
-            PROMQL
-        }))
-      }
-
-      data {
-        ref_id         = "B"
-        query_type     = "expression"
-        datasource_uid = "__expr__"
-
-        relative_time_range {
-          from = 0
-          to   = 0
-        }
-
-        model = jsonencode({
-          refId         = "B"
-          type          = "threshold"
-          expression    = "A"
-          datasource    = { type = "__expr__", uid = "__expr__" }
-          intervalMs    = 1000
-          maxDataPoints = 43200
-          conditions = [{
-            type      = "query"
-            operator  = { type = "and" }
-            query     = { params = ["B"] }
-            reducer   = { type = "last", params = [] }
-            evaluator = { type = "gt", params = [900] }
-          }]
-        })
-      }
+      model = jsonencode({
+        refId         = "B"
+        type          = "threshold"
+        expression    = "A"
+        datasource    = { type = "__expr__", uid = "__expr__" }
+        intervalMs    = 1000
+        maxDataPoints = 43200
+        conditions = [{
+          type      = "query"
+          operator  = { type = "and" }
+          query     = { params = ["B"] }
+          reducer   = { type = "last", params = [] }
+          evaluator = { type = "gt", params = [900] }
+        }]
+      })
     }
   }
 }

@@ -62,7 +62,7 @@ appliance_backup_stages = ["staging", "prod"]
 
 # The live appliances whose Postgres archives its WAL: those whose infra-nodes
 # platform/versions.env sets POSTGRES_ARCHIVE_MODE=on. None does yet, so the
-# three Postgres archive rules are left out. Add an appliance once its archiving
+# Postgres archive rule group is left out. Add an appliance once its archiving
 # is on and its first base backup has reported
 # (postgres_basebackup_last_success_timestamp), since the base backup rule fires
 # for a listed appliance without one. prod-us-east-2 is the first; infra-nodes'
