@@ -1,10 +1,8 @@
 # Finding a stage's logs and metrics in Grafana
 
 Every Forge Central stage the deploy workflow applies ships its CloudWatch logs and its AWS
-service metrics to the Filecoin Foundation Grafana Cloud stack. A personal sandbox stage applied
-with `enable_log_forwarding = false` ships no logs, and its metrics arrive only because the
-account's metric stream cannot tell stages apart. This page says what arrives, under which labels, and the queries
-that find it. How the pipeline is built and why it is shaped that way is in [the telemetry
+service metrics to the Filecoin Foundation Grafana Cloud stack. This page says what arrives, under
+which labels, and the queries that find it. How the pipeline is built and why it is shaped that way is in [the telemetry
 decision](decisions/2026-09-grafana-telemetry.md).
 
 ## What ships
@@ -14,9 +12,9 @@ about a minute of being written. The CloudWatch groups stay as they are, thirty 
 `scripts/tail-logs.sh` and the deploy workflow's diagnose jobs.
 
 **Metrics.** Everything AWS publishes for the stage's ECS services, load balancer, RDS instance,
-NAT gateway and the telemetry Firehoses themselves. The provision Lambda's and the DynamoDB tables'
-metrics arrive too, through the metric stream
-[fil-one/infra](https://github.com/fil-one/fil-one/tree/main/infra) runs in the same account.
+NAT gateway and the telemetry Firehoses themselves. The provision Lambda's metrics arrive too,
+through the metric stream [fil-one/infra](https://github.com/fil-one/fil-one/tree/main/infra) runs
+in the same account.
 
 **Not shipped.** Application metrics, since not all services expose a `/metrics` endpoint yet;
 traces; VPC flow logs; ALB access logs. The last two stay in CloudWatch and S3 respectively. Follow-up work:
@@ -114,7 +112,7 @@ The rules that read absence, "Appliance has stopped reporting", "Appliance
 OpenBao snapshot is stale" and "Appliance Postgres base backup is stale", watch
 only the live appliances listed in
 `live_appliances`: every `<stage>-<region>` in the alert stages'
-`appliance_regions`. A retired appliance and a dead one both stop reporting,
+`appliances`. A retired appliance and a dead one both stop reporting,
 and the list is what tells them apart. A listed appliance with no data alerts
 until it reports or leaves the list, including a new region whose node is not
 up yet. The two backup rules further keep to the
@@ -131,6 +129,12 @@ healthy hosts. It fires about ten minutes after the last sample. A service or
 stage removed or renamed on purpose alerts until a day has passed, so silence it
 on `stage` and `service` for that long.
 
+The delegator's Postgres store needs no rule of its own. A delegator that cannot
+reach or migrate its database exits at startup and never passes its health
+check, which "Service has no healthy hosts" reports, and a failed query returns
+a 5xx. An onboard run that cannot write the allow list fails its invocation,
+which "Provision Lambda errors" reports.
+
 | Rule                                                 | Group                    | Source                        | Ticket   |
 | ---------------------------------------------------- | ------------------------ | ----------------------------- | -------- |
 | Service has no healthy hosts                         | Forge Central            | ALB, CloudWatch               | FIL-1151 |
@@ -139,6 +143,10 @@ on `stage` and `service` for that long.
 | Provision Lambda errors                              | Forge Central            | Lambda, CloudWatch            | FIL-1151 |
 | Pandora VPN tunnel down                              | Forge Central            | VPN, CloudWatch, prod account | FIL-1436 |
 | Pandora VPN both tunnels down                        | Forge Central            | VPN, CloudWatch, prod account | FIL-1436 |
+| Prod KMS key changed                                 | Forge Central            | CloudTrail, Loki              | FIL-1445 |
+| Prod KMS key change denied                           | Forge Central            | CloudTrail, Loki              | FIL-1445 |
+| Prod KMS key admin role used or changed              | Forge Central            | CloudTrail, Loki              | FIL-1445 |
+| Hilt grant renewal is failing                        | Forge Central            | Hilt's logs, Loki             | —        |
 | Service response time is high                        | Forge Central latency    | ALB, CloudWatch               | FIL-1213 |
 | Appliance has stopped reporting                      | Forge Regions            | deploy stamp                  | FIL-1163 |
 | Appliance has stopped reconciling                    | Forge Regions            | deploy stamp                  | FIL-1163 |
@@ -146,12 +154,20 @@ on `stage` and `service` for that long.
 | Ingot volume free space below 10%                    | Forge Regions            | node exporter                 | FIL-1616 |
 | Piri's chain head is stale                           | Forge Regions            | Piri's metrics                | FIL-1383 |
 | Piri is reporting but has no chain head              | Forge Regions            | Piri's metrics                | FIL-1383 |
+| Piri's chain RPC is rejecting its credentials        | Forge Regions            | Piri's metrics                | FIL-1553 |
+| Piri cannot connect to its chain RPC                 | Forge Regions            | Piri's logs, Loki             | FIL-1553 |
+| Piri cannot reach its chain RPC                      | Forge Regions            | Piri's metrics                | FIL-1553 |
+| Piri's chain RPC is rate limiting it                 | Forge Regions            | Piri's metrics                | FIL-1553 |
+| Piri's chain RPC WebSocket keeps dropping            | Forge Regions            | Piri's metrics                | FIL-1553 |
 | Piri's proving period has not advanced               | Forge Regions            | Piri's metrics                | FIL-1383 |
 | Piri proving is failing                              | Forge Regions            | Piri's metrics                | FIL-1383 |
 | Piri proof set is unrecoverable                      | Forge Regions            | Piri's metrics                | FIL-1383 |
 | Piri's Prove task has not run in 1.5 proving periods | Forge Regions            | Piri's metrics                | FIL-1383 |
 | Piri CommP claims have stalled                       | Forge Regions            | Piri's metrics                |          |
 | Piri is not adding aggregates on chain               | Forge Regions            | Piri's metrics                | FIL-1578 |
+| Appliance ZFS pool is not online                     | Forge Regions            | node exporter                 |          |
+| Appliance ZFS pool has data errors                   | Forge Regions            | node textfile report          |          |
+| Appliance ZFS pool health is not reporting           | Forge Regions            | node exporter, textfile       |          |
 | Piri Postgres pool is saturated                      | Forge Regions            | Piri's metrics                | FIL-1281 |
 | Piri's deletion drain is stuck                       | Forge Regions            | Piri's metrics                | FIL-1222 |
 | Piri proof cache builds have stalled                 | Forge Regions            | Piri's metrics                | FIL-1449 |
@@ -161,6 +177,7 @@ on `stage` and `service` for that long.
 | Ingot multipart acceptance is stuck                  | Forge Regions            | Ingot's metrics               | —        |
 | Ingot is not receiving revocations                   | Forge Regions            | Hilt's and Ingot's logs, Loki | FIL-1646 |
 | Ingot catalog shipping has stalled                   | Forge Regions            | Ingot's metrics               | FIL-1596 |
+| Ingot is not reporting usage                         | Forge Regions            | Ingot's metrics               |          |
 | Appliance OpenBao snapshot is stale                  | Forge Regions            | snapshot stamp                | FIL-1745 |
 | Appliance Postgres base backup is stale              | Forge Regions            | base backup stamp             | FIL-1599 |
 | Appliance Postgres WAL archive is failing            | Forge Regions            | archiver stamp                | FIL-1599 |
@@ -177,7 +194,18 @@ on `stage` and `service` for that long.
 | Appliance container memory high                      | Forge capacity           | cAdvisor, staging             | FIL-1214 |
 | Appliance container CPU high                         | Forge capacity           | cAdvisor, staging             | FIL-1214 |
 | Appliance host memory low                            | Forge capacity           | node exporter                 | FIL-1214 |
+| Appliance ZFS cache squeezed by other memory use     | Forge capacity           | node exporter                 | sc-1280  |
 | Appliance host CPU high                              | Forge capacity           | node exporter                 | FIL-1214 |
+
+"Appliance host memory low" and the forge-regions "Memory used" panels count the ZFS ARC above its
+minimum (`node_zfs_arc_size - node_zfs_arc_c_min`) as available memory, because ZFS shrinks the
+ARC under pressure while `MemAvailable` counts all of it as used. A host that does not export the
+ARC series falls back to `MemAvailable` alone.
+
+"Appliance ZFS cache squeezed by other memory use" is a warning for the case that rule no longer
+sees: free memory plus the ARC has stayed below the ARC's cap (`node_zfs_arc_c_max`) for an hour,
+so processes and the kernel use more than the budget the cap was sized on. A host without the ARC
+series returns nothing, so the rule never fires there.
 
 "Piri's Prove task has not run in 1.5 proving periods" stays paused until Piri's Curio dependency
 parses `PiecesAddedV2` events (FIL-1222). Until then every Prove run fails with "no subpiece found".
@@ -200,6 +228,18 @@ writes; infra-nodes' `docs/observability.md` says why it reads that and not the 
 Both are [FIL-1599](https://linear.app/filecoin-foundation/issue/FIL-1599)'s. Whether the backup bucket and a region's writer are set up correctly is
 checked by `scripts/check-appliance-backup-access.sh <stage> <region>`, described in
 [appliance-onboarding.md](appliance-onboarding.md#what-the-node-does-with-the-backup-key).
+
+"Prod KMS key changed" and "Prod KMS key change denied" read CloudTrail's record of a guarded call
+on the prod Aurora or OpenBao seal key or a DR replica: disabling a key, scheduling its deletion,
+changing its policy, deleting or moving its alias, or moving its primary region. "Prod KMS key admin
+role used or changed" reads an assumption of the key admin role, or a change to its trust or
+permissions. The guard and the role are in [region-loss.md](region-loss.md#the-guard). EventBridge
+rules in the prod bootstrap root match the calls in us-east-2, the DR region and, for IAM,
+us-east-1, and write them to `/forge-central/prod/kms-key-changes`, one line per event:
+
+```logql
+{aws_log_group="/forge-central/prod/kms-key-changes"} | json
+```
 
 ## Adding an alert or panel
 
@@ -237,23 +277,23 @@ live here.
 One service:
 
 ```logql
-{aws_log_group="/forge-central/dev/hilt"}
+{aws_log_group="/forge-central/staging/hilt"}
 ```
 
 Everything a stage writes, services and OpenBao and the Lambda together:
 
 ```logql
-{service_name="forge-central-dev"}
+{service_name="forge-central-staging"}
 ```
 
 Only errors, across the stage:
 
 ```logql
-{service_name="forge-central-dev"} | json | level=~"(?i)error|fatal"
+{service_name="forge-central-staging"} | json | level=~"(?i)error|fatal"
 ```
 
-Everything Forge Central ships from the non-prod account, across stages (the constants module
-lists both account ids):
+Everything Forge Central ships from the non-prod account (the constants module lists both account
+ids):
 
 ```logql
 {account_id="654654381893", aws_log_group=~"/forge-central/.*"}
@@ -262,7 +302,7 @@ lists both account ids):
 The provision Lambda, which uses the AWS-defined log group format:
 
 ```logql
-{aws_log_group="/aws/lambda/fc-dev-provision"}
+{aws_log_group="/aws/lambda/fc-staging-provision"}
 ```
 
 A key the seed phase could not replicate to the DR region, or whose replica did not reach InSync
@@ -280,32 +320,141 @@ grant added in the same apply takes a few seconds to propagate; each retry logs 
 Nothing checks between applies, so a replica removed by hand is noticed only on the next seed or
 vault run. The README's "Backup replicas of the keys" section has the command to check one.
 
+From OpenBao 2.7 each central OpenBao task downloads the awskms seal plugin from ghcr.io as it
+starts, and a task that cannot download it exits before it unseals. ECS keeps the running tasks
+until their replacements pass health checks, so a failed deployment leaves OpenBao serving on the
+old tasks. The apps apply's wait for every service in the cluster to reach steady state then times
+out, and `notify-failure` reports the failed job in Slack. The task log names the cause:
+
+```logql
+{aws_log_group=~"/forge-central/.+/openbao"} |= "Error downloading plugins"
+```
+
 OpenBao's audit log, one JSON entry per request and one per response, in the same group as its
 server log. Secret values and tokens are HMACed; paths, operations and the caller's address are
 not. The log driver drops entries rather than block OpenBao when CloudWatch falls behind:
 
 ```logql
-{aws_log_group="/forge-central/dev/openbao"} | json | type=~"request|response"
+{aws_log_group="/forge-central/staging/openbao"} | json | type=~"request|response"
 ```
 
 Hilt's AppRole logins:
 
 ```logql
-{aws_log_group="/forge-central/dev/openbao"} | json | type="response" | request_path="auth/approle/login"
+{aws_log_group="/forge-central/staging/openbao"} | json | type="response" | request_path="auth/approle/login"
 ```
+
+### Who invoked the provision Lambda
+
+Each account runs a trail, `forge-central-provision-invocations`, that records every `Invoke` of
+its provision functions and nothing else. EventBridge copies each stage's invocations to
+`/forge-central/<stage>/provision-invocations`, kept 30 days, and the trail's bucket,
+`forge-central-cloudtrail-<account>-us-east-2`, keeps them a year. The organization trail both
+accounts sit under records management events only, so this trail is the only record of who invoked
+the function.
+
+The Lambda request ID ties the three logs together. CloudTrail records it as the invocation's
+`requestID`, the function tags every line it writes with it as `request_id`, and it sends it to
+OpenBao as the `X-Correlation-Id` header, which OpenBao's audit log records. AWS does not document
+that CloudTrail's `requestID` is the ID the function sees; [the staging
+check](#checking-the-invocation-trail-on-staging) confirms it. If it ever differs, match the
+CloudTrail event to the function's `START RequestId:` line by function and time.
+
+To find who stored or replaced a region's appliance root credentials, start from OpenBao's audit
+log and read the invocation's ID from the header. A plain `| json` skips arrays, and OpenBao records
+each header as an array, so the query names the field:
+
+```logql
+{aws_log_group="/forge-central/prod/openbao"} | json type, request_path="request.path", correlation_id="request.headers[\"x-correlation-id\"][0]" | type="response" | request_path="forge-central/appliance-root/data/<region>"
+```
+
+The function's lines for that invocation, starting with its phase and region:
+
+```logql
+{aws_log_group="/aws/lambda/fc-prod-provision"} | json | request_id="<correlation_id>"
+```
+
+The line that reports the write also carries `openbao_request_id`, OpenBao's own ID for it. In the
+audit log, `| json` names that ID `request_id`, so the same name means different IDs in the two
+groups.
+
+The invocation, and who made it:
+
+```logql
+{aws_log_group="/forge-central/prod/provision-invocations"} | json | detail_requestID="<correlation_id>"
+```
+
+`detail_userIdentity_arn` names the caller. CI's apply role shows as
+`assumed-role/forge-central-ci-apply/gha-apply-prod-<run_id>` (`gha-apply-staging-<run_id>` on
+staging), and the run id finds the workflow run. An operator shows as their SSO role session.
+`detail_sourceIPAddress` and `detail_userAgent` say where the call came from.
+
+### Checking the invocation trail on staging
+
+Run this once the non-prod regional bootstrap root is applied and staging runs a provision image
+that tags its log lines. It uses no credentials and writes no secret. First, invoke staging's
+function with a phase it does not have, which fails before it touches anything:
+
+```bash
+aws lambda invoke --region us-east-2 --function-name fc-staging-provision \
+  --cli-binary-format raw-in-base64-out --payload '{"phase":"noop"}' \
+  --log-type Tail --query LogResult --output text /dev/null | base64 -d
+```
+
+The output starts with `START RequestId: <id>`, and the JSON line after it carries
+`"request_id":"<id>"`. A line without it means staging runs an older image. A few minutes later the
+invocation is in Grafana:
+
+```logql
+{aws_log_group="/forge-central/staging/provision-invocations"} | json | detail_requestID="<id>"
+```
+
+Expect one event, with your session in `detail_userIdentity_arn`. No event means the trail or the
+rule is not delivering: `aws cloudtrail get-trail-status --name forge-central-provision-invocations`
+reports whether the trail is logging, and the rule's `FailedInvocations` metric in `AWS/Events`
+whether EventBridge failed to write to the group. An event with a different `requestID` means the
+two IDs differ: the lookup above then falls back to function and time, and this page should say so.
+The event must not carry the payload; this returns nothing when it does not:
+
+```logql
+{aws_log_group="/forge-central/staging/provision-invocations"} |= "noop"
+```
+
+Then check that OpenBao records the header, with the plan-only call of the root-credentials phase.
+It reads OpenBao and stores nothing, though it creates the phase's mount if it is missing and
+registers the header for auditing:
+
+```bash
+aws lambda invoke --region us-east-2 --function-name fc-staging-provision \
+  --cli-binary-format raw-in-base64-out --payload '{"phase":"appliance-root-store","region":"eu-central-3"}' \
+  --log-type Tail --query LogResult --output text /dev/null | base64 -d
+```
+
+```logql
+{aws_log_group="/forge-central/staging/openbao"} | json type, request_path="request.path", correlation_id="request.headers[\"x-correlation-id\"][0]" | type="response" | correlation_id="<id>"
+```
+
+Expect entries for `forge-central/appliance-root/metadata/eu-central-3`. None means OpenBao is not
+auditing the header: the invocation's log says whether registering it failed. Do not store
+credentials on staging to test the `data/` path, because that adds a version over the region's real
+copy.
+
+Last, after the next staging apply re-runs the vault phase, its invocation shows in the same group
+with a `gha-apply-staging-<run_id>` session. That confirms the trail's selector matches the calls
+CI makes, which name the function's `$LATEST` version, before prod relies on the same selector.
 
 ### Log labels
 
-| Label            | Example                   | Set by                                                                  |
-| ---------------- | ------------------------- | ----------------------------------------------------------------------- |
-| `aws_log_group`  | `/forge-central/dev/hilt` | Grafana, from the CloudWatch envelope. The one that names a service.    |
-| `service_name`   | `forge-central-dev`       | Loki, derived from `service`. One value per stage.                      |
-| `service`        | `forge-central-dev`       | The stage's Firehose.                                                   |
-| `environment`    | `dev`                     | The stage's Firehose.                                                   |
-| `account_id`     | `654654381893`            | Grafana, from the envelope.                                             |
-| `origin`, `job`  | `cloudwatch`, `cloud/aws` | Grafana. Every Firehose-delivered line carries both.                    |
-| `detected_level` | `info`                    | Loki, parsed from the line.                                             |
-| `aws_log_stream` | `hilt/hilt/3f9c…`         | Grafana. Structured metadata, so it is shown on a line but not indexed. |
+| Label            | Example                       | Set by                                                                  |
+| ---------------- | ----------------------------- | ----------------------------------------------------------------------- |
+| `aws_log_group`  | `/forge-central/staging/hilt` | Grafana, from the CloudWatch envelope. The one that names a service.    |
+| `service_name`   | `forge-central-staging`       | Loki, derived from `service`. One value per stage.                      |
+| `service`        | `forge-central-staging`       | The stage's Firehose.                                                   |
+| `environment`    | `staging`                     | The stage's Firehose.                                                   |
+| `account_id`     | `654654381893`                | Grafana, from the envelope.                                             |
+| `origin`, `job`  | `cloudwatch`, `cloud/aws`     | Grafana. Every Firehose-delivered line carries both.                    |
+| `detected_level` | `info`                        | Loki, parsed from the line.                                             |
+| `aws_log_stream` | `hilt/hilt/3f9c…`             | Grafana. Structured metadata, so it is shown on a line but not indexed. |
 
 A few lines per stage carry no `aws_log_group` and read
 `CWL CONTROL MESSAGE: Checking health of destination Firehose.` CloudWatch Logs sends one when a
@@ -331,21 +480,21 @@ CloudWatch dimensions arrive as labels prefixed `dimension_`, and every series c
 CPU across a stage's services:
 
 ```promql
-aws_ecs_cpuutilization_average{dimension_ClusterName="fc-dev"}
+aws_ecs_cpuutilization_average{dimension_ClusterName="fc-staging"}
 ```
 
-Postgres connections on each of the stage's database instances. Dev and staging run one RDS
-instance named `fc-<stage>`; prod runs an Aurora cluster whose instances are `fc-prod-1` and
+Postgres connections on each of the stage's database instances. Staging runs one RDS instance
+named `fc-staging`; prod runs an Aurora cluster whose instances are `fc-prod-1` and
 `fc-prod-2`:
 
 ```promql
-aws_rds_database_connections_average{dimension_DBInstanceIdentifier=~"fc-dev(-[0-9]+)?"}
+aws_rds_database_connections_average{dimension_DBInstanceIdentifier=~"fc-staging(-[0-9]+)?"}
 ```
 
 Server errors returned by the stage's services, per target group:
 
 ```promql
-sum by (dimension_TargetGroup) (aws_applicationelb_httpcode_target_5_xx_count_sum{dimension_LoadBalancer=~"app/fc-dev.*", dimension_AvailabilityZone="", dimension_TargetGroup!=""})
+sum by (dimension_TargetGroup) (aws_applicationelb_httpcode_target_5_xx_count_sum{dimension_LoadBalancer=~"app/fc-staging.*", dimension_AvailabilityZone="", dimension_TargetGroup!=""})
 ```
 
 Server errors per minute, per service, over a five-minute window:
@@ -353,8 +502,8 @@ Server errors per minute, per service, over a five-minute window:
 ```promql
 sum by (service) (
   label_replace(
-    sum_over_time(aws_applicationelb_httpcode_target_5_xx_count_sum{dimension_LoadBalancer=~"app/fc-dev.*", dimension_AvailabilityZone="", dimension_TargetGroup!=""}[5m]),
-    "service", "$1", "dimension_TargetGroup", "targetgroup/fc-dev-(.*)/.*"
+    sum_over_time(aws_applicationelb_httpcode_target_5_xx_count_sum{dimension_LoadBalancer=~"app/fc-staging.*", dimension_AvailabilityZone="", dimension_TargetGroup!=""}[5m]),
+    "service", "$1", "dimension_TargetGroup", "targetgroup/fc-staging-(.*)/.*"
   )
 ) / 5
 ```
@@ -368,7 +517,7 @@ count, so the query adds samples with `sum_over_time`.
 Provision Lambda errors, arriving through fil-one/infra's stream:
 
 ```promql
-aws_lambda_errors_sum{dimension_FunctionName="fc-dev-provision"}
+aws_lambda_errors_sum{dimension_FunctionName="fc-staging-provision"}
 ```
 
 The compatibility server's VPN tunnels, through this repo's stream. Each VPN connection's series
@@ -382,12 +531,6 @@ aws_vpn_tunnel_state_minimum{dimension_VpnId!="", dimension_TunnelIpAddress=""}
 The warning rule reads that minimum, and the critical rule reads `aws_vpn_tunnel_state_maximum`,
 which is 0 only when no tunnel was up during the minute.
 
-Reads against the delegator's tables, likewise:
-
-```promql
-aws_dynamodb_consumed_read_capacity_units_sum{dimension_TableName=~"fc-dev-delegator-.*"}
-```
-
 Metric names can be browsed in Explore with the metrics browser, or with a regex against the name
 list, `aws_ecs_.*` for example.
 
@@ -400,7 +543,6 @@ list, `aws_ecs_.*` for example.
 | `AWS/RDS`            | `dimension_DBInstanceIdentifier=~"fc-<stage>(-[0-9]+)?"`              |
 | `AWS/NATGateway`     | `dimension_NatGatewayId`; the id is in the platform root's state      |
 | `AWS/Lambda`         | `dimension_FunctionName="fc-<stage>-provision"`                       |
-| `AWS/DynamoDB`       | `dimension_TableName=~"fc-<stage>-.*"`                                |
 | `AWS/Firehose`       | `dimension_DeliveryStreamName="fc-<stage>-logs"`                      |
 
 ## Is the pipeline itself healthy
@@ -435,11 +577,11 @@ means nothing. Compare the two over a window longer than the buffer; a stream th
 requests while accepting none, window after window, is the same fault seen from the other side:
 
 ```promql
-sum_over_time(aws_firehose_incoming_put_requests_sum{dimension_DeliveryStreamName="fc-dev-logs"}[10m])
+sum_over_time(aws_firehose_incoming_put_requests_sum{dimension_DeliveryStreamName="fc-staging-logs"}[10m])
 ```
 
 ```promql
-sum_over_time(aws_firehose_delivery_to_http_endpoint_success_sum{dimension_DeliveryStreamName="fc-dev-logs"}[10m])
+sum_over_time(aws_firehose_delivery_to_http_endpoint_success_sum{dimension_DeliveryStreamName="fc-staging-logs"}[10m])
 ```
 
 A batch Grafana refuses is written to the `forge-central-firehose-backup-<account id>-<region>` bucket under

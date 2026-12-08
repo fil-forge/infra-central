@@ -31,7 +31,7 @@ type AppliancePlan struct {
 //
 // It fails on anything it cannot account for, and that is the point of the whole
 // arrangement. Deleting a transit key permanently bricks the node behind it,
-// dev applies on merge with no confirmation, and a mistyped region label in a
+// staging applies on merge with no confirmation, and a mistyped region label in a
 // single list would read as "delete this key and create that one". Requiring
 // every existing key to appear in one list or the other turns that typo into a
 // failed apply.
@@ -48,7 +48,7 @@ func PlanApplianceKeys(existing, active, retired []string) (AppliancePlan, error
 	if len(both) > 0 {
 		sort.Strings(both)
 		return AppliancePlan{}, fmt.Errorf(
-			"region %s appears in both appliance_regions and retired_appliance_regions; a region is either live or retired",
+			"region %s appears in both appliances and retired_appliance_regions; a region is either live or retired",
 			strings.Join(both, ", "))
 	}
 
@@ -65,7 +65,7 @@ func PlanApplianceKeys(existing, active, retired []string) (AppliancePlan, error
 	if len(unaccounted) > 0 {
 		sort.Strings(unaccounted)
 		return AppliancePlan{}, fmt.Errorf(
-			"no list names the appliance region %s, which has a transit key: add it to appliance_regions to keep that key, or to retired_appliance_regions to destroy it and permanently end that node's ability to unseal",
+			"no list names the appliance region %s, which has a transit key: add it to appliances to keep that key, or to retired_appliance_regions to destroy it and permanently end that node's ability to unseal",
 			strings.Join(unaccounted, ", "))
 	}
 

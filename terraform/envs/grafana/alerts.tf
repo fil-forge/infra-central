@@ -141,15 +141,20 @@ locals {
   # service.name, forge/piri since Piri reports the forge namespace, and the
   # remote writer's external_labels stamp appliance, region and node on every
   # series it sends, target_info included (infra-nodes
-  # nodes/dev/platform/config/alloy/config.alloy). appliance_matcher cannot be
-  # reused: its service_name is the host exporter's.
+  # nodes/prod/us-east-2/platform/config/alloy/config.alloy). appliance_matcher
+  # cannot be reused: its service_name is the host exporter's.
   piri_metric_matcher = "appliance=~\"(${local.stages})-.*\", job=\"forge/piri\""
+
+  # Piri's container log stream, same scheme as Postgres's below. Each Piri on
+  # a node has its own stream, and its instance label, <node>/piri-<n>, is the
+  # one Piri's metrics carry.
+  piri_log_matcher = "appliance=~\"(${local.stages})-.*\", service_name=~\"appliance-.*-piri\""
 
   # Postgres's container log stream. Alloy names each container's stream
   # appliance-<stage>-<region>-<service> from the Compose service and stamps
   # appliance, region and node on it (infra-nodes
-  # nodes/dev/platform/config/alloy/config.alloy). Anchored, so this is the
-  # postgres service and not postgres-init.
+  # nodes/prod/us-east-2/platform/config/alloy/config.alloy). Anchored, so this
+  # is the postgres service and not postgres-init.
   postgres_log_matcher = "appliance=~\"(${local.stages})-.*\", service_name=~\"appliance-.*-postgres\""
 
   # OpenBao's container log stream, same scheme.
@@ -161,6 +166,10 @@ locals {
   # Hilt's log, which reaches Loki from CloudWatch under its ECS log group,
   # /forge-central/<stage>/hilt, with the stage also in the environment label.
   hilt_log_matcher = "aws_log_group=~\"/forge-central/(${local.stages})/hilt\""
+
+  # The guarded calls on the prod KMS keys, which the prod bootstrap root's
+  # EventBridge rules write here. Prod only: the guard exists only there.
+  kms_key_changes_log_group = "/forge-central/prod/kms-key-changes"
 
   # Caddy's request metrics, narrowed to traffic the appliance's own sites
   # answered. caddy_http_request_duration_seconds_count is the series to read:
@@ -215,10 +224,8 @@ locals {
   # labels, which `up` does not have, so its `up` carries no service_name. It
   # does carry the appliance label that remote_write puts on everything from
   # the box, plus job, and the node, region and instance that the cAdvisor
-  # relabel component sets as static rules of its own. That is the appliance's
-  # mechanism; dev runs no cAdvisor, and takes node and region from
-  # remote_write's external_labels as the piri_metric_matcher comment above
-  # describes. Observed on staging once those rules landed:
+  # relabel component sets as static rules of its own. Observed on staging
+  # once those rules landed:
   # up{appliance="staging-eu-central-3", instance="staging/eu-central-3",
   # job="cadvisor", node="staging/eu-central-3", region="eu-central-3"}.
   #
@@ -800,12 +807,7 @@ resource "grafana_rule_group" "central" {
   # site, so the whole-query no data covers it; a second site needs a check of
   # the series count against pandora_sites.
   #
-  # Paused until the first production appliance runs strongSwan (FIL-1402).
-  # Until then the only prod site is the staging appliance standing in, and its
-  # tunnels are down outside test runs, so this rule would keep firing. The
-  # pull request that brings a production site live replaces true with
-  # length(module.constants.pandora_sites.prod) == 0, which keeps the rule
-  # paused while prod has no site, since no_data_state would otherwise fire for
+  # Paused while prod has no site, since no_data_state would otherwise fire for
   # as long as the site list stays empty.
   rule {
     name           = "Pandora VPN tunnel down"
@@ -813,7 +815,7 @@ resource "grafana_rule_group" "central" {
     for            = "15m"
     no_data_state  = "Alerting"
     exec_err_state = "Error"
-    is_paused      = true
+    is_paused      = length(module.constants.pandora_sites.prod) == 0
 
     annotations = {
       summary     = "VPN connection {{ $labels.dimension_VpnId }} in AWS account {{ $labels.account_id }} has a tunnel down"
@@ -893,18 +895,14 @@ resource "grafana_rule_group" "central" {
   # warning rule above gives, and no data fires about ten minutes after the
   # last sample.
   #
-  # Paused until the first production appliance runs strongSwan (FIL-1402).
-  # Until then the only prod site is the staging appliance standing in, its
-  # tunnels are down outside test runs, and this rule would page on-call for
-  # that. The pull request that brings a production site live replaces true
-  # with the expression the warning rule above gives.
+  # Paused while prod has no site, for the reason the warning rule above gives.
   rule {
     name           = "Pandora VPN both tunnels down"
     condition      = "B"
     for            = "5m"
     no_data_state  = "Alerting"
     exec_err_state = "Error"
-    is_paused      = true
+    is_paused      = length(module.constants.pandora_sites.prod) == 0
 
     annotations = {
       summary     = "VPN connection {{ $labels.dimension_VpnId }} in AWS account {{ $labels.account_id }} has both tunnels down"
@@ -969,6 +967,369 @@ resource "grafana_rule_group" "central" {
           query     = { params = ["B"] }
           reducer   = { type = "last", params = [] }
           evaluator = { type = "lt", params = [0.5] }
+        }]
+      })
+    }
+  }
+
+  # A guarded action on a prod Aurora or OpenBao seal key, or on its DR replica,
+  # that went through. Only the key admin role and the account root can take
+  # one, so it is either planned work or a credential that should not have
+  # them. A disabled key stops Aurora and OpenBao now, which is what makes it
+  # critical. The events reach Loki through the bootstrap root's EventBridge
+  # rules (envs/bootstrap/prod/us-east-2), one line per CloudTrail event.
+  #
+  # Each line counts for 15 minutes, so a late delivery from CloudTrail is
+  # still caught, and the alert resolves on its own once the window passes.
+  # no_data_state is OK because no line is the normal state.
+  rule {
+    name           = "Prod KMS key changed"
+    condition      = "B"
+    for            = "0s"
+    no_data_state  = "OK"
+    exec_err_state = "Error"
+
+    annotations = {
+      summary     = "{{ $labels.detail_eventName }} succeeded on a prod KMS key in {{ $labels.region }}"
+      description = "{{ $labels.detail_userIdentity_arn }} called {{ $labels.detail_eventName }} on the prod Aurora or OpenBao seal key, or its replica, in {{ $labels.region }}. Unless it was planned key admin work, undo it: EnableKey reverses a disable and CancelKeyDeletion a scheduled deletion, and anyone may call either. A disabled key stops Aurora and OpenBao. Read the event with {aws_log_group=\"${local.kms_key_changes_log_group}\"}."
+      runbook_url = "https://github.com/fil-forge/infra-central/blob/main/docs/region-loss.md#the-guard"
+    }
+
+    labels = {
+      team_name = "forge"
+      component = "central"
+      stage     = "prod"
+      severity  = "critical"
+    }
+
+    notification_settings {
+      policy = local.forge_policy
+    }
+
+    data {
+      ref_id         = "A"
+      datasource_uid = var.loki_datasource_uid
+
+      relative_time_range {
+        from = 900
+        to   = 0
+      }
+
+      model = jsonencode({
+        refId         = "A"
+        editorMode    = "code"
+        queryType     = "instant"
+        intervalMs    = 1000
+        maxDataPoints = 43200
+        expr          = <<-LOGQL
+          sum by (region, detail_eventName, detail_userIdentity_arn) (
+            count_over_time(
+              {aws_log_group="${local.kms_key_changes_log_group}"}
+                | json
+                | detail_eventSource = "kms.amazonaws.com"
+                | detail_errorCode = ""
+              [15m]
+            )
+          )
+        LOGQL
+      })
+    }
+
+    data {
+      ref_id         = "B"
+      query_type     = "expression"
+      datasource_uid = "__expr__"
+
+      relative_time_range {
+        from = 0
+        to   = 0
+      }
+
+      model = jsonencode({
+        refId         = "B"
+        type          = "threshold"
+        expression    = "A"
+        datasource    = { type = "__expr__", uid = "__expr__" }
+        intervalMs    = 1000
+        maxDataPoints = 43200
+        conditions = [{
+          type      = "query"
+          operator  = { type = "and" }
+          query     = { params = ["B"] }
+          reducer   = { type = "last", params = [] }
+          evaluator = { type = "gt", params = [0] }
+        }]
+      })
+    }
+  }
+
+  # The same actions, refused by the key guard. Nothing changed, so it can wait
+  # for the working day, but someone without the key admin role tried to end a key's
+  # use: a mistake, a tool with too broad a role, or a credential in the wrong
+  # hands. Same window and no-data handling as the rule above.
+  rule {
+    name           = "Prod KMS key change denied"
+    condition      = "B"
+    for            = "0s"
+    no_data_state  = "OK"
+    exec_err_state = "Error"
+
+    annotations = {
+      summary     = "{{ $labels.detail_eventName }} on a prod KMS key was denied in {{ $labels.region }}"
+      description = "The key guard refused {{ $labels.detail_eventName }} by {{ $labels.detail_userIdentity_arn }} on the prod Aurora or OpenBao seal key, or its replica, in {{ $labels.region }} ({{ $labels.detail_errorCode }}). The key is unchanged. Find out who made the call and why. Read the event with {aws_log_group=\"${local.kms_key_changes_log_group}\"}."
+      runbook_url = "https://github.com/fil-forge/infra-central/blob/main/docs/region-loss.md#the-guard"
+    }
+
+    labels = {
+      team_name = "forge"
+      component = "central"
+      stage     = "prod"
+      severity  = "warning"
+    }
+
+    notification_settings {
+      policy = local.forge_policy
+    }
+
+    data {
+      ref_id         = "A"
+      datasource_uid = var.loki_datasource_uid
+
+      relative_time_range {
+        from = 900
+        to   = 0
+      }
+
+      model = jsonencode({
+        refId         = "A"
+        editorMode    = "code"
+        queryType     = "instant"
+        intervalMs    = 1000
+        maxDataPoints = 43200
+        expr          = <<-LOGQL
+          sum by (region, detail_eventName, detail_userIdentity_arn, detail_errorCode) (
+            count_over_time(
+              {aws_log_group="${local.kms_key_changes_log_group}"}
+                | json
+                | detail_eventSource = "kms.amazonaws.com"
+                | detail_errorCode != ""
+              [15m]
+            )
+          )
+        LOGQL
+      })
+    }
+
+    data {
+      ref_id         = "B"
+      query_type     = "expression"
+      datasource_uid = "__expr__"
+
+      relative_time_range {
+        from = 0
+        to   = 0
+      }
+
+      model = jsonencode({
+        refId         = "B"
+        type          = "threshold"
+        expression    = "A"
+        datasource    = { type = "__expr__", uid = "__expr__" }
+        intervalMs    = 1000
+        maxDataPoints = 43200
+        conditions = [{
+          type      = "query"
+          operator  = { type = "and" }
+          query     = { params = ["B"] }
+          reducer   = { type = "last", params = [] }
+          evaluator = { type = "gt", params = [0] }
+        }]
+      })
+    }
+  }
+
+  # The key admin role itself, from the same log group: an operator assumed it,
+  # or someone changed its trust or permissions. A session is usually planned
+  # work, and a change to the role does nothing to a key by itself, so a
+  # warning. Same window and no-data handling as the rules above.
+  rule {
+    name           = "Prod KMS key admin role used or changed"
+    condition      = "B"
+    for            = "0s"
+    no_data_state  = "OK"
+    exec_err_state = "Error"
+
+    annotations = {
+      summary     = "{{ $labels.detail_eventName }} on the prod KMS key admin role in {{ $labels.region }}"
+      description = "{{ $labels.detail_userIdentity_arn }} called {{ $labels.detail_eventName }} on the prod KMS key admin role in {{ $labels.region }}. Check it was planned work by someone on the role's list; a change to its trust or permissions should come from the prod account bootstrap root. Read the event with {aws_log_group=\"${local.kms_key_changes_log_group}\"}."
+      runbook_url = "https://github.com/fil-forge/infra-central/blob/main/docs/region-loss.md#using-the-key-admin-role"
+    }
+
+    labels = {
+      team_name = "forge"
+      component = "central"
+      stage     = "prod"
+      severity  = "warning"
+    }
+
+    notification_settings {
+      policy = local.forge_policy
+    }
+
+    data {
+      ref_id         = "A"
+      datasource_uid = var.loki_datasource_uid
+
+      relative_time_range {
+        from = 900
+        to   = 0
+      }
+
+      model = jsonencode({
+        refId         = "A"
+        editorMode    = "code"
+        queryType     = "instant"
+        intervalMs    = 1000
+        maxDataPoints = 43200
+        expr          = <<-LOGQL
+          sum by (region, detail_eventName, detail_userIdentity_arn) (
+            count_over_time(
+              {aws_log_group="${local.kms_key_changes_log_group}"}
+                | json
+                | detail_eventSource != "kms.amazonaws.com"
+                | detail_errorCode = ""
+              [15m]
+            )
+          )
+        LOGQL
+      })
+    }
+
+    data {
+      ref_id         = "B"
+      query_type     = "expression"
+      datasource_uid = "__expr__"
+
+      relative_time_range {
+        from = 0
+        to   = 0
+      }
+
+      model = jsonencode({
+        refId         = "B"
+        type          = "threshold"
+        expression    = "A"
+        datasource    = { type = "__expr__", uid = "__expr__" }
+        intervalMs    = 1000
+        maxDataPoints = 43200
+        conditions = [{
+          type      = "query"
+          operator  = { type = "and" }
+          query     = { params = ["B"] }
+          reducer   = { type = "last", params = [] }
+          evaluator = { type = "gt", params = [0] }
+        }]
+      })
+    }
+  }
+
+  # Hilt's grants to access keys last seven days and are renewed three days
+  # before they expire, by an hourly pass on every Hilt instance that queues a
+  # queue-tenant.renew-grants task for each tenant with grants due. Hilt
+  # exports no metrics yet (FIL-1143), so the signal is its log: the pass logs
+  # "renewing grants failed" when it cannot run, and the task runner logs
+  # "task failed" with action renew-grants when a renewal gives up after its
+  # retries. Hilt logs JSON, so the action is matched as its field.
+  #
+  # One failed pass is a passing fault, such as a database failover, and the
+  # next pass tries again. The rule fires when renewal has failed in each of
+  # the last two hours, per stage. A warning: keys keep working on the grants
+  # they hold for about three days after renewal stops.
+  #
+  # no_data_state is OK: no failure lines is the healthy state. An instant
+  # query, so no reduce stage.
+  rule {
+    name           = "Hilt grant renewal is failing"
+    condition      = "B"
+    for            = "5m"
+    no_data_state  = "OK"
+    exec_err_state = "Error"
+
+    annotations = {
+      summary     = "Hilt in {{ $labels.environment }} has failed to renew access-key grants for two hours"
+      description = "Hilt's renewal of access-key grants has failed in each of the last two hours. Grants are renewed three days before they expire, so keys keep working for about three days after renewal stops; after that, every request the gateway cannot answer from its cache is refused. Hilt's log says why, on lines \"renewing grants failed\" or \"task failed\" with action renew-grants: usually the database, or the vault holding a tenant's signing key. Renewal resumes by itself once the cause is fixed, and the next hourly pass renews grants that have already expired too."
+      runbook_url = "${local.central_runbook}#hilt-grant-renewal-is-failing"
+    }
+
+    labels = {
+      team_name = "forge"
+      component = "central"
+      stage     = "{{ $labels.environment }}"
+      severity  = "warning"
+    }
+
+    notification_settings {
+      policy = local.forge_policy
+    }
+
+    data {
+      ref_id         = "A"
+      datasource_uid = var.loki_datasource_uid
+
+      relative_time_range {
+        from = 7200
+        to   = 0
+      }
+
+      model = jsonencode({
+        refId         = "A"
+        editorMode    = "code"
+        queryType     = "instant"
+        intervalMs    = 1000
+        maxDataPoints = 43200
+        expr          = <<-LOGQL
+          sum by (environment) (
+            count_over_time(
+              {${local.hilt_log_matcher}}
+                |~ `renewing grants failed|"msg":"task failed".*"action":"renew-grants"`
+              [1h]
+            )
+          )
+            and
+          sum by (environment) (
+            count_over_time(
+              {${local.hilt_log_matcher}}
+                |~ `renewing grants failed|"msg":"task failed".*"action":"renew-grants"`
+              [1h] offset 1h
+            )
+          )
+        LOGQL
+      })
+    }
+
+    data {
+      ref_id         = "B"
+      query_type     = "expression"
+      datasource_uid = "__expr__"
+
+      relative_time_range {
+        from = 0
+        to   = 0
+      }
+
+      model = jsonencode({
+        refId         = "B"
+        type          = "threshold"
+        expression    = "A"
+        datasource    = { type = "__expr__", uid = "__expr__" }
+        intervalMs    = 1000
+        maxDataPoints = 43200
+        conditions = [{
+          type      = "query"
+          operator  = { type = "and" }
+          query     = { params = ["B"] }
+          reducer   = { type = "last", params = [] }
+          evaluator = { type = "gt", params = [0] }
         }]
       })
     }
@@ -3789,6 +4150,849 @@ resource "grafana_rule_group" "appliance" {
     }
   }
 
+  # The rules from here to the ZFS pool rules watch Piri's chain RPC
+  # endpoint (FIL-1553). Piri reaches
+  # it through two clients, go-jsonrpc for the Lotus API and go-ethereum for
+  # the eth API, and counts every call through either by method and outcome
+  # (piri_chain_rpc_calls), each ChainNotify subscription that closes under
+  # it (piri_chain_rpc_subscriptions_closed), and whether a probe call through
+  # each client succeeded (piri_chain_rpc_reachable, every 30 seconds), from
+  # fil-forge/piri#222. Piri's docs/content/concepts/telemetry.md lists the
+  # outcomes. A Piri older than that exports none of these series, so its
+  # rules stay quiet rather than fire.
+  #
+  # The probes are what make a refused key visible on an idle Piri. A
+  # WebSocket endpoint checks the key only when a connection opens, so every
+  # five minutes Piri also opens a fresh one with its credentials and counts
+  # it as client "endpoint", method "Handshake": a key revoked since start-up
+  # shows there while Piri's open connections still work. A refused reconnect
+  # of the Lotus WebSocket counts as unavailable rather than unauthorized,
+  # since go-jsonrpc does not report its status.
+  #
+  # Grouped by instance, as the other Piri rules are, so the alert names the
+  # Piri.
+  # no_data_state is OK throughout: each query returns a series only for a
+  # Piri with something to report, so an empty result is the healthy state,
+  # and "Appliance has stopped reporting" covers a silent node.
+
+  # The endpoint answered 401 or 403: the key is wrong, revoked or expired. It
+  # stays that way until somebody changes it, so one call is enough, and the
+  # handshake probe makes one every five minutes. The ten-minute window is
+  # twice the evaluation interval, so one refused call holds the rule across
+  # the two evaluations `for` needs. Critical: Piri cannot read the chain or
+  # submit proofs once its connections drop.
+  rule {
+    name           = "Piri's chain RPC is rejecting its credentials"
+    condition      = "B"
+    for            = "5m"
+    no_data_state  = "OK"
+    exec_err_state = "Error"
+
+    annotations = {
+      summary     = "Piri {{ $labels.instance }} is being refused by its chain RPC endpoint (401)"
+      description = "Piri's chain RPC endpoint (Chain.Love) refused its API key, so Piri cannot read the chain or submit proofs. Check the key in Chain.Love's dashboard and the LOTUS_RPC_URL Piri is given, then restart Piri. Act within about three hours: after that, Piri gives up on the pieces it was adding to its data set until they are freed by hand."
+      runbook_url = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#when-something-is-wrong"
+    }
+
+    labels = {
+      team_name = "forge"
+      component = "appliance"
+      stage     = local.appliance_stage_label
+      severity  = "critical"
+    }
+
+    notification_settings {
+      policy = local.forge_policy
+    }
+
+    data {
+      ref_id         = "A"
+      datasource_uid = var.prometheus_datasource_uid
+
+      relative_time_range {
+        from = 600
+        to   = 0
+      }
+
+      model = jsonencode(merge(local.query_defaults, {
+        refId      = "A"
+        instant    = true
+        range      = false
+        intervalMs = 1000
+        expr       = <<-PROMQL
+          sum by (appliance, region, node, instance) (
+            increase(piri_chain_rpc_calls_total{${local.piri_metric_matcher}, outcome="unauthorized"}[10m])
+          )
+        PROMQL
+      }))
+    }
+
+    data {
+      ref_id         = "B"
+      query_type     = "expression"
+      datasource_uid = "__expr__"
+
+      relative_time_range {
+        from = 0
+        to   = 0
+      }
+
+      model = jsonencode({
+        refId         = "B"
+        type          = "threshold"
+        expression    = "A"
+        datasource    = { type = "__expr__", uid = "__expr__" }
+        intervalMs    = 1000
+        maxDataPoints = 43200
+        conditions = [{
+          type      = "query"
+          operator  = { type = "and" }
+          query     = { params = ["B"] }
+          reducer   = { type = "last", params = [] }
+          evaluator = { type = "gt", params = [0] }
+        }]
+      })
+    }
+  }
+
+  # Piri could not open either connection at start-up, so it exits and the
+  # container restarts it. A Piri that never starts exports no metrics, so
+  # this one rule reads Piri's log: the lines start "providing lotus client"
+  # or "providing eth client", for any cause, a refused key included. It drops
+  # fx/echo, Piri's HTTP access log, whose lines quote request paths anyone on
+  # the internet chooses. No annotation quotes the line: Piri versions before
+  # fil-forge/piri#221 print the endpoint, key included, when a dial fails.
+  # Critical, for the reason the credentials rule gives.
+  rule {
+    name           = "Piri cannot connect to its chain RPC"
+    condition      = "B"
+    for            = "5m"
+    no_data_state  = "OK"
+    exec_err_state = "Error"
+
+    annotations = {
+      summary     = "Piri {{ $labels.instance }} cannot connect to its chain RPC endpoint"
+      description = "Piri failed to open its connection to the chain RPC endpoint (Chain.Love) at start-up, so it exits and restarts without reading the chain or submitting proofs. The Piri container log says why: an HTTP status (401 is a bad key, 429 a rate limit), a DNS or TLS error, or a timeout. Check Chain.Love's status page and the LOTUS_RPC_URL Piri is given. Act within about three hours: after that, Piri gives up on the pieces it was adding to its data set until they are freed by hand."
+      runbook_url = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#when-something-is-wrong"
+    }
+
+    labels = {
+      team_name = "forge"
+      component = "appliance"
+      stage     = local.appliance_stage_label
+      severity  = "critical"
+    }
+
+    notification_settings {
+      policy = local.forge_policy
+    }
+
+    data {
+      ref_id         = "A"
+      datasource_uid = var.loki_datasource_uid
+
+      relative_time_range {
+        from = 600
+        to   = 0
+      }
+
+      model = jsonencode({
+        refId         = "A"
+        editorMode    = "code"
+        queryType     = "instant"
+        intervalMs    = 1000
+        maxDataPoints = 43200
+        expr          = <<-LOGQL
+          sum by (appliance, region, node, instance) (
+            count_over_time(
+              {${local.piri_log_matcher}}
+                != "fx/echo"
+                |~ "providing (lotus|eth) client"
+              [10m]
+            )
+          )
+        LOGQL
+      })
+    }
+
+    data {
+      ref_id         = "B"
+      query_type     = "expression"
+      datasource_uid = "__expr__"
+
+      relative_time_range {
+        from = 0
+        to   = 0
+      }
+
+      model = jsonencode({
+        refId         = "B"
+        type          = "threshold"
+        expression    = "A"
+        datasource    = { type = "__expr__", uid = "__expr__" }
+        intervalMs    = 1000
+        maxDataPoints = 43200
+        conditions = [{
+          type      = "query"
+          operator  = { type = "and" }
+          query     = { params = ["B"] }
+          reducer   = { type = "last", params = [] }
+          evaluator = { type = "gt", params = [0] }
+        }]
+      })
+    }
+  }
+
+  # No probe call through a client has succeeded for five minutes: the
+  # endpoint is down, unreachable from the node, or refusing every call. Per
+  # client, since the two connections fail apart. For the Lotus client the
+  # chain head rules say so too, sooner and louder; for the eth client nothing
+  # else does until proofs stop landing. A warning: Piri resumes when the
+  # endpoint answers, and a refused key already pages above.
+  rule {
+    name           = "Piri cannot reach its chain RPC"
+    condition      = "B"
+    for            = "5m"
+    no_data_state  = "OK"
+    exec_err_state = "Error"
+
+    annotations = {
+      summary     = "Piri {{ $labels.instance }} cannot reach its chain RPC endpoint ({{ $labels.client }})"
+      description = "Every probe call through Piri's {{ $labels.client }} client to its chain RPC endpoint (Chain.Love) has failed for five minutes, so Piri cannot read the chain or submit proofs through it. piri_chain_rpc_calls_total by outcome says why: unavailable (down or unreachable), timeout, rate_limited or unauthorized. Check Chain.Love's status page and whether every Piri is affected (the endpoint) or only this node (its network)."
+      runbook_url = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#when-something-is-wrong"
+    }
+
+    labels = {
+      team_name = "forge"
+      component = "appliance"
+      stage     = local.appliance_stage_label
+      severity  = "warning"
+    }
+
+    notification_settings {
+      policy = local.forge_policy
+    }
+
+    data {
+      ref_id         = "A"
+      datasource_uid = var.prometheus_datasource_uid
+
+      relative_time_range {
+        from = 300
+        to   = 0
+      }
+
+      model = jsonencode(merge(local.query_defaults, {
+        refId      = "A"
+        instant    = true
+        range      = false
+        intervalMs = 1000
+        expr       = <<-PROMQL
+          max by (appliance, region, node, instance, client) (
+            max_over_time(piri_chain_rpc_reachable{${local.piri_metric_matcher}}[5m])
+          )
+        PROMQL
+      }))
+    }
+
+    data {
+      ref_id         = "B"
+      query_type     = "expression"
+      datasource_uid = "__expr__"
+
+      relative_time_range {
+        from = 0
+        to   = 0
+      }
+
+      model = jsonencode({
+        refId         = "B"
+        type          = "threshold"
+        expression    = "A"
+        datasource    = { type = "__expr__", uid = "__expr__" }
+        intervalMs    = 1000
+        maxDataPoints = 43200
+        conditions = [{
+          type      = "query"
+          operator  = { type = "and" }
+          query     = { params = ["B"] }
+          reducer   = { type = "last", params = [] }
+          evaluator = { type = "lt", params = [1] }
+        }]
+      })
+    }
+  }
+
+  # More than one call in twenty refused as over a limit: HTTP 429, JSON-RPC
+  # error -32005, or an error that names a rate limit. Chain.Love documents
+  # 429 for a key over its own limit or the account over its plan's.
+  # Cancelled calls are left out of the share, since they say nothing about
+  # the endpoint. Calls are retried, so this is a warning: it is a delay, and
+  # a limit that blocks Piri for long shows as a stale chain head.
+  #
+  # The window is five minutes, the evaluation interval, so each evaluation
+  # sees calls the last did not, and `for` = 10m needs three windows in a row
+  # over the threshold, ten to fifteen minutes of rate limiting. A longer
+  # window would not do: a single minute of refusals stays in a fifteen-minute
+  # one, above 5% of it, for three evaluations, and would fire ten minutes
+  # after the endpoint recovered. Going over a per-minute limit refuses the
+  # rest of that minute, so such bursts are expected.
+  rule {
+    name           = "Piri's chain RPC is rate limiting it"
+    condition      = "B"
+    for            = "10m"
+    no_data_state  = "OK"
+    exec_err_state = "Error"
+
+    annotations = {
+      summary     = "Piri {{ $labels.instance }} is being rate limited by its chain RPC endpoint"
+      description = "More than one in twenty of Piri's calls to its chain RPC endpoint (Chain.Love) have been refused as over a rate limit in each of three five-minute windows in a row. Calls are retried, so Piri falls behind rather than failing, but proofs and piece additions are delayed. Check the key's request limit and the account's credits in Chain.Love's dashboard, and whether something else shares the key."
+      runbook_url = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#when-something-is-wrong"
+    }
+
+    labels = {
+      team_name = "forge"
+      component = "appliance"
+      stage     = local.appliance_stage_label
+      severity  = "warning"
+    }
+
+    notification_settings {
+      policy = local.forge_policy
+    }
+
+    data {
+      ref_id         = "A"
+      datasource_uid = var.prometheus_datasource_uid
+
+      relative_time_range {
+        from = 300
+        to   = 0
+      }
+
+      model = jsonencode(merge(local.query_defaults, {
+        refId      = "A"
+        instant    = true
+        range      = false
+        intervalMs = 1000
+        expr       = <<-PROMQL
+          sum by (appliance, region, node, instance) (
+            rate(piri_chain_rpc_calls_total{${local.piri_metric_matcher}, outcome="rate_limited"}[5m])
+          )
+          /
+          sum by (appliance, region, node, instance) (
+            rate(piri_chain_rpc_calls_total{${local.piri_metric_matcher}, outcome!="canceled"}[5m])
+          )
+        PROMQL
+      }))
+    }
+
+    data {
+      ref_id         = "B"
+      query_type     = "expression"
+      datasource_uid = "__expr__"
+
+      relative_time_range {
+        from = 0
+        to   = 0
+      }
+
+      model = jsonencode({
+        refId         = "B"
+        type          = "threshold"
+        expression    = "A"
+        datasource    = { type = "__expr__", uid = "__expr__" }
+        intervalMs    = 1000
+        maxDataPoints = 43200
+        conditions = [{
+          type      = "query"
+          operator  = { type = "and" }
+          query     = { params = ["B"] }
+          reducer   = { type = "last", params = [] }
+          evaluator = { type = "gt", params = [0.05] }
+        }]
+      })
+    }
+  }
+
+  # The Lotus WebSocket closed under Piri's ChainNotify subscription more than
+  # five times in an hour. Drops happen on Chain.Love's side, to every Piri at
+  # once, about ten times a week each, and recover within seconds; the busiest
+  # hour in a week of staging and dev logs had three. More than five is a
+  # connection that keeps failing. A drop that does not recover is "Piri's
+  # chain head is stale". A warning: Piri resubscribes after each drop.
+  rule {
+    name           = "Piri's chain RPC WebSocket keeps dropping"
+    condition      = "B"
+    for            = "5m"
+    no_data_state  = "OK"
+    exec_err_state = "Error"
+
+    annotations = {
+      summary     = "Piri {{ $labels.instance }}'s chain RPC WebSocket keeps dropping"
+      description = "Piri's WebSocket to its chain RPC endpoint (Chain.Love) has dropped more than five times in the last hour. Piri resubscribes each time, but chain notifications are missed while it does. Check Chain.Love's status page and whether every Piri is affected (an endpoint problem) or only this one (its host or network)."
+      runbook_url = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#when-something-is-wrong"
+    }
+
+    labels = {
+      team_name = "forge"
+      component = "appliance"
+      stage     = local.appliance_stage_label
+      severity  = "warning"
+    }
+
+    notification_settings {
+      policy = local.forge_policy
+    }
+
+    data {
+      ref_id         = "A"
+      datasource_uid = var.prometheus_datasource_uid
+
+      relative_time_range {
+        from = 3600
+        to   = 0
+      }
+
+      model = jsonencode(merge(local.query_defaults, {
+        refId      = "A"
+        instant    = true
+        range      = false
+        intervalMs = 1000
+        expr       = <<-PROMQL
+          sum by (appliance, region, node, instance) (
+            increase(piri_chain_rpc_subscriptions_closed_total{${local.piri_metric_matcher}, method="ChainNotify"}[1h])
+          )
+        PROMQL
+      }))
+    }
+
+    data {
+      ref_id         = "B"
+      query_type     = "expression"
+      datasource_uid = "__expr__"
+
+      relative_time_range {
+        from = 0
+        to   = 0
+      }
+
+      model = jsonencode({
+        refId         = "B"
+        type          = "threshold"
+        expression    = "A"
+        datasource    = { type = "__expr__", uid = "__expr__" }
+        intervalMs    = 1000
+        maxDataPoints = 43200
+        conditions = [{
+          type      = "query"
+          operator  = { type = "and" }
+          query     = { params = ["B"] }
+          reducer   = { type = "last", params = [] }
+          evaluator = { type = "gt", params = [5] }
+        }]
+      })
+    }
+  }
+
+  # The appliance's ZFS pool. prod/us-east-2 keeps all its state on one pool,
+  # a mirror of two drives. One drive failing leaves the pool DEGRADED and
+  # every container serving, so nothing else says it happened, and a second
+  # failure loses the pool (infra-nodes docs/decisions/2026-11-ist1-appliance-
+  # storage.md, "Left to the node's deployment"). The state comes from the node
+  # exporter's zfs collector as node_zfs_zpool_state, 1 for the state the pool
+  # is in; what the last scrub found comes from the node's textfile report
+  # (infra-nodes docs/observability.md, "The ZFS pool").
+  #
+  # Critical: on-call has to get the drive replaced before the second one goes.
+  # `for` is 5m so a device that drops and returns within one evaluation does
+  # not page. FAULTED, SUSPENDED and UNAVAIL fire this too, though those
+  # usually take the node's telemetry down and "Appliance has stopped
+  # reporting" with it.
+  #
+  # no_data_state is OK: a healthy pool has every non-online series at 0, which
+  # the threshold drops, and a node without ZFS has none at all.
+  #
+  # Paused until prod-us-east-2 is a live appliance; the PR that lists it in
+  # live_appliances unpauses these three rules with no edit here.
+  rule {
+    name           = "Appliance ZFS pool is not online"
+    condition      = "B"
+    for            = "5m"
+    no_data_state  = "OK"
+    exec_err_state = "Error"
+    is_paused      = !contains(var.live_appliances, "prod-us-east-2")
+
+    annotations = {
+      summary     = "ZFS pool {{ $labels.zpool }} on {{ $labels.node }} is {{ $labels.state }}"
+      description = "The pool is not ONLINE. On a mirror, DEGRADED means one drive has failed or gone missing and the node is running on the other; a second failure loses the pool. `zpool status -x {{ $labels.zpool }}` on the host names the drive. Get it replaced, then `zpool replace`; the alert clears when the resilver finishes."
+      runbook_url = local.appliance_runbook
+    }
+
+    labels = {
+      team_name = "forge"
+      component = "appliance"
+      stage     = local.appliance_stage_label
+      severity  = "critical"
+    }
+
+    notification_settings {
+      policy = local.forge_policy
+    }
+
+    data {
+      ref_id         = "A"
+      datasource_uid = var.prometheus_datasource_uid
+
+      relative_time_range {
+        from = 600
+        to   = 0
+      }
+
+      model = jsonencode(merge(local.query_defaults, {
+        refId      = "A"
+        instant    = true
+        range      = false
+        intervalMs = 1000
+        expr       = <<-PROMQL
+          max by (appliance, region, node, zpool, state) (
+            node_zfs_zpool_state{${local.appliance_matcher}, state!="online"}
+          )
+        PROMQL
+      }))
+    }
+
+    data {
+      ref_id         = "B"
+      query_type     = "expression"
+      datasource_uid = "__expr__"
+
+      relative_time_range {
+        from = 0
+        to   = 0
+      }
+
+      model = jsonencode({
+        refId         = "B"
+        type          = "threshold"
+        expression    = "A"
+        datasource    = { type = "__expr__", uid = "__expr__" }
+        intervalMs    = 1000
+        maxDataPoints = 43200
+        conditions = [{
+          type      = "query"
+          operator  = { type = "and" }
+          query     = { params = ["B"] }
+          reducer   = { type = "last", params = [] }
+          evaluator = { type = "gt", params = [0] }
+        }]
+      })
+    }
+  }
+
+  # A scrub that found blocks neither drive could repair, or a pool that lists
+  # files with permanent errors. The data is already damaged, so paging at
+  # night recovers nothing: a warning. The two series are summed per pool so
+  # one instance covers both. Scan errors are blocks no copy could supply;
+  # only a scrub's are read here, and a resilver's land in the pool's data
+  # error count, so this still catches them. `for` is 5m: neither value
+  # moves until the next scrub or a `zpool clear`.
+  #
+  # no_data_state is OK: a pool with no errors fails the threshold, and a node
+  # without the report has no series.
+  rule {
+    name           = "Appliance ZFS pool has data errors"
+    condition      = "B"
+    for            = "5m"
+    no_data_state  = "OK"
+    exec_err_state = "Error"
+    is_paused      = !contains(var.live_appliances, "prod-us-east-2")
+
+    annotations = {
+      summary     = "ZFS pool {{ $labels.zpool }} on {{ $labels.node }} has data errors"
+      description = "The last scrub found errors it could not repair, or the pool lists files with permanent errors. `zpool status -v {{ $labels.zpool }}` on the host lists the files; the dataset each is in says which service owns it. Restore them, then `zpool clear` and `zpool scrub` to confirm."
+      runbook_url = local.appliance_runbook
+    }
+
+    labels = {
+      team_name = "forge"
+      component = "appliance"
+      stage     = local.appliance_stage_label
+      severity  = "warning"
+    }
+
+    notification_settings {
+      policy = local.forge_policy
+    }
+
+    data {
+      ref_id         = "A"
+      datasource_uid = var.prometheus_datasource_uid
+
+      relative_time_range {
+        from = 600
+        to   = 0
+      }
+
+      model = jsonencode(merge(local.query_defaults, {
+        refId      = "A"
+        instant    = true
+        range      = false
+        intervalMs = 1000
+        expr       = <<-PROMQL
+          sum by (appliance, region, node, zpool) (
+            zfs_pool_data_errors{${local.appliance_matcher}}
+            or
+            zfs_pool_scan_errors{${local.appliance_matcher}, function="scrub"}
+          )
+        PROMQL
+      }))
+    }
+
+    data {
+      ref_id         = "B"
+      query_type     = "expression"
+      datasource_uid = "__expr__"
+
+      relative_time_range {
+        from = 0
+        to   = 0
+      }
+
+      model = jsonencode({
+        refId         = "B"
+        type          = "threshold"
+        expression    = "A"
+        datasource    = { type = "__expr__", uid = "__expr__" }
+        intervalMs    = 1000
+        maxDataPoints = 43200
+        conditions = [{
+          type      = "query"
+          operator  = { type = "and" }
+          query     = { params = ["B"] }
+          reducer   = { type = "last", params = [] }
+          evaluator = { type = "gt", params = [0] }
+        }]
+      })
+    }
+  }
+
+  # One or both of the pool's two sources has stopped. Four cases:
+  # - The report has stopped moving. The textfile collector re-exports the
+  #   last file on every scrape, so its series stay present with stale
+  #   values, and the file's modification time is the signal, as the
+  #   reconcile stamp's age is for "Appliance has stopped reconciling". The
+  #   timer runs every five minutes; thirty without a write is six missed runs.
+  # - The node sends the pool state but no report: the timer was never
+  #   enabled, so a stale-age check has nothing to read.
+  # - The node sends the report but no pool state: the zfs collector is
+  #   failing, and the "not online" rule above has nothing to read, so a
+  #   degraded pool would not page.
+  # - prod-us-east-2 reconciles but sends neither: the rollout that ships both
+  #   was missed or both collectors are off. That appliance is the one these
+  #   rules expect a pool on, so its reconcile stamp, which every reporting
+  #   node sends, stands in for the missing sources there. "Appliance has stopped reporting" covers a
+  #   node that sends no stamp either.
+  # A warning: the pool itself is probably fine, and on-call can read its
+  # state on the host with `zpool status -x`.
+  #
+  # no_data_state is OK: a healthy node fails every branch, and a node
+  # without ZFS has neither source and is not prod-us-east-2.
+  rule {
+    name           = "Appliance ZFS pool health is not reporting"
+    condition      = "B"
+    for            = "10m"
+    no_data_state  = "OK"
+    exec_err_state = "Error"
+    is_paused      = !contains(var.live_appliances, "prod-us-east-2")
+
+    annotations = {
+      summary     = "The ZFS pool's health on {{ $labels.node }} is not reaching Grafana"
+      description = "Either zfs_pool.prom is missing or 30 minutes old (filone-pool-health.timer stopped or was never enabled; `systemctl list-timers filone-pool-health.timer` and `journalctl -u filone-pool-health.service` say why), or the report arrives without node_zfs_zpool_state (Alloy's zfs collector is failing; `docker logs filone-platform-alloy-1`), or the node reconciles but sends neither (check both). Until fixed, `zpool status -x` on the host shows the pool's state."
+      runbook_url = local.appliance_runbook
+    }
+
+    labels = {
+      team_name = "forge"
+      component = "appliance"
+      stage     = local.appliance_stage_label
+      severity  = "warning"
+    }
+
+    notification_settings {
+      policy = local.forge_policy
+    }
+
+    data {
+      ref_id         = "A"
+      datasource_uid = var.prometheus_datasource_uid
+
+      relative_time_range {
+        from = 600
+        to   = 0
+      }
+
+      model = jsonencode(merge(local.query_defaults, {
+        refId        = "A"
+        instant      = true
+        range        = false
+        legendFormat = "{{appliance}}"
+        expr         = <<-PROMQL
+          (
+            max by (node, region, appliance) (
+              time() - node_textfile_mtime_seconds{${local.appliance_matcher}, file="/metrics/zfs_pool.prom"}
+            ) > 1800
+          )
+          or
+          (
+            count by (node, region, appliance) (node_zfs_zpool_state{${local.appliance_matcher}})
+            unless on (node, region, appliance)
+            count by (node, region, appliance) (node_textfile_mtime_seconds{${local.appliance_matcher}, file="/metrics/zfs_pool.prom"})
+          )
+          or
+          (
+            count by (node, region, appliance) (node_textfile_mtime_seconds{${local.appliance_matcher}, file="/metrics/zfs_pool.prom"})
+            unless on (node, region, appliance)
+            count by (node, region, appliance) (node_zfs_zpool_state{${local.appliance_matcher}})
+          )
+          or
+          (
+            count by (node, region, appliance) (deploy_last_success_timestamp{project="reconcile", appliance="prod-us-east-2", service_name=~"appliance-.*-host"})
+            unless on (node, region, appliance)
+            count by (node, region, appliance) (node_zfs_zpool_state{${local.appliance_matcher}})
+            unless on (node, region, appliance)
+            count by (node, region, appliance) (node_textfile_mtime_seconds{${local.appliance_matcher}, file="/metrics/zfs_pool.prom"})
+          )
+        PROMQL
+      }))
+    }
+
+    data {
+      ref_id         = "B"
+      query_type     = "expression"
+      datasource_uid = "__expr__"
+
+      relative_time_range {
+        from = 0
+        to   = 0
+      }
+
+      model = jsonencode({
+        refId         = "B"
+        type          = "threshold"
+        expression    = "A"
+        datasource    = { type = "__expr__", uid = "__expr__" }
+        intervalMs    = 1000
+        maxDataPoints = 43200
+        conditions = [{
+          type      = "query"
+          operator  = { type = "and" }
+          query     = { params = ["B"] }
+          reducer   = { type = "last", params = [] }
+          evaluator = { type = "gt", params = [0] }
+        }]
+      })
+    }
+  }
+
+  # Ingot has usage counts it has not managed to report to Hilt for over 30
+  # minutes. Ingot counts the bytes GetObject sends by bucket and hour, and
+  # each bucket's objects as they change, keeps the counts in Postgres, and
+  # every 10 minutes sends Hilt the ones that have changed since Hilt last
+  # acknowledged them. Hilt serves them to fil-one as each tenant's egress,
+  # which is what the trial egress limit is checked against, and as its
+  # object count. The value is the age of the count of either kind that has
+  # waited longest, read from Postgres, so every Ingot on an appliance
+  # reports the same figure.
+  #
+  # In normal running it stays under one report interval. Thirty minutes is
+  # three missed reports, which rules out one slow or failed pass.
+  #
+  # A warning: nothing is lost while it fires. The counts stay in Postgres and
+  # go out with the first report that succeeds; what is at risk is a tenant's
+  # egress and object count in Hilt running behind, and with them the trial
+  # limit.
+  #
+  # no_data_state is OK, as for the catalog rule: an Ingot without the
+  # metric, such as one from before usage reporting, is not this rule's
+  # business, and a stopped one is the container rule's.
+  rule {
+    name           = "Ingot is not reporting usage"
+    condition      = "B"
+    for            = "5m"
+    no_data_state  = "OK"
+    exec_err_state = "Error"
+
+    annotations = {
+      summary          = "Ingot on {{ $labels.appliance }} ({{ $labels.node }}) has usage counts waiting over 30 minutes to be reported to Hilt"
+      description      = "Ingot reports the usage counts that have changed to Hilt every 10 minutes (the bytes it sent from each bucket, and each bucket's object count), and the oldest has now waited over 30. Nothing is lost: the counts are in Postgres and go out with the first report that succeeds, but tenants' egress and object counts in Hilt are behind until then. Each failed report logs a 'usage report' line with the error: `{service_name=\"appliance-{{ $labels.appliance }}-ingot\", node=\"{{ $labels.node }}\"} |= \"usage report\"`. 1) A connection error, timeout or 5xx: Hilt is unreachable or unhealthy; check the Forge Central alerts for the stage. 2) 'the issuer of this invocation may not perform this operation': Hilt does not have this Ingot registered as a provider; register it. 3) 'the usage report is not well formed' or 'a usage report may carry at most': escalate to Ingot's maintainers. 4) Any other error from Hilt: this stage's Hilt may predate the `/s3/usage/report` command; check which version is deployed and deploy a current one. 5) No 'usage report' lines at all: Ingot is not reporting, or cannot read its own Postgres; check 'usage flush' lines and Postgres, and escalate if both look healthy. The backlog is `docker exec -it filone-platform-postgres-1 psql -U admin -d ingot -c 'SELECT count(*), min(dirty_since) FROM ingot.egress_usage WHERE bytes_sent <> bytes_reported'` for egress and `docker exec -it filone-platform-postgres-1 psql -U admin -d ingot -c 'SELECT count(*), min(dirty_since) FROM ingot.object_usage WHERE dirty_since IS NOT NULL'` for object counts. Restarting Ingot does not help and loses up to 5 seconds of counts."
+      runbook_url      = local.appliance_runbook
+      dashboard_url    = "${local.regions_dashboard}&viewPanel=39"
+      __dashboardUid__ = "forge-regions"
+      __panelId__      = "39"
+    }
+
+    labels = {
+      team_name = "forge"
+      component = "appliance"
+      stage     = local.appliance_stage_label
+      severity  = "warning"
+    }
+
+    notification_settings {
+      policy = local.forge_policy
+    }
+
+    data {
+      ref_id         = "A"
+      datasource_uid = var.prometheus_datasource_uid
+
+      relative_time_range {
+        from = 900
+        to   = 0
+      }
+
+      model = jsonencode(merge(local.query_defaults, {
+        refId      = "A"
+        instant    = true
+        range      = false
+        intervalMs = 1000
+        expr       = <<-PROMQL
+          max by (appliance, region, node) (
+            {__name__=~"ingot_usage_(egress|object)_oldest_unreported_age_seconds", ${local.ingot_matcher}}
+          )
+        PROMQL
+      }))
+    }
+
+    data {
+      ref_id         = "B"
+      query_type     = "expression"
+      datasource_uid = "__expr__"
+
+      relative_time_range {
+        from = 0
+        to   = 0
+      }
+
+      model = jsonencode({
+        refId         = "B"
+        type          = "threshold"
+        expression    = "A"
+        datasource    = { type = "__expr__", uid = "__expr__" }
+        intervalMs    = 1000
+        maxDataPoints = 43200
+        conditions = [{
+          type      = "query"
+          operator  = { type = "and" }
+          query     = { params = ["B"] }
+          reducer   = { type = "last", params = [] }
+          evaluator = { type = "gt", params = [1800] }
+        }]
+      })
+    }
+  }
+
   # A backup appliance's last Postgres base backup is over 26 hours old. Same
   # shape as "Appliance OpenBao snapshot is stale", on the stamp infra-nodes
   # scripts/host/backup-postgres.sh writes after each upload, with the same
@@ -4008,10 +5212,8 @@ resource "grafana_rule_group" "appliance_containers" {
   # rule has nothing left to evaluate. So no_data_state = OK is what lets the
   # rule clear, as well as what keeps it quiet where cAdvisor does not run.
   #
-  # Only staging is watched, because only staging runs cAdvisor -- the dev EC2
-  # node's Alloy container has no cgroup mount
-  # (infra-nodes/docs/observability.md). Where it does not run every clause is
-  # absent, so the rule is silent rather than firing for every container.
+  # Where cAdvisor does not run every clause is absent, so the rule is silent
+  # rather than firing for every container.
   #
   # Known blind spot: a node whose cAdvisor dies is deliberately not watched by
   # this rule (see the `and on (node)` gate). "Appliance has stopped reporting"
@@ -4026,7 +5228,7 @@ resource "grafana_rule_group" "appliance_containers" {
     exec_err_state = "Alerting"
 
     annotations = {
-      summary          = "{{ $labels.service_name }} is not running on {{ $labels.node }}"
+      summary          = "{{ $labels.service_name }} ({{ $labels.instance }}) is not running on {{ $labels.node }}"
       description      = "cAdvisor reported this container within the last day and not within the last five minutes, so it has stopped. Container logs: {service_name=\"{{ $labels.service_name }}\"}."
       runbook_url      = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#when-something-is-wrong"
       dashboard_url    = "${local.regions_dashboard}&viewPanel=21"
@@ -4065,12 +5267,17 @@ resource "grafana_rule_group" "appliance_containers" {
             # from a Compose project falls out of both sides and stops alerting
             # with no edit here. The cost is that a container down longer than a
             # day stops alerting too, the same trade the node rule makes.
-            max by (node, region, appliance, service_name) (
+            #
+            # instance is in the grouping because the Piris on one node share a
+            # service_name and differ only in instance (<stage>/<region>/piri-<n>);
+            # without it one Piri down while another runs would stay quiet.
+            # Every other container carries the node as its instance.
+            max by (node, region, appliance, instance, service_name) (
               present_over_time(container_cpu_usage_seconds_total{${local.container_matcher}}[24h])
             )
             unless
             # Recovery clears the alert as soon as one sample lands in this window.
-            max by (node, region, appliance, service_name) (
+            max by (node, region, appliance, instance, service_name) (
               present_over_time(container_cpu_usage_seconds_total{${local.container_matcher}}[5m])
             )
           )
@@ -4178,10 +5385,9 @@ resource "grafana_rule_group" "appliance_containers" {
   # Grouped by region and node as well as appliance, though today all three
   # say the same thing. `appliance` is <stage>-<region>, set through external
   # labels on remote_write, and region is a function of it. node is the node's
-  # name in infra-nodes -- dev for the dev node, staging/eu-central-3 for this
-  # appliance, which the host's own Alloy sets as a literal rather than from
-  # FILONE_NODE. Either way it names a stage and at most a region, never a
-  # machine. So the three partition identically: one group per appliance,
+  # name in infra-nodes, staging/eu-central-3 for this appliance, which the
+  # host's own Alloy sets as a literal rather than from FILONE_NODE. It names a
+  # stage and a region, never a machine. So the three partition identically: one group per appliance,
   # however this is written.
   #
   # region is in the grouping because the dashboard link below reads
@@ -4342,8 +5548,8 @@ resource "grafana_rule_group" "appliance_outages" {
   #   failed to unseal core: error=...
   #
   # and tries again five seconds later, for as long as the failure lasts
-  # (openbao command/server.go, runUnseal, at v2.6.2, the version the nodes
-  # pin), so a sealed node writes a line every five seconds. The same loop
+  # (openbao internal/command/server.go, runUnseal, at v2.7.3, the version the
+  # nodes pin), so a sealed node writes a line every five seconds. The same loop
   # treats only a failed declarative self-init as fatal, and the nodes
   # initialise with `bao operator init` instead, so the WARN line is the one to
   # match.

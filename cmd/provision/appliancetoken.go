@@ -40,16 +40,16 @@ const (
 // never transits the channel that carries it to a node operator. See
 // docs/decisions/2026-08-region-onboarding.md.
 func (d *deps) applianceToken(ctx context.Context, req Request) (*Response, error) {
-	if req.Region == "" {
-		return nil, fmt.Errorf("a region is required")
+	if err := vaultinit.ValidateApplianceMachine(req.Region, req.Machine); err != nil {
+		return nil, err
 	}
 	if d.cfg.OpenBaoAddr == "" {
 		return nil, fmt.Errorf("FORGE_OPENBAO_ADDR is required for the appliance-token phase")
 	}
 
-	client, err := api.NewClient(&api.Config{Address: d.cfg.OpenBaoAddr})
+	client, err := d.openBaoClient()
 	if err != nil {
-		return nil, fmt.Errorf("build openbao client: %w", err)
+		return nil, err
 	}
 	rootToken, err := openBaoRootToken(ctx, d.keys, d.store)
 	if err != nil {
@@ -57,22 +57,32 @@ func (d *deps) applianceToken(ctx context.Context, req Request) (*Response, erro
 	}
 	client.SetToken(rootToken)
 
-	plan, err := d.planApplianceToken(ctx, client, req)
+	plan, err := planApplianceToken(ctx, client, d.store, req)
 	if err != nil {
 		return nil, err
 	}
 
 	if !req.Confirm {
-		slog.Info("appliance token plan prepared", "region", req.Region, "action", plan.Action)
+		slog.Info("appliance token plan prepared",
+			"region", req.Region, "machine", req.Machine, "action", plan.Action)
 		return &Response{Phase: "appliance-token", DryRun: true, TokenPlan: plan}, nil
 	}
 	if plan.Action == tokenActionSkip {
-		slog.Info("the region already has a live unseal token, minting nothing",
-			"region", req.Region, "accessor", plan.Accessor)
+		slog.Info("the machine already has a live unseal token, minting nothing",
+			"region", req.Region, "machine", req.Machine, "accessor", plan.Accessor)
 		return &Response{Phase: "appliance-token", TokenPlan: plan}, nil
 	}
 
-	return d.mintApplianceToken(ctx, client, req, plan)
+	result, err := mintApplianceToken(ctx, client, d.store, plan)
+	if err != nil {
+		return nil, err
+	}
+	// The node unwraps from outside the VPC, so this is the public hostname the
+	// ALB serves OpenBao at, the same "ssm." + suffix the openbao module builds
+	// in terraform/modules/platform/main.tf. OpenBaoAddr is the in-VPC address
+	// only this Lambda can reach.
+	result.UnsealAddress = "https://ssm." + d.cfg.HostnameSuffix
+	return &Response{Phase: "appliance-token", TokenResult: result}, nil
 }
 
 // Token plan actions, which are also what the script prints.
@@ -84,10 +94,12 @@ const (
 
 // TokenPlan is what the dry run reports.
 type TokenPlan struct {
-	Region string `json:"region"`
+	Region  string `json:"region"`
+	Machine string `json:"machine"`
 	// Action is mint, reissue or skip.
 	Action string `json:"action"`
-	// Accessor of the token already on record, if any. Never the token.
+	// Accessor of the machine's token already on record, if any. Never the
+	// token.
 	Accessor string `json:"accessor,omitempty"`
 	// TokenLive reports whether that recorded token still exists.
 	TokenLive bool   `json:"token_live"`
@@ -104,29 +116,20 @@ type TokenPlan struct {
 }
 
 // planApplianceToken reads the state a mint would change and decides what to do.
-func (d *deps) planApplianceToken(ctx context.Context, client *api.Client, req Request) (*TokenPlan, error) {
-	// The key has to exist first, and it is created by the vault phase from the
-	// stage's committed region list. Failing here rather than creating one keeps
-	// git the source of truth for which appliances a stage can unseal.
-	name := vaultinit.ApplianceKeyName(req.Region)
-	key, err := client.Logical().ReadWithContext(ctx, "transit/keys/"+name)
+func planApplianceToken(ctx context.Context, client *api.Client, store applianceTokenStore, req Request) (*TokenPlan, error) {
+	key, err := requireApplianceKey(ctx, client, req.Region)
 	if err != nil {
-		return nil, fmt.Errorf("read transit key %s: %w", name, err)
-	}
-	if key == nil {
-		return nil, fmt.Errorf(
-			"no transit key %s: add %q to appliance_regions in the stage's terraform.tfvars and merge, which creates the key and its policy",
-			name, req.Region)
+		return nil, err
 	}
 
 	latest, minDecryption, err := transitKeyVersions(key.Data)
 	if err != nil {
-		return nil, fmt.Errorf("transit key %s: %w", name, err)
+		return nil, fmt.Errorf("transit key %s: %w", vaultinit.ApplianceKeyName(req.Region), err)
 	}
 
 	plan := &TokenPlan{
 		Region:                  req.Region,
-		Action:                  tokenActionMint,
+		Machine:                 req.Machine,
 		NodeCIDR:                req.NodeCIDR,
 		Period:                  valueOr(req.Period, defaultTokenPeriod),
 		WrapTTL:                 valueOr(req.WrapTTL, defaultWrapTTL),
@@ -138,24 +141,30 @@ func (d *deps) planApplianceToken(ctx context.Context, client *api.Client, req R
 		return nil, err
 	}
 
-	accessor, found, err := d.store.LookupPublic(ctx, applianceService(req.Region), unsealTokenAccessorKey)
-	if err != nil {
+	service := applianceService(req.Region)
+	// A lookup that cannot answer stops the phase rather than falling through to
+	// a mint. Treating it as "no token" is how one machine ends up with two live
+	// credentials and no record of which it is using.
+	if plan.Accessor, plan.TokenLive, err = recordedTokenLive(ctx, client, store, service, machineAccessorKey(req.Machine)); err != nil {
 		return nil, err
-	}
-	if !found {
-		return plan, nil
 	}
 
-	plan.Accessor = accessor
-	// A lookup that cannot answer stops the phase rather than falling through to
-	// a mint. Treating it as "no token" is how one node ends up with two live
-	// credentials and no record of which it is using.
-	plan.TokenLive, err = vaultinit.TokenLive(ctx, client, accessor)
-	if err != nil {
-		return nil, err
-	}
 	plan.Action = decideTokenAction(plan.TokenLive, req.Reissue)
 	return plan, nil
+}
+
+// recordedTokenLive reads an accessor from the store and reports whether its
+// token still exists. An absent parameter is reported as no accessor.
+func recordedTokenLive(ctx context.Context, client *api.Client, store applianceTokenStore, service, name string) (string, bool, error) {
+	accessor, found, err := store.LookupPublic(ctx, service, name)
+	if err != nil || !found {
+		return "", false, err
+	}
+	live, err := vaultinit.TokenLive(ctx, client, accessor)
+	if err != nil {
+		return "", false, err
+	}
+	return accessor, live, nil
 }
 
 // transitKeyVersions reads latest_version and min_decryption_version from the
@@ -183,6 +192,26 @@ func intField(data map[string]any, field string) (int, error) {
 	return int(value), nil
 }
 
+// requireApplianceKey reads a region's transit key and refuses a region the
+// stage has not committed.
+//
+// The key is created by the vault phase from the stage's committed region list.
+// Failing here rather than creating one keeps git the source of truth for which
+// appliances a stage knows.
+func requireApplianceKey(ctx context.Context, client *api.Client, region string) (*api.Secret, error) {
+	name := vaultinit.ApplianceKeyName(region)
+	key, err := client.Logical().ReadWithContext(ctx, "transit/keys/"+name)
+	if err != nil {
+		return nil, fmt.Errorf("read transit key %s: %w", name, err)
+	}
+	if key == nil {
+		return nil, fmt.Errorf(
+			"no transit key %s: add %q and its node's address to appliances in the stage's terraform.tfvars and merge, which creates the key and its policy",
+			name, region)
+	}
+	return key, nil
+}
+
 // validateTokenDurations refuses an unparseable period or wrap TTL while nothing
 // has been changed yet.
 //
@@ -201,20 +230,20 @@ func validateTokenDurations(plan *TokenPlan) error {
 	return nil
 }
 
-// decideTokenAction settles what to do about a region that already has an
-// accessor on record.
+// decideTokenAction settles what to do for a machine, given whether a token
+// recorded for it still exists.
 //
 // A live token is skipped, so the mint script can be re-run for an appliance
 // that already holds one and mint only the credentials it lacks. The skip is
 // what keeps minting from being the one operation in this project that is not
-// idempotent: a second token means two live credentials for one node, and
-// nothing afterwards would say which of them the node is using. A token that
-// has already lapsed is a different case entirely and needs no flag, because a
-// node offline past its renewal period is the ordinary reason for it and
-// minting again is the repair.
-func decideTokenAction(tokenLive, reissue bool) string {
+// idempotent: a second token means two live credentials for one machine, and
+// nothing afterwards would say which of them the machine is using. A token
+// that has already lapsed is a different case entirely and needs no flag,
+// because a machine offline past its renewal period is the ordinary reason for
+// it and minting again is the repair.
+func decideTokenAction(machineLive, reissue bool) string {
 	switch {
-	case !tokenLive:
+	case !machineLive:
 		return tokenActionMint
 	case reissue:
 		return tokenActionReissue
@@ -223,68 +252,64 @@ func decideTokenAction(tokenLive, reissue bool) string {
 	}
 }
 
-// mintApplianceToken writes the region's token role and issues the wrapped token.
+// mintApplianceToken writes the machine's token role and issues the wrapped
+// token.
 //
-// A reissue revokes the region's previous token last, once the replacement is
-// minted and recorded. Revoking first would leave the appliance with no
-// renewable credential every time the role write or the mint that follows it
-// failed, and the node would stop being able to unseal at its next restart
-// because of a reissue that never produced anything.
-func (d *deps) mintApplianceToken(ctx context.Context, client *api.Client, req Request, plan *TokenPlan) (*Response, error) {
+// A reissue revokes the token it replaces last, once the
+// replacement is minted and recorded. Revoking first would leave the machine
+// with no renewable credential every time the role write or the mint that
+// follows it failed, and it would stop being able to unseal at its next
+// restart because of a reissue that never produced anything.
+func mintApplianceToken(ctx context.Context, client *api.Client, store applianceTokenStore, plan *TokenPlan) (*TokenResult, error) {
 	cfg := vaultinit.ApplianceTokenConfig{
-		Region:   req.Region,
+		Region:   plan.Region,
+		Machine:  plan.Machine,
 		NodeCIDR: plan.NodeCIDR,
 		Period:   plan.Period,
 	}
+	machine := vaultinit.ApplianceMachineRoleName(plan.Region, plan.Machine)
 
 	slog.Info("writing the appliance token role",
-		"region", req.Region, "cidr", plan.NodeCIDR, "period", plan.Period)
+		"machine", machine, "cidr", plan.NodeCIDR, "period", plan.Period)
 	if err := vaultinit.EnsureApplianceTokenRole(ctx, client, cfg); err != nil {
 		return nil, err
 	}
 
-	slog.Info("minting the unseal token, wrapped", "region", req.Region, "wrap_ttl", plan.WrapTTL)
+	slog.Info("minting the unseal token, wrapped", "machine", machine, "wrap_ttl", plan.WrapTTL)
 	wrappingToken, accessor, err := vaultinit.MintApplianceToken(ctx, client, cfg, plan.WrapTTL)
 	if err != nil {
 		return nil, err
 	}
 
-	if err := recordMintedAccessor(ctx, client, d.store, applianceService(req.Region), accessor); err != nil {
+	if err := recordMintedAccessor(ctx, client, store, applianceService(plan.Region), machineAccessorKey(plan.Machine), accessor); err != nil {
 		return nil, err
 	}
 
 	// The accessor is logged and the token is not. This is the only value in the
 	// project that must stay out of CloudWatch.
-	slog.Info("minted the unseal token", "region", req.Region, "accessor", accessor)
+	slog.Info("minted the unseal token", "machine", machine, "accessor", accessor)
 
 	if plan.Action == tokenActionReissue {
-		slog.Warn("revoking the previous unseal token", "region", req.Region, "accessor", plan.Accessor)
+		slog.Warn("revoking the machine's previous unseal token", "machine", machine, "accessor", plan.Accessor)
 		if err := vaultinit.RevokeTokenByAccessor(ctx, client, plan.Accessor); err != nil {
 			// The replacement is live and recorded, so the old accessor is no
 			// longer anywhere but here. Naming it is what lets the operator
-			// finish the revocation by hand, and the node keeps renewing that
-			// token until they do.
+			// finish the revocation by hand, and the machine keeps renewing
+			// that token until they do.
 			return nil, fmt.Errorf(
 				"the %s replacement token was minted and recorded, but the previous one is still live and is no longer on record; revoke accessor %s by hand: %w",
-				req.Region, plan.Accessor, err)
+				machine, plan.Accessor, err)
 		}
 	}
 
-	return &Response{
-		Phase: "appliance-token",
-		TokenResult: &TokenResult{
-			Region:        req.Region,
-			WrappingToken: wrappingToken,
-			Accessor:      accessor,
-			WrapTTL:       plan.WrapTTL,
-			Period:        plan.Period,
-			NodeCIDR:      plan.NodeCIDR,
-			// The node unwraps from outside the VPC, so this is the public
-			// hostname the ALB serves OpenBao at, the same "ssm." + suffix the
-			// openbao module builds in terraform/modules/platform/main.tf.
-			// OpenBaoAddr is the in-VPC address only this Lambda can reach.
-			UnsealAddress: "https://ssm." + d.cfg.HostnameSuffix,
-		},
+	return &TokenResult{
+		Region:        plan.Region,
+		Machine:       plan.Machine,
+		WrappingToken: wrappingToken,
+		Accessor:      accessor,
+		WrapTTL:       plan.WrapTTL,
+		Period:        plan.Period,
+		NodeCIDR:      plan.NodeCIDR,
 	}, nil
 }
 
@@ -303,9 +328,9 @@ type accessorRecorder interface {
 // A crash rather than an error between the mint and this write still strands a
 // token nothing records, and the operator's retry mints a second one. That one
 // needs no clean-up: its wrapping token was returned to nobody, it is bound to
-// the node's own address, and unrenewed it dies at the end of its period.
-func recordMintedAccessor(ctx context.Context, client *api.Client, store accessorRecorder, service, accessor string) error {
-	err := store.PutPublic(ctx, service, unsealTokenAccessorKey, accessor)
+// the machine's own address, and unrenewed it dies at the end of its period.
+func recordMintedAccessor(ctx context.Context, client *api.Client, store accessorRecorder, service, name, accessor string) error {
+	err := store.PutPublic(ctx, service, name, accessor)
 	if err == nil {
 		return nil
 	}
@@ -325,6 +350,7 @@ func recordMintedAccessor(ctx context.Context, client *api.Client, store accesso
 // every log.
 type TokenResult struct {
 	Region        string `json:"region"`
+	Machine       string `json:"machine"`
 	WrappingToken string `json:"wrapping_token"`
 	Accessor      string `json:"accessor"`
 	WrapTTL       string `json:"wrap_ttl"`

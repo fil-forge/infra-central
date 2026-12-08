@@ -1,10 +1,11 @@
 # CPU and memory headroom, for Central and the appliances (FIL-1214). Each rule
 # fires while there is still time to scale up. They are critical so that they
 # page in production: capacity runs out at any hour, and a service at its
-# limit is throttled or killed before the next working day.
+# limit is throttled or killed before the next working day. The ZFS cache rule
+# is the exception: it is a warning, explained where it is defined.
 #
 # Every rule has the same shape -- one instant query, one threshold -- so they
-# are a list rendered by a dynamic block rather than seven copies of it. The
+# are a list rendered by a dynamic block rather than copies of it. The
 # locals they read (matchers, dashboards, query_defaults) are in alerts.tf.
 locals {
   # The ECS service name is fc-<stage>-<service>. The stage comes from the
@@ -13,7 +14,7 @@ locals {
   ecs_service_regex = "fc-(?:${local.stages})-(.*)"
   ecs_stage_regex   = "fc-(${local.stages})"
 
-  # Dev and staging run one RDS instance named fc-<stage>; prod's Aurora
+  # Staging runs one RDS instance named fc-<stage>; prod's Aurora
   # instances are fc-prod-<n>, and the compatibility server's are
   # fc-<stage>-pandora-db-<n>.
   rds_matcher     = "dimension_DBInstanceIdentifier=~\"fc-(${local.stages})(-pandora-db)?(-[0-9]+)?\""
@@ -21,7 +22,10 @@ locals {
 
   # cAdvisor reports a usage series with a cpu="total" label and spec series
   # without it, so each side is summed to the same labels before dividing.
-  container_group = "appliance, region, node, service_name"
+  # instance keeps replicas apart: the Piris on one node share a service_name
+  # and differ only in instance (<stage>/<region>/piri-<n>). Every other
+  # container carries the node as its instance, so it adds nothing for them.
+  container_group = "appliance, region, node, instance, service_name"
   host_group      = "appliance, region, node"
 
   central_labels = {
@@ -131,7 +135,7 @@ locals {
       threshold = 0.85
       labels    = local.appliance_labels
       annotations = {
-        summary          = "{{ $labels.service_name }} on {{ $labels.node }} is above 85% of its memory limit"
+        summary          = "{{ $labels.service_name }} ({{ $labels.instance }}) on {{ $labels.node }} is above 85% of its memory limit"
         description      = "The container's working set has been above 85% of its mem_limit for fifteen minutes. A container that reaches its limit is killed. Raise mem_limit in the node's Compose file."
         runbook_url      = local.appliance_runbook
         dashboard_url    = "${local.regions_dashboard}&viewPanel=21"
@@ -153,7 +157,7 @@ locals {
       threshold = 0.8
       labels    = local.appliance_labels
       annotations = {
-        summary          = "{{ $labels.service_name }} on {{ $labels.node }} is above 80% of its CPU limit"
+        summary          = "{{ $labels.service_name }} ({{ $labels.instance }}) on {{ $labels.node }} is above 80% of its CPU limit"
         description      = "The container has used more than 80% of its cpus limit for fifteen minutes. At the limit it is throttled and slows down. Raise cpus in the node's Compose file."
         runbook_url      = local.appliance_runbook
         dashboard_url    = "${local.regions_dashboard}&viewPanel=21"
@@ -178,17 +182,60 @@ locals {
       labels    = local.appliance_labels
       annotations = {
         summary          = "{{ $labels.appliance }} has less than 10% of its memory available"
-        description      = "{{ $labels.node }} has had less than 10% of its memory available for fifteen minutes, so its containers are close to being killed. ${local.shared_host_note}"
+        description      = "{{ $labels.node }} has had less than 10% of its memory available for fifteen minutes, so its containers are close to being killed. The ZFS ARC above its minimum counts as available, since ZFS shrinks it under pressure; `/proc/spl/kstat/zfs/arcstats` on the host shows its size. ${local.shared_host_note}"
         runbook_url      = local.appliance_runbook
         dashboard_url    = "${local.regions_dashboard}&viewPanel=5"
         __dashboardUid__ = "forge-regions"
         __panelId__      = "5"
       }
+      # MemAvailable counts the ZFS ARC as used, but ZFS gives it back under
+      # pressure down to c_min. Hosts that do not export the ARC series fall
+      # back to MemAvailable alone through the `or ... * 0` branch.
       expr = <<-PROMQL
         min by (${local.host_group}) (
-          node_memory_MemAvailable_bytes{${local.appliance_matcher}}
+          (
+            node_memory_MemAvailable_bytes{${local.appliance_matcher}}
+            + (
+              clamp_min(
+                node_zfs_arc_size{${local.appliance_matcher}}
+                - node_zfs_arc_c_min{${local.appliance_matcher}},
+                0
+              )
+              or node_memory_MemAvailable_bytes{${local.appliance_matcher}} * 0
+            )
+          )
           / node_memory_MemTotal_bytes{${local.appliance_matcher}}
         )
+      PROMQL
+    },
+    {
+      # Free memory plus the ARC falls below the ARC's cap only when everything
+      # else uses more than MemTotal - c_max. Reading total use rather than the
+      # ARC's size alone keeps it quiet while the ARC refills after a reboot.
+      # Warning, not critical: a squeezed ARC sends more reads to disk, and
+      # "Appliance host memory low" pages if memory actually runs out. Each
+      # term is summed to the host's labels so the arithmetic matches; a host
+      # without the ARC series returns nothing.
+      name      = "Appliance ZFS cache squeezed by other memory use"
+      for       = "1h"
+      operator  = "lt"
+      threshold = 0
+      labels    = merge(local.appliance_labels, { severity = "warning" })
+      annotations = {
+        summary          = "Memory use outside the ZFS cache on {{ $labels.appliance }} has grown into the space reserved for the cache"
+        description      = "For an hour, free memory plus the ZFS ARC on {{ $labels.node }} has been smaller than the ARC's cap, so other memory use has pushed the cache below it and more reads go to disk. The cap was sized on the memory budget in infra-nodes `docs/decisions/2026-11-prod-us-east-2.md`. Check which containers grew (the Containers panel, or `docker stats` on the host), then rein them in or lower the cap."
+        runbook_url      = local.appliance_runbook
+        dashboard_url    = "${local.regions_dashboard}&viewPanel=5"
+        __dashboardUid__ = "forge-regions"
+        __panelId__      = "5"
+      }
+      # In GiB, so the value in a notification reads as the shortfall.
+      expr = <<-PROMQL
+        (
+          sum by (${local.host_group}) (node_memory_MemAvailable_bytes{${local.appliance_matcher}})
+          + sum by (${local.host_group}) (node_zfs_arc_size{${local.appliance_matcher}})
+          - sum by (${local.host_group}) (node_zfs_arc_c_max{${local.appliance_matcher}})
+        ) / 1024 ^ 3
       PROMQL
     },
     {

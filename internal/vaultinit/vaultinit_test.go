@@ -68,14 +68,14 @@ func TestEnsureInitialisedReturnsTheNewCredentials(t *testing.T) {
 	}
 }
 
-func TestEnsureMountsCreatesBothMissingMounts(t *testing.T) {
+func TestEnsureMountsCreatesEveryMissingMount(t *testing.T) {
 	f := &fakeOpenBao{initialised: true}
 	client := newClient(t, f)
 
 	if err := EnsureMounts(context.Background(), client); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{HiltMount, TransitMount}; !reflect.DeepEqual(f.mountedPaths, want) {
+	if want := []string{HiltMount, TransitMount, ApplianceRootMount}; !reflect.DeepEqual(f.mountedPaths, want) {
 		t.Errorf("mounted paths = %v, want %v", f.mountedPaths, want)
 	}
 }
@@ -83,7 +83,11 @@ func TestEnsureMountsCreatesBothMissingMounts(t *testing.T) {
 func TestEnsureMountsLeavesExistingMountsAlone(t *testing.T) {
 	f := &fakeOpenBao{
 		initialised: true,
-		mounts:      map[string]string{HiltMount + "/": "kv", TransitMount + "/": "transit"},
+		mounts: map[string]string{
+			HiltMount + "/":          "kv",
+			TransitMount + "/":       "transit",
+			ApplianceRootMount + "/": "kv",
+		},
 	}
 	client := newClient(t, f)
 
@@ -403,6 +407,17 @@ func (f *fakeOpenBao) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	case key == "PUT /v1/auth/approle/role/hilt/secret-id":
 		writeJSON(w, map[string]any{"data": map[string]any{"secret_id": "sid-1"}})
+
+	case key == "LIST /v1/auth/token/roles" || (r.Method == "GET" && r.URL.Path == "/v1/auth/token/roles" && r.URL.Query().Get("list") == "true"):
+		var names []string
+		for name := range f.tokenRoles {
+			names = append(names, name)
+		}
+		if len(names) == 0 {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		writeJSON(w, map[string]any{"data": map[string]any{"keys": names}})
 
 	case r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/v1/auth/token/roles/"):
 		var body map[string]any

@@ -1,4 +1,4 @@
-# Staging platform: VPC, RDS, S3, DynamoDB, ALB, OpenBao and the provision Lambda.
+# Staging platform: VPC, RDS, S3, ALB, OpenBao and the provision Lambda.
 #
 # .github/workflows/check-and-deploy.yml applies this root on every push to main, then
 # applies envs/staging/apps, which reads its state. The two are ordered by a `needs:`
@@ -58,10 +58,10 @@ variable "chain" {
   })
 }
 
-variable "appliance_regions" {
-  description = "Region labels of the appliances this stage serves, in terraform.tfvars. See docs/appliance-onboarding.md."
-  type        = list(string)
-  default     = []
+variable "appliances" {
+  description = "The appliances this stage serves, each region label with its machines, each a one-letter suffix and its egress IPv4 address, in terraform.tfvars. See docs/appliance-onboarding.md."
+  type        = map(map(string))
+  default     = {}
 }
 
 variable "retired_appliance_regions" {
@@ -70,8 +70,7 @@ variable "retired_appliance_regions" {
   default     = []
 }
 
-# Seeded from the digest already deployed to dev. Promote a Lambda build to
-# staging by copying dev's provision_image_digest after it is healthy there.
+# Written to image.auto.tfvars by `make publish`, which defaults to staging.
 variable "provision_image_digest" {
   type = string
 }
@@ -92,23 +91,26 @@ module "platform" {
 
   chain = var.chain
 
-  appliance_regions         = var.appliance_regions
+  appliances                = var.appliances
   retired_appliance_regions = var.retired_appliance_regions
 
   # Each backup is locked for 35 days in compliance mode, which is what RFC 37
   # asks of the appliance backup target.
   appliance_backups = { retention_days = 35 }
 
-  # Staging keeps one database instance, while giving the shared Postgres and
-  # OpenBao workload twice dev's memory and connection budget.
+  # Staging keeps one small database instance for the shared Postgres and
+  # OpenBao workload. RDS takes the major version and applies minors on its
+  # own. db_allow_major_version_upgrade and db_apply_immediately stay off here,
+  # as in prod: a major upgrade turns both on in the pull request that changes
+  # db_engine_version; see docs/decisions/2026-11-database-major-upgrades.md.
+  db_engine_version    = "18"
   db_instance_class    = "db.t4g.small"
   db_allocated_storage = 20
   db_multi_az          = false
   pitr_window_days     = 7
 
-  # Staging holds the root of trust for an appliance. Protect its RDS instance,
-  # ALB and DynamoDB tables from deletion, retain a final database snapshot and
-  # enable point-in-time recovery on both tables.
+  # Staging holds the root of trust for an appliance. Protect its RDS instance
+  # and ALB from deletion, and retain a final database snapshot.
   protect_stateful_resources = true
 
   # A db.t4g.small allows roughly 225 connections. OpenBao takes up to 16 per
@@ -122,12 +124,14 @@ module "platform" {
   # Bumped to re-issue proofs with the stable service identities from the Forge
   # identity RFC. Stored proofs retain their original issuer and audience, so a
   # hostname migration must explicitly replace them. Bumped again to move the
-  # identity and wallet keys from SSM to Secrets Manager.
-  seed_trigger = "4"
+  # identity and wallet keys from SSM to Secrets Manager, again to create
+  # the delegator's database, and again to copy signing-service/payer-key to
+  # signing-service/signing-key.
+  seed_trigger = "6"
 
   # Bumped to move OpenBao's root token and recovery keys from SSM to Secrets
-  # Manager and replicate them. The vault phase re-runs only when its input
-  # changes, so the bump has to land with the provision build that does the
-  # move.
-  vault_trigger = "2"
+  # Manager and replicate them, and again to make OpenBao audit the
+  # X-Correlation-Id header. The vault phase re-runs only when its input
+  # changes, so each bump has to land with the provision build it needs.
+  vault_trigger = "3"
 }

@@ -10,7 +10,6 @@
 #   hilt, swarf    default to binding 127.0.0.1, so they need an explicit host
 #   hilt, swarf    accept the identity key only as a file path
 #   delegator      needs its UCAN proofs as files; the inline form panics
-#   delegator      uses DynamoDB and no Postgres at all
 #   plc            answers on a public hostname so appliance Ingots reach it,
 #                  while the services in the VPC keep calling it over private DNS
 #   health paths   /health, /healthcheck and /_health all appear below
@@ -38,7 +37,7 @@ locals {
     ["delegator", "identity-multibase"],
     ["delegator", "transactor-key"],
     ["signing-service", "identity-multibase"],
-    ["signing-service", "payer-key"],
+    ["signing-service", "signing-key"],
     ] : "${pair[0]}/${pair[1]}" => var.secret_arns[pair[0]][pair[1]]
   }
 
@@ -66,7 +65,7 @@ locals {
   plc_directory = "http://plc.${var.namespace_name}:3000"
   plc_host      = "${module.constants.public_hostname_labels.plc}.${var.hostname_suffix}"
 
-  # Dev and staging write every record into one shared zone. Each of prod's
+  # Staging writes every record into one shared zone. Each of prod's
   # hostnames has a zone of its own.
   zone_id = {
     for hostname in concat(values(local.host), [local.plc_host]) : hostname => (
@@ -76,6 +75,12 @@ locals {
 
   # Where the entrypoint wrapper drops file-borne secrets.
   keys = "/tmp/forge"
+
+  # Null admits any source. Two regions served from one host share an address.
+  signer_cidrs = var.signer_allowed_sources == null ? null : [
+    for address in distinct(values(var.signer_allowed_sources)) : "${address}/32"
+  ]
+  signer_routed = var.signer_allowed_sources == null ? true : length(var.signer_allowed_sources) > 0
 }
 
 # --- sprue ---------------------------------------------------------------
@@ -346,10 +351,8 @@ module "delegator" {
     REGISTRAR_SERVER_HOST = "0.0.0.0"
     REGISTRAR_SERVER_PORT = "8080"
 
-    # DynamoDB, reached through the task role. The delegator uses no Postgres.
-    REGISTRAR_STORE_REGION                  = local.region
-    REGISTRAR_STORE_ALLOWLIST_TABLE_NAME    = var.allow_list_table_name
-    REGISTRAR_STORE_PROVIDERINFO_TABLE_NAME = var.provider_info_table_name
+    # The delegator's own database, whose DSN arrives as a secret below.
+    REGISTRAR_STORE_TYPE = "postgres"
 
     REGISTRAR_DELEGATOR_DID = local.did.delegator
 
@@ -372,6 +375,7 @@ module "delegator" {
   }
 
   secrets = {
+    REGISTRAR_STORE_POSTGRES_DSN      = "${local.ssm}/delegator/postgres-dsn"
     REGISTRAR_DELEGATOR_KEY           = local.key["delegator/identity-multibase"]
     REGISTRAR_CONTRACT_TRANSACTOR_KEY = local.key["delegator/transactor-key"]
     DELEGATOR_INDEXING_PROOF          = "${local.ssm}/delegator/indexing-service-proof"
@@ -397,32 +401,8 @@ module "delegator" {
   alb_dns_name      = var.alb_dns_name
   alb_zone_id       = var.alb_zone_id
 
-  task_policies = { "service-permissions" = data.aws_iam_policy_document.delegator.json }
-
   cpu    = var.sizes.delegator.cpu
   memory = var.sizes.delegator.memory
-}
-
-data "aws_iam_policy_document" "delegator" {
-  statement {
-    sid = "RegistryTables"
-
-    actions = [
-      # The store describes both tables at startup and refuses to run if it
-      # cannot: with no endpoint override it takes a missing table as a sign
-      # it is pointed at the wrong account, rather than creating one.
-      "dynamodb:DescribeTable",
-
-      "dynamodb:GetItem",
-      "dynamodb:PutItem",
-      "dynamodb:UpdateItem",
-      "dynamodb:DeleteItem",
-      "dynamodb:Query",
-      "dynamodb:Scan",
-    ]
-
-    resources = var.dynamodb_table_arns
-  }
 }
 
 # --- signing service -----------------------------------------------------
@@ -456,18 +436,22 @@ module "signing_service" {
   # This service takes both keys inline, so it needs no file wrapper at all.
   secrets = {
     SIGNING_SERVICE_SERVICE_KEY = local.key["signing-service/identity-multibase"]
-    SIGNING_SERVICE_SIGNING_KEY = local.key["signing-service/payer-key"]
+    SIGNING_SERVICE_SIGNING_KEY = local.key["signing-service/signing-key"]
   }
 
   health_check_command = "wget -q --spider http://127.0.0.1:7446/healthcheck"
   health_check_path    = "/healthcheck"
 
-  hostname          = local.host["signing-service"]
-  listener_arn      = var.listener_arn
-  listener_priority = 150
-  route53_zone_id   = local.zone_id[local.host["signing-service"]]
-  alb_dns_name      = var.alb_dns_name
-  alb_zone_id       = var.alb_zone_id
+  # It signs with the payer key for whoever reaches it, so only the appliances'
+  # addresses get through. A stage that admits no address gets no route.
+  hostname             = local.signer_routed ? local.host["signing-service"] : null
+  allowed_source_cidrs = local.signer_routed ? local.signer_cidrs : null
+  listener_arn         = var.listener_arn
+  listener_priority    = 150
+  refusal_priority     = 199
+  route53_zone_id      = local.zone_id[local.host["signing-service"]]
+  alb_dns_name         = var.alb_dns_name
+  alb_zone_id          = var.alb_zone_id
 
   cpu    = var.sizes.signing_service.cpu
   memory = var.sizes.signing_service.memory
@@ -514,7 +498,7 @@ module "plc" {
   # here and nobody but the holder can move one. This is what plc.directory does.
   hostname          = local.plc_host
   listener_arn      = var.listener_arn
-  listener_priority = 160
+  listener_priority = 200
   route53_zone_id   = local.zone_id[local.plc_host]
   alb_dns_name      = var.alb_dns_name
   alb_zone_id       = var.alb_zone_id

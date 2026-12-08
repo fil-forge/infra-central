@@ -1,5 +1,16 @@
 # A bot keeps one promotion pull request per stage, and a person merges it
 
+> **Update 2026-11-27:** The staging promotion is retired. Every image a service publishes is
+> now bumped into staging and auto-merged, and the only promotion left is staging to prod, on
+> `bot/promote-prod`. See [the continuous deployment to staging RFC](https://github.com/fil-one/RFC/blob/main/rfcs/2026-11-continuous-deployment-to-staging.md).
+
+> **Update 2026-12-02:** The dev stage was removed, so promotion goes from staging to prod only and
+> every merge to `main` applies those two stages. `promote.sh` still reads dev's tfvars history,
+> because a digest prod runs may have entered through a dev bump. The rest of this record describes
+> the three-stage flow as it was decided. The dev-to-staging hop, `bot/promote-staging` and
+> `smoke-dev` are gone. See [Continuous Deployment to
+> Staging](https://github.com/fil-one/RFC/pull/43).
+
 Service images move through the stages one hop at a time. Staging takes dev's pins, and prod takes
 staging's. For each hop, the `fil-forge-bot` GitHub App keeps one pull request that sets every pin
 in the target's `apps/terraform.tfvars` to what the source stage pins, and lists the commits each

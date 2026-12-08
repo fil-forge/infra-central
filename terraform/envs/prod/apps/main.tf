@@ -79,11 +79,8 @@ module "apps" {
   namespace_id   = local.platform.namespace_id
   namespace_name = local.platform.namespace_name
 
-  bucket_names             = local.platform.bucket_names
-  bucket_arns              = local.platform.bucket_arns
-  allow_list_table_name    = local.platform.allow_list_table_name
-  provider_info_table_name = local.platform.provider_info_table_name
-  dynamodb_table_arns      = local.platform.dynamodb_table_arns
+  bucket_names = local.platform.bucket_names
+  bucket_arns  = local.platform.bucket_arns
 
   openbao_internal_address = local.platform.openbao_internal_address
 
@@ -109,6 +106,12 @@ module "apps" {
 
   # One home per stage: the platform workspace owns it, this one reads it.
   chain = local.platform.chain
+
+  # The addresses in the platform root's appliances map. try() for the same
+  # reason as log_forwarding: a pull request that adds the key plans here before
+  # the platform root has applied it. The fallback is an empty map, which closes
+  # the route: a missing output must not open the signer to every source.
+  signer_allowed_sources = try(local.platform.signer_allowed_sources, {})
 
   # Real money: storage is provisioned only against a funded payment plan.
   allow_provision_without_payment_plan = false

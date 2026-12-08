@@ -223,6 +223,27 @@ variable "alb_zone_id" {
   default = null
 }
 
+variable "allowed_source_cidrs" {
+  description = "Source addresses the public route admits, as CIDRs. Null admits any source. Otherwise a request from any other address gets a 403 from the load balancer and never reaches the task. A rule condition takes at most three values, so the route becomes one rule per three CIDRs at consecutive priorities from listener_priority, and the refusal sits at refusal_priority. The caller keeps every priority from listener_priority to refusal_priority free."
+  type        = list(string)
+  default     = null
+
+  validation {
+    condition = var.allowed_source_cidrs == null ? true : (
+      var.hostname != null &&
+      length(var.allowed_source_cidrs) > 0 &&
+      alltrue([for cidr in var.allowed_source_cidrs : can(cidrhost(cidr, 0))])
+    )
+    error_message = "allowed_source_cidrs needs a hostname and at least one CIDR. An ALB rule cannot match an empty source list; leave hostname null for a service no source may reach."
+  }
+}
+
+variable "refusal_priority" {
+  description = "Listener priority of the 403 rule that answers sources allowed_source_cidrs does not admit. It stays put as addresses are added or removed, so a forwarding rule never has to take its place in the same apply. Required with allowed_source_cidrs."
+  type        = number
+  default     = null
+}
+
 variable "register_internal" {
   description = "Register in the private namespace, for callers inside the VPC."
   type        = bool
@@ -240,7 +261,7 @@ variable "namespace_name" {
 }
 
 variable "task_policies" {
-  description = "Extra permissions for the running process, keyed by policy name. Only sprue, the delegator and OpenBao need any. Keyed rather than one nullable string because a policy usually names resources created in the same apply: with a single string, whether the policy exists depends on knowing what is in it, and Terraform cannot count instances it has to wait until apply to evaluate."
+  description = "Extra permissions for the running process, keyed by policy name. Only sprue and OpenBao need any. Keyed rather than one nullable string because a policy usually names resources created in the same apply: with a single string, whether the policy exists depends on knowing what is in it, and Terraform cannot count instances it has to wait until apply to evaluate."
   type        = map(string)
   default     = {}
 }
@@ -321,7 +342,22 @@ variable "tmp_size_mib" {
     ENOSPC when it fills, not when it boots. tmpfs pages count against the
     task's memory limit as they are used, not when the mount is created, so
     the cap is what a runaway writer hits rather than a reservation.
+
+    The variable is not nullable, so a caller that passes null gets the
+    default; the OpenBao module does that while it needs no extra room.
   EOT
   type        = number
   default     = 10
+  nullable    = false
+}
+
+variable "tmp_exec" {
+  description = <<-EOT
+    Mount the /tmp tmpfs with exec. For a service that downloads a binary at
+    startup and runs it from there, since /tmp is the only writable path. The
+    container runtime's default for a tmpfs may be noexec, so a service that
+    needs exec asks for it rather than relying on that default.
+  EOT
+  type        = bool
+  default     = false
 }

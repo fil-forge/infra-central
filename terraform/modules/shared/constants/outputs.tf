@@ -40,7 +40,7 @@ output "public_hostname_labels" {
 # cannot read a module output; that copy is the one to keep in step by hand.
 output "nonprod_stages" {
   description = "Stages deployed into the non-prod account."
-  value       = ["dev", "staging"]
+  value       = ["staging"]
 }
 
 output "prod_stages" {
@@ -49,7 +49,7 @@ output "prod_stages" {
 }
 
 output "dr_region" {
-  description = "The region that holds a stage's backup replicas, so a lost region can be restored from them. The provision Lambda replicates each key secret here, and the Aurora secondary (FIL-1297) lives here too. Restoring a stage may target a different region, closer to the one it lost."
+  description = "The region that holds a stage's backup replicas, and where a stage is restored after losing its region; see docs/region-loss.md. The provision Lambda replicates each key secret here, and prod's Aurora secondary (sc-284) and backup copies (sc-310) are to live here too."
   value       = "eu-central-1"
 }
 
@@ -63,6 +63,11 @@ output "prod_openbao_seal_key_alias" {
   value       = "alias/fc-prod-openbao-seal"
 }
 
+output "prod_kms_key_admin_role_name" {
+  description = "The only role that may delete, disable or re-policy the prod Aurora and OpenBao seal keys and their replicas. The prod account bootstrap creates it and the prod regional bootstrap names it in the keys' policies. Outside fc-*, so the CI apply role cannot write it."
+  value       = "forge-kms-key-admin"
+}
+
 # The SpiderOak compatibility server's appliances, per stage and then per
 # region label. The platform root creates a customer gateway and a VPN
 # connection per site, and admits each private_ip to the stage's pandora
@@ -70,21 +75,18 @@ output "prod_openbao_seal_key_alias" {
 # tunnels up while the cluster is dropped; a stage with the cluster needs sites.
 # See docs/pandora-vpn.md for adding one.
 #
-# public_ip is the appliance's static IPv4. It is public anyway, behind
-# s3.<region>.filonecontent.com. private_ip is the /32 the appliance
-# source-NATs its database traffic to, from pandora_sites_private_cidr.
+# public_ip is the static IPv4 AWS sees the appliance's IKE traffic come from:
+# the host's own address, or its provider's NAT address when the host sits
+# behind NAT. private_ip is the /32 the appliance source-NATs its database
+# traffic to, from pandora_sites_private_cidr.
 output "pandora_sites" {
   description = "Compatibility server appliances by stage, then by region label."
   value = {
-    dev     = {}
     staging = {}
     prod = {
-      # Provisional: the staging appliance server, standing in to test the
-      # VPN and TLS to the cluster until the server is deployed on the
-      # production node. That node's entry replaces this one, which gives it
-      # new tunnel addresses and keys.
-      provisional = {
-        public_ip  = "23.83.66.244"
+      # Bare metal on IST-1.
+      us-east-2 = {
+        public_ip  = "162.43.174.98"
         private_ip = "10.21.0.1/32"
       }
     }

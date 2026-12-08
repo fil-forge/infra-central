@@ -9,12 +9,12 @@ variable "zone_name" {
 }
 
 variable "hostname_suffix" {
-  description = "Suffix every service hostname shares, e.g. dev.fil.one."
+  description = "Suffix every service hostname shares, e.g. staging.fil-forge.com."
   type        = string
 }
 
 variable "ingot_hostname_suffix" {
-  description = "Suffix for region-qualified Ingot identities, e.g. latest.dev.filonecontent.com."
+  description = "Suffix for region-qualified Ingot identities, e.g. staging.filonecontent.com."
   type        = string
 }
 
@@ -29,7 +29,7 @@ variable "provision_image_repository_url" {
 }
 
 variable "provision_image_digest" {
-  description = "Manifest digest from `make publish`. Dev reads it from the committed image.auto.tfvars that command writes; prod pins it in terraform.tfvars."
+  description = "Manifest digest from `make publish`. Staging reads it from the committed image.auto.tfvars that command writes; prod pins it in terraform.tfvars."
   type        = string
 }
 
@@ -63,6 +63,42 @@ variable "db_engine" {
   }
 }
 
+variable "db_engine_version" {
+  description = <<-EOT
+    PostgreSQL release of the stage's own database. RDS takes a major version
+    such as "16" and moves through its minors on its own; Aurora takes a minor
+    release such as "16.15". Moving to a new major version needs
+    db_allow_major_version_upgrade.
+  EOT
+  type        = string
+}
+
+variable "db_allow_major_version_upgrade" {
+  description = <<-EOT
+    Lets a change of db_engine_version upgrade the stage's own database to a
+    new major version, in place. A stage that keeps data it cannot lose turns
+    it on only in the pull request that upgrades it. With db_apply_immediately
+    also on, the provision Lambda runs ANALYZE in every central database after
+    each version change. Without it, the upgrade waits for the next maintenance
+    window, ANALYZE does not run, and the plan warns that it has to be run by
+    hand. See docs/decisions/2026-11-database-major-upgrades.md.
+  EOT
+  type        = bool
+  default     = false
+}
+
+variable "db_apply_immediately" {
+  description = <<-EOT
+    Applies every change to the stage's own database at once. Off, AWS holds a
+    change that needs a restart or an outage, such as a version or class
+    change, until the next maintenance window. An upgrade pull request turns it
+    on beside db_allow_major_version_upgrade, so the outage starts when the
+    apply runs.
+  EOT
+  type        = bool
+  default     = false
+}
+
 variable "db_kms_key_arn" {
   description = "Customer-managed key for the Aurora cluster. Required with db_engine = \"aurora\"; the RDS instance uses the account's default RDS key."
   type        = string
@@ -80,11 +116,22 @@ variable "pandora_db" {
     without one. It uses db_kms_key_arn, and needs the stage to have sites in
     the shared constants module's pandora_sites, because the appliances
     reach it only over the stage's VPN. See docs/pandora-vpn.md.
+
+    engine_version is the cluster's Aurora PostgreSQL minor release, set apart
+    from the stage's own database. allow_major_version_upgrade and
+    apply_immediately work as db_allow_major_version_upgrade and
+    db_apply_immediately do for the stage's own database, for this cluster
+    alone: with both on, a new major engine_version upgrades the cluster in
+    place and the provision Lambda then runs ANALYZE in the pandora database.
+    Both default to off.
   EOT
   type = object({
-    instance_count        = number
-    backup_retention_days = number
-    protect               = bool
+    engine_version              = string
+    instance_count              = number
+    backup_retention_days       = number
+    protect                     = bool
+    allow_major_version_upgrade = optional(bool, false)
+    apply_immediately           = optional(bool, false)
   })
   default = null
 
@@ -125,13 +172,13 @@ variable "db_multi_az" {
 }
 
 variable "pitr_window_days" {
-  description = "How far back the stage can be restored: the database's backup retention, the delegator's tables' point-in-time recovery period, and how long Sprue's buckets keep noncurrent object versions. Keeping them equal means all three can be restored to the same point. 1 to 35."
+  description = "How far back the stage can be restored: the database's backup retention, and how long Sprue's buckets keep noncurrent object versions. Keeping them equal means both can be restored to the same point. 1 to 35."
   type        = number
   default     = 7
 }
 
 variable "protect_stateful_resources" {
-  description = "Deletion protection on the database, the ALB and the delegator's DynamoDB tables, point-in-time recovery on those tables, versioning on Sprue's buckets, and a final snapshot on destroy. Losing the database means losing OpenBao's storage and with it every appliance's ability to unseal."
+  description = "Deletion protection on the database and the ALB, versioning on Sprue's buckets, and a final snapshot on destroy. Losing the database means losing OpenBao's storage and with it every appliance's ability to unseal."
   type        = bool
   default     = true
 }
@@ -155,7 +202,7 @@ variable "enable_global_accelerator" {
 }
 
 variable "enable_log_forwarding" {
-  description = "Ship every log group in the stage to Grafana through the Firehose the regional bootstrap root created for it. That Firehose exists only for stages in the constants module's stage lists, so a personal sandbox stage sets this to false or its first apply fails creating the subscription filters."
+  description = "Ship every log group in the stage to Grafana through the Firehose the regional bootstrap root created for it. That Firehose exists only for stages in the constants module's stage lists, so a stage outside those lists sets this to false or its first apply fails creating the subscription filters."
   type        = bool
   default     = true
 }
@@ -163,7 +210,13 @@ variable "enable_log_forwarding" {
 variable "openbao_image" {
   description = "OpenBao image, pinned by digest so a replacement task can never pull different bytes. The openbao module requires the digest."
   type        = string
-  default     = "openbao/openbao:2.6.0@sha256:900bb64d0671cd1d82b693c56206f7263b582445f3a3bb6ba6e5213f524a6653"
+  default     = "openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9"
+}
+
+variable "openbao_kms_plugin_image" {
+  description = "The awskms seal plugin's OCI image, pinned by digest. Required with an openbao_image of 2.7 or later, which no longer builds the seal in; null for 2.6. See the openbao module's kms_plugin_image."
+  type        = string
+  default     = "ghcr.io/openbao/openbao-plugin-kms-aws:v0.1.1@sha256:24a0a1294385a34224848d0d6ff2c9287f9c9b0ded1de953cc539dc76ced160c"
 }
 
 variable "openbao_max_parallel" {
@@ -189,10 +242,45 @@ variable "seed_trigger" {
   default     = "1"
 }
 
-variable "appliance_regions" {
-  description = "Region labels of the appliances this stage serves. Each one gets a transit key its node's OpenBao seals against, created by the vault phase."
-  type        = list(string)
-  default     = []
+variable "appliances" {
+  description = "The appliances this stage serves: each region label mapped to its machines, each a one-letter suffix and that machine's egress IPv4 address. Two machines may share an address. Each region gets a transit key its node's OpenBao seals against and, in a stage that takes backups, a writer user. Each machine gets its own unseal token bound to its address, and the signing service admits every listed address."
+  type        = map(map(string))
+  default     = {}
+
+  validation {
+    condition = alltrue(flatten([
+      for machines in values(var.appliances) : [
+        for address in values(machines) : can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$", address)) && can(cidrhost("${address}/32", 0))
+      ]
+    ]))
+    error_message = "Each machine's address must be a bare IPv4 address, without a prefix length."
+  }
+
+  validation {
+    condition = alltrue(flatten([
+      for machines in values(var.appliances) : [for machine in keys(machines) : can(regex("^[a-z]$", machine))]
+    ]))
+    error_message = "Each machine is named by one lowercase letter, such as a or b."
+  }
+
+  validation {
+    condition     = alltrue([for machines in values(var.appliances) : length(machines) > 0])
+    error_message = "Each region in appliances lists at least one machine. Retire a region by moving it to retired_appliance_regions."
+  }
+
+  # A machine's token role is appliance-unseal-<region>-<machine>, so a region
+  # label ending in a hyphen and a letter would give its transit key and policy
+  # the name of another region's machine role.
+  validation {
+    condition     = alltrue([for region in keys(var.appliances) : !can(regex("-[a-z]$", region))])
+    error_message = "A region label must not end in a hyphen and a letter, which is how machine role names end."
+  }
+
+  # A retired region's node must lose its signer access along with its unseal key.
+  validation {
+    condition     = length(setintersection(keys(var.appliances), var.retired_appliance_regions)) == 0
+    error_message = "A region in retired_appliance_regions must not stay in appliances. Retiring a region removes its entry, addresses included."
+  }
 }
 
 variable "retired_appliance_regions" {
@@ -204,7 +292,7 @@ variable "retired_appliance_regions" {
 variable "appliance_backups" {
   description = <<-EOT
     The bucket appliances push their database and OpenBao backups to, and a
-    writer user for each label in appliance_regions. Null for a stage whose
+    writer user for each region in appliances. Null for a stage whose
     appliances take no backups. retention_days is how long each backup is locked
     in compliance mode. See docs/decisions/2026-11-appliance-backup-target.md.
   EOT

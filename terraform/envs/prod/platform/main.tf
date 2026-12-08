@@ -1,6 +1,6 @@
 # Prod platform.
 #
-# Differs from dev in the ways that matter: the database is an Aurora cluster
+# Differs from staging in the ways that matter: the database is an Aurora cluster
 # with a writer and a reader, protected from deletion, OpenBao gets a larger
 # connection budget, every public hostname is a Route53 zone of its own, and the
 # provision image digest is pinned in terraform.tfvars, published to this
@@ -62,10 +62,10 @@ variable "provision_image_digest" {
   type        = string
 }
 
-variable "appliance_regions" {
-  description = "Region labels of the appliances this stage serves, in terraform.tfvars. See docs/appliance-onboarding.md."
-  type        = list(string)
-  default     = []
+variable "appliances" {
+  description = "The appliances this stage serves, each region label with its machines, each a one-letter suffix and its egress IPv4 address, in terraform.tfvars. See docs/appliance-onboarding.md."
+  type        = map(map(string))
+  default     = {}
 }
 
 variable "retired_appliance_regions" {
@@ -105,15 +105,15 @@ module "platform" {
 
   chain = var.chain
 
-  appliance_regions         = var.appliance_regions
+  appliances                = var.appliances
   retired_appliance_regions = var.retired_appliance_regions
 
   # Each backup is locked for 35 days in compliance mode, which is what RFC 37
   # asks of the appliance backup target.
   appliance_backups = { retention_days = 35 }
 
-  # Three availability zones with a NAT gateway in each, where dev accepts two
-  # and a single shared gateway. Appliances depend on this stage being
+  # Three availability zones with a NAT gateway in each, where staging accepts
+  # two and a single shared gateway. Appliances depend on this stage being
   # reachable, so losing a zone must not cost it egress.
   #
   # az_count is fixed when the stage is created. Changing it later renumbers
@@ -128,10 +128,16 @@ module "platform" {
   # so it has the same class. docs/decisions/2026-10-prod-first-stack.md has the
   # arithmetic and the costs.
   db_engine         = "aurora"
+  db_engine_version = "18.6"
   db_instance_class = "db.r8g.large"
   db_instance_count = 2
   pitr_window_days  = 35
   db_kms_key_arn    = data.aws_kms_alias.aurora.target_key_arn
+
+  # db_allow_major_version_upgrade and db_apply_immediately stay off here. A
+  # major upgrade turns both on in the pull request that changes
+  # db_engine_version, and the next pull request turns them off; see
+  # docs/decisions/2026-11-database-major-upgrades.md.
 
   # Regional appliances cannot boot while OpenBao is unreachable, and OpenBao's
   # storage is this database.
@@ -142,14 +148,17 @@ module "platform" {
   # backup retention, and no deletion protection or final snapshot, so dropping
   # it leaves nothing behind. Setting this to null drops the cluster and keeps
   # the VPN; docs/pandora-vpn.md has the steps.
+  #
+  # It holds the pack ledger for the import service.
   pandora_db = {
+    engine_version        = "18.6"
     instance_count        = 1
     backup_retention_days = 1
     protect               = false
   }
 
   # A db.r8g.large allows at most about 1,800 connections, and the stage needs
-  # about 140 of them with OpenBao's 24 per task, 72 across its three, included.
+  # about 150 of them with OpenBao's 24 per task, 72 across its three, included.
   openbao_max_parallel = 24
 
   # Created by the regional bootstrap, like the cluster's key: OpenBao's storage
@@ -159,15 +168,21 @@ module "platform" {
   container_insights = true
 
   # Two static addresses an appliance operator can allowlist once, and an edge
-  # that takes a flood before the load balancer does. Dev has neither need.
+  # that takes a flood before the load balancer does.
   enable_global_accelerator = true
 
   # Keep a replica of every identity and wallet key in the DR region. The
   # pinned provision image must include replication, or the seed fails the apply.
   backup_replica_region = module.constants.dr_region
 
-  # Bumped to move the identity and wallet keys from SSM to Secrets Manager. The
-  # seed phase re-runs only when its input changes, so the bump has to land with
-  # the provision build that does the move.
-  seed_trigger = "2"
+  # Bumped to create the delegator's database and its password, which the app
+  # reset needs to find, and again to copy signing-service/payer-key to
+  # signing-service/signing-key. The seed phase re-runs only when its input
+  # changes, so each bump has to land with the provision build it needs.
+  seed_trigger = "4"
+
+  # Bumped to make OpenBao audit the X-Correlation-Id header. The vault phase
+  # re-runs only when its input changes, so the bump has to land with the
+  # provision build that registers the header.
+  vault_trigger = "2"
 }

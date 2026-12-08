@@ -16,12 +16,12 @@ variable "image_repository_url" {
 }
 
 variable "image_digest" {
-  description = "Manifest digest written by `make publish`, e.g. sha256:abc... Dev reads it from the committed image.auto.tfvars that command writes; prod pins it in terraform.tfvars."
+  description = "Manifest digest written by `make publish`, e.g. sha256:abc... Staging reads it from the committed image.auto.tfvars that command writes; prod pins it in terraform.tfvars."
   type        = string
 
   validation {
     condition     = can(regex("^sha256:[0-9a-f]{64}$", var.image_digest))
-    error_message = "image_digest must be a sha256 manifest digest. Run `make publish`, which writes one for the dev stage and prints the line to commit for prod."
+    error_message = "image_digest must be a sha256 manifest digest. Run `make publish`, which writes one for the staging stage and prints the line to commit for prod."
   }
 }
 
@@ -35,7 +35,7 @@ variable "security_group_id" {
 }
 
 variable "hostname_suffix" {
-  description = "Builds the did:web identities the startup proofs are addressed to, e.g. dev.fil.one."
+  description = "Builds the did:web identities the startup proofs are addressed to, e.g. staging.fil-forge.com."
   type        = string
 }
 
@@ -107,16 +107,6 @@ variable "private_cidrs" {
 variable "log_retention_days" {
   type    = number
   default = 30
-}
-
-variable "allow_list_table_name" {
-  description = "The delegator's allow-list table. Only the onboard phase writes it."
-  type        = string
-}
-
-variable "allow_list_table_arn" {
-  description = "ARN of the same table, which is what the role is granted on."
-  type        = string
 }
 
 variable "backup_replica_region" {

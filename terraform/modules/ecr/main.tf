@@ -73,7 +73,7 @@ data "aws_iam_policy_document" "provision" {
 # No lifecycle policy on purpose. Every image here is untagged, including the one
 # each stage pins, so any expiry rule ECR can express would eventually delete a
 # running function's image, and Lambda cannot recover from that. The images are a
-# few tens of MB and a dev iteration loop is the only thing that grows the count,
+# few tens of MB and iterating on the Lambda is the only thing that grows the count,
 # so prune by hand when it bothers you, checking each digest against the stages
 # that pin one:
 #

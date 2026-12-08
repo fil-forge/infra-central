@@ -21,11 +21,11 @@
 #   2. after you approve it, with confirmation, which deletes
 #
 # Usage:
-#   scripts/retire-region.sh --region us-east-9
+#   scripts/retire-region.sh --region eu-central-3
 #
 # Options:
 #   --region   appliance region label                    (required)
-#   --stage    stage to retire the region in             (default: dev)
+#   --stage    stage to retire the region in             (default: staging)
 #   --yes      skip the interactive prompt
 #
 # Afterwards, re-onboard with scripts/onboard-appliance.sh. The log line has to be
@@ -35,7 +35,7 @@
 #   - AWS credentials for the account holding the stage
 set -euo pipefail
 
-STAGE="${STAGE:-dev}"
+STAGE="${STAGE:-staging}"
 REGION=""
 ASSUME_YES=false
 

@@ -74,18 +74,6 @@ output "bucket_arns" {
   value = module.storage.bucket_arns
 }
 
-output "allow_list_table_name" {
-  value = module.storage.allow_list_table_name
-}
-
-output "provider_info_table_name" {
-  value = module.storage.provider_info_table_name
-}
-
-output "dynamodb_table_arns" {
-  value = module.storage.table_arns
-}
-
 output "appliance_backup_bucket" {
   description = "The bucket appliances push their backups to, or null in a stage that takes none."
   value       = one(module.appliance_backups[*].bucket_name)
@@ -94,6 +82,11 @@ output "appliance_backup_bucket" {
 output "chain" {
   description = "Consumed by the apps workspace so chain configuration lives in one place per stage."
   value       = var.chain
+}
+
+output "signer_allowed_sources" {
+  description = "Consumed by the apps workspace, which builds the signing service's route from it."
+  value       = module.appliance_machines.signer_sources
 }
 
 output "openbao_internal_address" {
@@ -147,6 +140,11 @@ output "appliance_keys" {
 output "retired_appliances" {
   description = "Regions the last vault run destroyed keys for. Those nodes can never unseal again. The result stays in state until the next run, so a non-empty list records that retirement and does not mean this apply destroyed anything."
   value       = try(jsondecode(aws_lambda_invocation.vault.result).retired_appliances, [])
+}
+
+output "removed_appliance_machines" {
+  description = "Machines, as <region>-<machine>, whose unseal token the last vault run revoked because appliances no longer lists them. The result stays in state until the next run, so a non-empty list records that removal and does not mean this apply revoked anything."
+  value       = try(jsondecode(aws_lambda_invocation.vault.result).removed_machines, [])
 }
 
 # What a compatibility server site's operator needs to bring the tunnels up.

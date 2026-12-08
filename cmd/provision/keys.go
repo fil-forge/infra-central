@@ -15,7 +15,7 @@ type keySpec struct {
 	name    string
 
 	// publicName is the SSM String holding the key's public half, such as
-	// identity.did or payer-key.address.
+	// identity.did or signing-key.address.
 	publicName string
 	// derive computes that public half from the private value.
 	derive func(value string) (string, error)

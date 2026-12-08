@@ -1,5 +1,13 @@
 # Appliance backups go to a compliance-locked bucket in central
 
+> **Update 2026-12-02:** The dev stage was removed. Staging and prod remain and both take backups,
+> so the exemption for dev described below applies to no stage.
+
+> **Update 2026-12-03:** A node may run several machines behind different addresses, and they share
+> the region's backup key. Binding the key to the node's egress address, the follow-up named below,
+> has to admit every machine's address. See [Each machine of a node holds its own unseal
+> token](2026-12-machines-per-node.md).
+
 Regional appliances push their Postgres WAL and base backups
 ([FIL-1599](https://linear.app/filecoin-foundation/issue/FIL-1599)) and their OpenBao raft snapshots
 ([FIL-1745](https://linear.app/filecoin-foundation/issue/FIL-1745)) off the host. [RFC 37]'s
