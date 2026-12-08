@@ -5233,9 +5233,11 @@ resource "grafana_rule_group" "appliance_postgres_archive" {
   #
   # The series is the time the switch was set, written by every reconcile pass
   # while it is set and absent otherwise, so no_data_state is OK and the age
-  # is computed here, from a fixed time. The 15 minutes leave room to clear a
-  # switch set by mistake. for is 0s: the age only grows, so the condition
-  # cannot flap, and waiting longer would add nothing.
+  # is computed here, from a fixed time. That time is the file's modification
+  # time, so touching the file again restarts the 15 minutes, as infra-nodes'
+  # RUNBOOK says. The 15 minutes leave room to clear a switch set by mistake.
+  # for is 0s: between touches the age only grows, so the condition cannot
+  # flap, and waiting longer would add nothing.
   #
   # A warning: the node keeps serving.
   rule {

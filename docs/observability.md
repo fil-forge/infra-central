@@ -260,7 +260,8 @@ rest) export their own telemetry, which fil-forge/infra-nodes ships; their alert
 live here.
 
 - **Alerts** go in the rule group whose evaluation interval and no-data handling fit; the
-  appliance has three. The groups are in `terraform/envs/grafana/`: most in `alerts.tf`, the
+  appliance has four, one of them, Forge Regions Postgres archive, only for the WAL archive's rules
+  and only while an appliance archives. The groups are in `terraform/envs/grafana/`: most in `alerts.tf`, the
   capacity and database groups in `alerts_capacity.tf` and `alerts_database.tf`. Each rule needs:
   - `team_name = "forge"` and a `component` (`central`, `appliance` or `usage`);
   - a `severity` chosen by the severity definitions above;
