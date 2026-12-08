@@ -146,6 +146,8 @@ fwss/                         FWSS deployment ledger, the upstream release it pi
 scripts/compose-bump-title.sh  titles an image bump pull request after its service commit
 scripts/fund-payer.sh         invokes the fund phase, with a confirmation prompt
 scripts/fwss-checkout.sh      checks out the pinned FWSS release for josuke and the deploy scripts
+scripts/fwss-deploy-env.sh    reads a new FWSS proxy's deploy inputs from upstream's proxy on the chain
+scripts/fwss-record-deploy.sh  adds a freshly deployed FWSS proxy to the ledger
 scripts/fwss-verify.sh        runs josuke verify and check on the FWSS ledger against a stage's chain
 scripts/mint-appliance-credentials.sh  issues an appliance's unseal token and backup key, wrapped
 scripts/onboard-appliance.sh  registers an appliance and returns its S3 proof

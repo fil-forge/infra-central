@@ -488,33 +488,21 @@ own FWSS proxy on the same chain, so Forge's proxy shares upstream's FilecoinPay
 | The deployer account | A keystore account or a hardware wallet that pays the gas. `FWSSDeploy` makes the broadcaster the owner, so the deployer owns the proxy until step 3 hands it to the Safe |
 | `ETH_RPC_URL` | The chain's RPC above. `josuke audit`, which is optional, needs one that serves the proxy's logs from its deploy block |
 
-Read the shared addresses from upstream's proxy, and check that the registry and PDPVerifier run the versions the
-release's `CHANGELOG.md` names:
+`scripts/fwss-deploy-env.sh` sets every input in the second table. It reads the chain id from `ETH_RPC_URL`, refuses
+any chain but 314 and 314159, takes upstream's proxy and the proving values from the first table, reads the shared
+addresses from upstream's proxy, and checks the Safe has contract code. Set `ETH_RPC_URL` to the chain's RPC and `SAFE`
+to the owner Safe's address, then run from the root of this repository:
 
 ```bash
-out=$(scripts/fwss-checkout.sh <dir>) && eval "$out"
-export ETH_RPC_URL=<the chain's RPC>
-cast chain-id                                   # 314 or 314159; stop on any other
-UPSTREAM=<upstream's FWSS proxy on that chain>
-export FILECOIN_PAY_ADDRESS=$(cast call "$UPSTREAM" 'paymentsContractAddress()(address)')
-export PDP_VERIFIER_PROXY_ADDRESS=$(cast call "$UPSTREAM" 'pdpVerifierAddress()(address)')
-export SERVICE_PROVIDER_REGISTRY_PROXY_ADDRESS=$(cast call "$UPSTREAM" 'serviceProviderRegistry()(address)')
-export SESSION_KEY_REGISTRY_ADDRESS=$(cast call "$UPSTREAM" 'sessionKeyRegistry()(address)')
-export USDFC_TOKEN_ADDRESS=$(cast call "$UPSTREAM" 'usdfcTokenAddress()(address)')
-export FWSS_DISPATCHER_ADDRESS=$(cast implementation "$UPSTREAM")
-cast call "$SERVICE_PROVIDER_REGISTRY_PROXY_ADDRESS" 'VERSION()(string)'
-cast call "$PDP_VERIFIER_PROXY_ADDRESS" 'VERSION()(string)'
-export SAFE=<the owner Safe>
-cast code "$SAFE"                               # contract code, never 0x
-cast call "$SAFE" 'getOwners()(address[])'      # the signers supplied at deploy
-cast call "$SAFE" 'getThreshold()(uint256)'     # the threshold supplied at deploy
-export FILBEAM_BENEFICIARY_ADDRESS=$SAFE FILBEAM_CONTROLLER_ADDRESS=$SAFE
-export MAX_PROVING_PERIOD=<2880 or 20> CHALLENGE_WINDOW_SIZE=<60 or 5>
-export SKIP_UPDATE_DEPLOYMENTS=true
+INFRA=$PWD
+out=$(scripts/fwss-checkout.sh ~/src/filecoin-services-upstream) && eval "$out"
+export ETH_RPC_URL
+out=$("$INFRA/scripts/fwss-deploy-env.sh" "$SAFE") && eval "$out"
 ```
 
-Stop if the Safe's signers or threshold differ from the ones supplied: the Safe receives the owner role, the controller
-role and the FilBeam payments.
+The script prints the provider registry's and PDPVerifier's versions, and the Safe's signers and threshold, to stderr.
+Check the versions against the ones the release's `CHANGELOG.md` names. Stop if the Safe's signers or threshold differ
+from the ones supplied: the Safe receives the owner role, the controller role and the FilBeam payments.
 
 ### 2. Deploy
 
@@ -562,62 +550,21 @@ proxy directly as above. Every owner call after this goes through the Safe, as [
 
 ### 4. Record the proxy in the ledger
 
-`FWSSDeploy` writes no ledger entry. The entry is built from forge's record of the deploy,
-`broadcast/FWSSDeploy.s.sol/<chain id>/run-latest.json` in the checkout, and goes in `fwss/josuke.json` beside the
-calibration entry. The calibration entry serves as the template when its `current` deployment was built from the
-checked-out commit: its modules, in order, are the first contracts the deploy created, and it says which modules take
-which constructor arguments and which record the deployer's address and nonce. Run this from `service_contracts/` in
-the same shell as the deploy. The checks come first, and the entry is written only when all three pass:
+`FWSSDeploy` writes no ledger entry. `scripts/fwss-record-deploy.sh` builds the entry from forge's record of the
+deploy, `broadcast/FWSSDeploy.s.sol/<chain id>/run-latest.json` in the checkout, and adds it to `fwss/josuke.json`
+beside the calibration entry. The calibration entry serves as the template when its `current` deployment was built
+from the checked-out commit: its modules, in order, are the first contracts the deploy created, and it says which
+modules take which constructor arguments and which record the deployer's address and nonce. Run it from
+`service_contracts/` in the same shell as the deploy, which holds the inputs from step 1:
 
 ```bash
+"$INFRA/scripts/fwss-record-deploy.sh" "$PROXY"
 CHAIN=$(cast chain-id)
-B=broadcast/FWSSDeploy.s.sol/$CHAIN/run-latest.json
-TEMPLATE=0x55325AB46CDAB0FbDef559c810cd6bc95cBFEfFd
-ARGS=$(jq -n '{_paymentsContractAddress: env.FILECOIN_PAY_ADDRESS, _pdpVerifierAddress: env.PDP_VERIFIER_PROXY_ADDRESS,
-  _usdfc: env.USDFC_TOKEN_ADDRESS, _filBeamBeneficiaryAddress: env.FILBEAM_BENEFICIARY_ADDRESS,
-  _serviceProviderRegistry: env.SERVICE_PROVIDER_REGISTRY_PROXY_ADDRESS, _sessionKeyRegistry: env.SESSION_KEY_REGISTRY_ADDRESS}')
-CREATES=$(jq -c '[.transactions[] | select(.transactionType == "CREATE")]' "$B")
-TPL=$(jq --arg t "$TEMPLATE" '.[] | select(.address == $t) | .deployments["314159"].current.facets' "$JOSUKE_LEDGER")
-N=$(jq length <<<"$TPL")
-ok=1
-[ "$(jq -r --arg t "$TEMPLATE" '.[] | select(.address == $t) | .deployments["314159"].current.gitCommit' \
-  "$JOSUKE_LEDGER")" = "$(git rev-parse HEAD)" ] ||
-  { echo "STOP: the template was built from another commit"; ok=0; }
-[ "$(jq length <<<"$CREATES")" -eq $((N + 4)) ] || { echo "STOP: expected $((N + 4)) contract creations"; ok=0; }
-[ "$(jq -r '.[-1].contractAddress' <<<"$CREATES" | cast to-check-sum-address)" = "$(cast to-check-sum-address "$PROXY")" ] ||
-  { echo "STOP: the last creation is not the proxy"; ok=0; }
 ```
 
-When any check prints STOP, stop here: the deploy did not produce what the template describes, and the entry has to be
-built by hand. Otherwise build and write the entry; the write runs only when `ok` is still 1:
-
-```bash
-FACETS='{}'
-for i in $(seq 0 $((N - 1))); do
-  tx=$(jq -c ".[$i]" <<<"$CREATES")
-  addr=$(jq -r .contractAddress <<<"$tx" | cast to-check-sum-address)
-  FACETS=$(jq --arg src "$(jq -r "keys_unsorted[$i]" <<<"$TPL")" --arg addr "$addr" --argjson tx "$tx" \
-    --argjson tpl "$TPL" --argjson args "$ARGS" --arg code "$(cast keccak "$(cast code "$addr")")" \
-    --arg init "$(cast keccak "$(jq -r .transaction.input <<<"$tx")")" \
-    --arg from "$(jq -r .transaction.from <<<"$tx" | cast to-check-sum-address)" \
-    --argjson nonce "$(cast to-dec "$(jq -r .transaction.nonce <<<"$tx")")" '
-    .[$src] = {address: $addr, codeHash: $code, initcodeHash: $init}
-      + if $tpl[$src].constructorArgs
-        then {constructorArgs: ($args | with_entries(select(.key | in($tpl[$src].constructorArgs))))} else {} end
-      + {createTxHash: $tx.hash}
-      + if $tpl[$src].from then {from: $from, nonce: $nonce} else {} end' <<<"$FACETS")
-done
-
-[ "$ok" = 1 ] && jq --indent 4 --arg chain "$CHAIN" --arg tpl "$TEMPLATE" \
-  --arg proxy "$(cast to-check-sum-address "$PROXY")" \
-  --arg commit "$(git rev-parse HEAD)" --argjson args "$ARGS" --argjson facets "$FACETS" \
-  --arg sel "$(jq -r ".[$N].contractAddress" <<<"$CREATES" | cast to-check-sum-address)" \
-  --arg mig "$(jq -r ".[$((N + 1))].contractAddress" <<<"$CREATES" | cast to-check-sum-address)" '
-  . + [{address: $proxy, facetSrc: (.[] | select(.address == $tpl) | .facetSrc),
-        deployments: {($chain): {constructorArgs: $args, current: {gitCommit: $commit, facets: $facets,
-          selectors: {address: $sel}, migration: {address: $mig}}}}}]' \
-  "$JOSUKE_LEDGER" >"$JOSUKE_LEDGER.new" && mv "$JOSUKE_LEDGER.new" "$JOSUKE_LEDGER"
-```
+The script writes nothing and prints STOP when the template was built from another commit, when the deploy did not
+create the template's modules plus four contracts, when the last contract it created is not `$PROXY`, or when the
+ledger already records `$PROXY`. The entry then has to be built by hand.
 
 Each module's `codeHash` is read from chain and its `initcodeHash` is the hash of its creation transaction's input.
 `josuke verify` then rebuilds every module from the pinned commit and checks both, and checks that the proxy routes
