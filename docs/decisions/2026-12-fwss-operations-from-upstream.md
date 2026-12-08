@@ -35,11 +35,14 @@ upstream does not ship would need a fork again, and its own decision.
 
 ## How Forge runs its proxies
 
-- **Ownership.** The mainnet proxy is owned by a Safe whose address, signers and threshold are
-  supplied at deploy. Every owner call on mainnet goes through the Safe as calldata the signers
-  reproduce and check before signing. The calibration proxy is owned by a keystore wallet.
-- **Mainnet deploy.** The proving period is 2880 epochs and the challenge window 60. The owner Safe
-  is also the FilBeam controller and the FilBeam beneficiary. v1.7.0 accepts one address in all
+- **Ownership.** Each proxy is owned by a Safe on its chain, whose address, signers and threshold
+  are supplied at deploy. Every owner call goes through the Safe as calldata the signers reproduce
+  and check before signing, so calibration rehearses each Safe transaction before mainnet needs
+  it. The calibration proxy 0x55325AB46CDAB0FbDef559c810cd6bc95cBFEfFd predates this and is owned
+  by a keystore wallet until a Safe-owned proxy replaces it.
+- **Deploy.** Both chains deploy the same way, with dependencies read from upstream's FWSS proxy on
+  that chain. The proving period and challenge window are 2880 and 60 epochs on mainnet, and 20
+  and 5 on calibration. The owner Safe is also the FilBeam controller and the FilBeam beneficiary. v1.7.0 accepts one address in all
   three roles, and a Safe that holds the controller role can hand it on with
   `transferFilBeamController`.
 - **Providers.** Forge sends no `addApprovedProvider` on mainnet. The signing service decides which
@@ -63,6 +66,7 @@ step 1 describes, and nothing else.
 
 smelt will build the localdev image under the same package name. The Go bindings and signing
 helpers will move to a new small Go module. Once every importer has switched, the fork is archived.
+[sc-1777](https://app.shortcut.com/filone/story/1777) tracks this work.
 
 ## Supersedes
 

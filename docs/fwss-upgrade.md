@@ -11,9 +11,10 @@ export ETH_RPC_URL=<chain.rpc_url from the same file>
 cast call "$FWSS_PROXY_ADDRESS" 'owner()(address)'
 ```
 
-Every command below that names `<owner>` means that address. The mainnet proxy is owned by a Safe, whose address,
-signers and threshold are inputs supplied at deploy. The calibration proxy is owned by a keystore wallet. [Owner
-sends](#owner-sends) describes how a call is sent from each.
+Every command below that names `<owner>` means that address. Forge's proxies are owned by a Safe on each chain, whose
+address, signers and threshold are inputs supplied at deploy, so calibration runs the owner calls the way mainnet does.
+The calibration proxy 0x55325AB46CDAB0FbDef559c810cd6bc95cBFEfFd predates this and is owned by a keystore wallet until a
+Safe-owned proxy replaces it. [Owner sends](#owner-sends) describes how a call is sent from each.
 
 Forge runs FWSS from FilOzone's filecoin-services releases, checked out at the tag `fwss/upstream.env` pins, and
 records its own proxies in `fwss/josuke.json`. [Decision record](decisions/2026-12-fwss-operations-from-upstream.md).
@@ -27,7 +28,8 @@ A new FWSS release reaches the stages one of two ways:
   has to start over on a proxy of its own. Every Piri on the stage loses its stored blobs, because a proof set stays
   bound to the FWSS it was created under. Never use it in production.
 
-A proxy's first deployment on Filecoin mainnet has its own section, [First deploy on mainnet](#first-deploy-on-mainnet).
+A Safe-owned proxy's first deployment, on mainnet or calibration, has its own section, [First deploy of a Safe-owned
+proxy](#first-deploy-of-a-safe-owned-proxy). Path B uses it to deploy the new proxy.
 
 Upstream's `service_contracts/tools/UPGRADE-CHECKLIST.md` in the checkout
 ([v1.7.0](https://github.com/FilOzone/filecoin-services/blob/v1.7.0/service_contracts/tools/UPGRADE-CHECKLIST.md))
@@ -76,12 +78,27 @@ written inside the checkout except forge's `broadcast/` and `out/` directories, 
 
 ## Owner sends
 
-The calls only the owner can make are `announceMigration`, `migrate`, `registerStorageTerms`, `disableStorageTerms`,
-`addApprovedProvider`, `removeApprovedProvider`, `configureProvingPeriod` and `transferOwnership`. Each goes the same
-way: build the calldata, simulate it as the owner, then send it from the owner.
+Each call only the owner can make goes the same way: build the calldata, simulate it as the owner, then send it from
+the owner. The table gives each call's signature and where its arguments come from:
+
+| Call | Signature for `cast calldata` | Arguments |
+|---|---|---|
+| Announce a migration | `announceMigration(address,uint96)` | `$MIGRATION` and the delay in epochs, from [path A step 4](#4-announce-the-migration) |
+| Run a migration | `migrate(address)` | `$MIGRATION`, from [path A step 6](#6-run-the-migration) |
+| Register storage terms | `registerStorageTerms((address,uint8,bytes32,uint96))` | `$TERMS`, built in [Register terms](#register-terms) |
+| Disable storage terms | `disableStorageTerms(bytes32)` | The record's id, from [`fwss/storage-terms.json`](../fwss/storage-terms.json) |
+| Approve a provider | `addApprovedProvider(uint256)` | The provider id: `cast call <registry> 'getProviderIdByAddress(address)(uint256)' <provider address>`, where `<registry>` is the proxy's `serviceProviderRegistry()` |
+| Remove a provider | `removeApprovedProvider(uint256,uint256)` | The provider id, and its index in `cast call "$FWSS_PROXY_ADDRESS" 'getApprovedProviders(uint256,uint256)(uint256[])' 0 <getApprovedProvidersLength()>` |
+| Change the proving period | `configureProvingPeriod(uint64,uint256)` | The proving period and challenge window in epochs |
+| Transfer ownership | `transferOwnership(address)` | The new owner; [step 3 of the first deploy](#3-hand-the-proxy-to-the-safe) checks it first |
+
+The FilBeam controller, which is the Safe on a Safe-owned proxy, makes one more call the same way:
+`transferFilBeamController(address)` with the new controller.
+
+For example, the migration from path A:
 
 ```bash
-export CALLDATA=$(cast calldata '<function signature>' <arguments>)
+export CALLDATA=$(cast calldata 'migrate(address)' "$MIGRATION")
 OWNER=$(cast call "$FWSS_PROXY_ADDRESS" 'owner()(address)')
 cast code "$OWNER"                                         # 0x for a single-key account, code for a Safe
 cast chain-id                                              # the chain in tfvars; stop on any other
@@ -91,24 +108,27 @@ cast call --from "$OWNER" "$FWSS_PROXY_ADDRESS" "$CALLDATA" # the simulation; st
 Foundry unlocks a configured keystore even for read-only calls, and then sends the call from the keystore's address,
 so keep `ETH_KEYSTORE` and `ETH_PASSWORD` out of the environment for every `cast call`.
 
-**On mainnet the owner is a Safe.** Every owner call's calldata comes from `cast calldata` as above, built and checked
-on each signer's machine, and the Safe sends it. Upstream drives its own Safe-owned proxy
+**On a Safe-owned proxy**, every owner call's calldata comes from `cast calldata` as above, built and checked
+on each signer's machine, and the Safe sends it. The process is the same on calibration and mainnet, so calibration
+rehearses every Safe transaction before mainnet needs it. Upstream drives its own Safe-owned proxy
 the same way: its scripts print the Safe transaction when run with `CALLDATA_ONLY=true`, and its Procedure B builds the
 `announceMigration` and `migrate` calldata with `cast calldata`, as above. One signer proposes the transaction in the
 Safe Transaction Builder: the target is `$FWSS_PROXY_ADDRESS`, the value is `0`, the operation is a call and the data is
 `$CALLDATA`. Every signer runs the commands above on their own machine and compares the result with the Safe UI before
 signing, as the checklist's "Reproduce and Decode Safe Calldata" describes. The call runs once the Safe's threshold of
-signers has signed.
+signers has signed. The Safe UI for Filecoin is [safe.filecoin.io](https://safe.filecoin.io), which serves both
+mainnet and calibration.
 
-**On calibration the owner is a keystore wallet**, which signs with Foundry's keystore. Never pass a private key in a
-flag, an environment variable or a file.
+**The calibration proxy 0x55325AB46CDAB0FbDef559c810cd6bc95cBFEfFd is owned by a keystore wallet** until a Safe-owned
+proxy replaces it, and signs with Foundry's keystore. The deployer of a new proxy signs the same way until it hands the
+proxy to the Safe. Never pass a private key in a flag, an environment variable or a file.
 
 ```bash
 cast send --account <owner keystore> "$FWSS_PROXY_ADDRESS" --data "$CALLDATA"
 ```
 
-**A hardware wallet** can stand in for a keystore account, as the mainnet deployer in [First deploy on
-mainnet](#first-deploy-on-mainnet) can. `cast send` takes `--ledger` or `--trezor` with
+**A hardware wallet** can stand in for a keystore account, as the deployer in [First deploy of a Safe-owned
+proxy](#first-deploy-of-a-safe-owned-proxy) can. `cast send` takes `--ledger` or `--trezor` with
 `--mnemonic-derivation-path <path>` in place of `--account`, and `forge script` takes the same device flag with
 `--mnemonic-derivation-paths <path>` and `--sender <address>`:
 
@@ -250,40 +270,13 @@ Not for production. The prod reset tooling refuses it, and prod's data would be 
 
 ### 1. Deploy the proxy
 
-Read the dependencies from the proxy the stage leaves, so the new one uses the same contracts:
-`paymentsContractAddress()`, `pdpVerifierAddress()`, `serviceProviderRegistry()`, `sessionKeyRegistry()`,
-`usdfcTokenAddress()`, `filBeamBeneficiaryAddress()`, `filBeamControllerAddress()`, and `getPDPConfig()` for the
-proving period and challenge window.
+Deploy the new proxy with steps 1 to 4 of [First deploy of a Safe-owned
+proxy](#first-deploy-of-a-safe-owned-proxy), with the calibration inputs. The proxy ends up owned by the calibration
+Safe and recorded in `fwss/josuke.json`, or path A could not upgrade it later. Its `viewContractAddress()` is the proxy
+itself, so the node's `FWSS_VIEW_ADDRESS` in step 5 is the proxy address.
 
-From the pinned checkout, simulate first. The simulation broadcasts nothing and prints the proxy address the deploy
-will produce at the deployer's current nonce:
-
-```bash
-FILECOIN_PAY_ADDRESS=<payments> \
-PDP_VERIFIER_PROXY_ADDRESS=<PDP verifier> \
-SERVICE_PROVIDER_REGISTRY_PROXY_ADDRESS=<registry> \
-SESSION_KEY_REGISTRY_ADDRESS=<session key registry> \
-USDFC_TOKEN_ADDRESS=<USDFC> \
-FILBEAM_BENEFICIARY_ADDRESS=<FilBeam beneficiary> \
-FILBEAM_CONTROLLER_ADDRESS=<FilBeam controller> \
-MAX_PROVING_PERIOD=<epochs> CHALLENGE_WINDOW_SIZE=<epochs> SKIP_UPDATE_DEPLOYMENTS=true \
-forge script script/FWSSDeploy.s.sol --rpc-url "$ETH_RPC_URL" --sender <deployer address>
-```
-
-To deploy, add `--account <keystore name> --broadcast --skip-simulation`. The deployer becomes the owner. Without
-`--skip-simulation`, forge sets each gas limit from its local EVM, and a Filecoin node rejects the first transaction
-("'GasLimit' field cannot be less than the cost of storing a message on chain"). The deploy sends one transaction per
-contract. If it stops partway, do not run it again: a second run starts at the next nonce and deploys every contract
-at new addresses. Forge reads the script path relative to the working directory, and from the repository root fails
-with "contract source info format must be `<path>:<contractname>`".
-
-Check the new proxy with read-only calls: `VERSION()`, `owner()`, the ERC-1967 implementation slot (the dispatcher),
-`viewContractAddress()` (the proxy itself, so `FWSS_VIEW_ADDRESS` is the proxy address), `getPDPConfig()` and every
-dependency getter above. Record the proxy in `fwss/josuke.json` as [Record the proxy in the
-ledger](#4-record-the-proxy-in-the-ledger) describes, or path A cannot upgrade it later. That snippet reads the
-deploy's addresses from the environment, so export the variables above in the shell first. The old proxy's entry stays
-beside it while any stage still runs on the old proxy, so path A on that chain then deploys modules for both proxies.
-Remove the old entry in a pull request once no stage uses it.
+The old proxy's entry stays beside the new one in the ledger while any stage still runs on the old proxy, so path A on
+that chain then deploys modules for both proxies. Remove the old entry in a pull request once no stage uses it.
 
 ### 2. Point central at it
 
@@ -305,6 +298,21 @@ approval's can make new proof sets fail to lock up. The old proof sets keep thei
 deposit whenever the account's total funds exceed it, so pass `--force-deposit` when little of that total is
 available. The script prints its plan and asks before it signs. Operator approvals are per token, so a stage that
 lists `payment_tokens` repeats the command with `FUND_ARGS="--token <name> ..."` for each entry.
+
+The payer's funds sit in its FilecoinPay account, never in FWSS, and the payer can withdraw whatever no rail has
+locked. Each old proof set's rails hold their lockup under the old FWSS until the data set ends, which happens one of
+two ways:
+
+- **The payer or the node's worker** calls the old FWSS's `terminateService(<data set id>)`. FilecoinPay accepts a
+  termination of the PDP rail only from FWSS, so the payer cannot end it in FilecoinPay directly. The rail stops
+  adding to the payer's lockup rate at once. Its remaining lockup is released as it is settled up to its end epoch,
+  30 days (86,400 epochs) on: anyone can call FilecoinPay's `settleRail`, and after the end epoch the payer can call
+  `settleTerminatedRailWithoutValidation`.
+- **The data set is deleted** after 86,400 epochs without a proof. The old FWSS then settles and terminates its rails
+  and returns the lockup to the payer.
+
+Revoking the payer's approval for the old FWSS with FilecoinPay's `setOperatorApproval` stops new data sets on it, and
+releases nothing.
 
 ### 4. Reset the node, then central
 
@@ -376,8 +384,8 @@ other record is written by `registerStorageTerms`.
 
 ### Register terms
 
-A registration is approved by whoever approves the owner's calls: on mainnet the Safe's signers, by signing the Safe
-transaction; on calibration the holder of the owner wallet. The four fields are the inputs, with a fresh salt for
+A registration is approved by whoever approves the owner's calls: on a Safe-owned proxy the Safe's signers, by signing
+the Safe transaction; on the keystore-owned calibration proxy the holder of the owner wallet. The four fields are the inputs, with a fresh salt for
 each record.
 
 ```bash
@@ -398,10 +406,10 @@ which shows the salt is unused. Simulate
 `$CALLDATA` as [Owner sends](#owner-sends) shows; the simulation reverts with `InvalidTokenDecimals` or
 `PriceBelowMinimum` when a field breaks the rules above.
 
-On mainnet the proposer hands the signers the four fields and `TERMS_ID`. Before signing, each signer runs the block
-above with those fields on their own machine, setting `SALT` to the proposer's salt in place of the `openssl` line, checks that both ids match the one they were given, and checks that the
-Safe transaction's data equals their `$CALLDATA`. On calibration the owner wallet sends `$CALLDATA` once the same
-checks pass.
+On a Safe-owned proxy the proposer hands the signers the four fields and `TERMS_ID`. Before signing, each signer runs
+the block above with those fields on their own machine, setting `SALT` to the proposer's salt in place of the `openssl`
+line, checks that both ids match the one they were given, and checks that the Safe transaction's data equals their
+`$CALLDATA`. On the keystore-owned calibration proxy the owner wallet sends `$CALLDATA` once the same checks pass.
 
 After the call lands, `getStorageTerms "$TERMS_ID"` returns the four fields and `true`, and the transaction carries a
 `StorageTermsRegistered` event with that id. Record the registration and its approver in
@@ -433,8 +441,8 @@ list from it takes many queries and stops at that window. The block explorer's A
 [`fwss/storage-terms.json`](../fwss/storage-terms.json) lists every record on each Forge proxy: its id, the four
 fields, whether it is enabled, `registeredBy` (`initializer` for record zero, `registerStorageTerms` for the rest) and
 the transaction and block that wrote it. A registered record also names its approver in `approvedBy`: the owner Safe's
-address on mainnet, whose transaction `tx` carries the signers' signatures, and the owner wallet's address on
-calibration. Record zero has no `approvedBy`, since the deploy wrote it. Update the file in a pull request after each
+address on a Safe-owned proxy, whose transaction `tx` carries the signers' signatures, and the owner wallet's address
+on the keystore-owned calibration proxy. Record zero has no `approvedBy`, since the deploy wrote it. Update the file in a pull request after each
 registration or disable, with the `getStorageTerms` output. `make check` fails when a proxy in it is missing from
 `fwss/josuke.json`, when a record's id is not the one the proxy gives its fields, or when a registered record names no
 approver.
@@ -442,42 +450,52 @@ approver.
 On calibration the proxy holds record zero only: no `StorageTermsRegistered` or `StorageTermsDisabled` event between
 its deploy at block 4262795 and block 4310083.
 
-## First deploy on mainnet
+## First deploy of a Safe-owned proxy
 
-A Forge proxy on Filecoin mainnet (chain 314) is deployed once from the pinned checkout with upstream's
-`script/FWSSDeploy.s.sol`. The deploy fixes several values that later need a migration or the FilBeam controller to
-change; the table below gives Forge's values. The proxy ends up owned by a Safe, which is also its FilBeam controller
-and FilBeam beneficiary. Moving prod onto the proxy is a separate change to prod's tfvars.
+A Forge proxy on Filecoin mainnet (chain 314) or calibration (chain 314159) is deployed from the pinned checkout with
+upstream's `script/FWSSDeploy.s.sol`. Both chains follow the same steps, so calibration rehearses the mainnet deploy
+and every Safe transaction after it. The deploy fixes several values that later need a migration or the FilBeam
+controller to change; the tables below give Forge's values. The proxy ends up owned by the chain's Safe, which is also
+its FilBeam controller and FilBeam beneficiary. Moving a stage onto the proxy is a separate change: prod's tfvars on
+mainnet, and [path B](#path-b-deploy-a-fresh-proxy-and-reset-a-stage-onto-it) on calibration.
 
 ### 1. Inputs
 
 `FWSSDeploy` reads each dependency from the environment, else from the checkout's `deployments.json`. An unset
-variable falls back to upstream's records without a warning, so set every one.
+variable falls back to upstream's records without a warning, so set every one. The dependencies come from upstream's
+own FWSS proxy on the same chain, so Forge's proxy shares upstream's FilecoinPay, PDPVerifier and provider registry.
+
+| Chain value | Mainnet (314) | Calibration (314159) |
+|---|---|---|
+| Upstream's FWSS proxy | 0x8408502033C418E1bbC97cE9ac48E5528F371A9f | 0x02925630df557F957f70E112bA06e50965417CA0 |
+| `MAX_PROVING_PERIOD`, `CHALLENGE_WINDOW_SIZE` | 2880 and 60 epochs, the values upstream's mainnet proxy runs. The Piri alerts in `terraform/envs/grafana/alerts.tf` assume a 2880-epoch period on mainnet | 20 and 5 epochs, the values Forge's calibration proxy has run, so dev and staging tests see proofs within minutes |
+| The owner Safe | The mainnet Safe | The calibration Safe, created at [safe.filecoin.io](https://safe.filecoin.io) |
+| `ETH_RPC_URL` | A mainnet RPC | `chain.rpc_url` from the dev or staging tfvars |
 
 | Input | Value |
 |---|---|
-| `FILECOIN_PAY_ADDRESS` | Shared with upstream's mainnet proxy 0x8408502033C418E1bbC97cE9ac48E5528F371A9f: its `paymentsContractAddress()` |
+| `FILECOIN_PAY_ADDRESS` | Upstream's proxy's `paymentsContractAddress()` |
 | `PDP_VERIFIER_PROXY_ADDRESS` | Upstream's proxy's `pdpVerifierAddress()` |
 | `SERVICE_PROVIDER_REGISTRY_PROXY_ADDRESS` | Upstream's proxy's `serviceProviderRegistry()` |
 | `SESSION_KEY_REGISTRY_ADDRESS` | Upstream's proxy's `sessionKeyRegistry()` |
 | `USDFC_TOKEN_ADDRESS` | Upstream's proxy's `usdfcTokenAddress()`. Upstream's `deployments.json` has none for chain 314, so the deploy stops without it |
-| `FWSS_DISPATCHER_ADDRESS` | The ERC-1967 implementation of upstream's proxy (`cast implementation`). The deploy reuses it and checks its code hash against the one the release pins |
+| `FWSS_DISPATCHER_ADDRESS` | The ERC-1967 implementation of upstream's proxy (`cast implementation`). The deploy reuses it and checks its code hash against the one the release pins, and stops when upstream's proxy runs another dispatcher |
 | `FILBEAM_BENEFICIARY_ADDRESS` | The owner Safe. CDN egress payments go to it. It is built into `FWSSDataSetModule`, so changing it takes a new module and a migration. Upstream's `deployments.json` has none for chain 314 |
 | `FILBEAM_CONTROLLER_ADDRESS` | The owner Safe. The controller settles CDN payment rails and can terminate a data set's CDN service. Only the controller can hand the role on (`transferFilBeamController`), which the Safe does with an ordinary Safe transaction; the owner role cannot move it. Read from the environment only. The default in `tools/warm-storage-deploy-all.sh` is a calibration value |
-| `MAX_PROVING_PERIOD`, `CHALLENGE_WINDOW_SIZE` | 2880 and 60 epochs, the values upstream's mainnet proxy runs. The owner can change them later with `configureProvingPeriod`. The Piri alerts in `terraform/envs/grafana/alerts.tf` assume a 2880-epoch period on mainnet |
-| `SKIP_UPDATE_DEPLOYMENTS=true` | Keeps the checkout clean. Without it the deploy writes the new proxy over upstream's recorded mainnet proxy in `deployments.json`, and josuke stops building from a checkout with changes |
-| The owner Safe | Its address, signers and threshold are inputs supplied at deploy. It must already exist on chain 314 |
+| `MAX_PROVING_PERIOD`, `CHALLENGE_WINDOW_SIZE` | The chain's values above. The owner can change them later with `configureProvingPeriod` |
+| `SKIP_UPDATE_DEPLOYMENTS=true` | Keeps the checkout clean. Without it the deploy writes the new proxy over upstream's recorded proxy in `deployments.json`, and josuke stops building from a checkout with changes |
+| The owner Safe | Its address, signers and threshold are inputs supplied at deploy. It must already exist on the chain |
 | The deployer account | A keystore account or a hardware wallet that pays the gas. `FWSSDeploy` makes the broadcaster the owner, so the deployer owns the proxy until step 3 hands it to the Safe |
-| `ETH_RPC_URL` | A mainnet RPC. `josuke audit`, which is optional, needs one that serves the proxy's logs from its deploy block |
+| `ETH_RPC_URL` | The chain's RPC above. `josuke audit`, which is optional, needs one that serves the proxy's logs from its deploy block |
 
 Read the shared addresses from upstream's proxy, and check that the registry and PDPVerifier run the versions the
 release's `CHANGELOG.md` names:
 
 ```bash
 out=$(scripts/fwss-checkout.sh <dir>) && eval "$out"
-export ETH_RPC_URL=<mainnet RPC>
-cast chain-id                                   # 314; stop on any other
-UPSTREAM=0x8408502033C418E1bbC97cE9ac48E5528F371A9f
+export ETH_RPC_URL=<the chain's RPC>
+cast chain-id                                   # 314 or 314159; stop on any other
+UPSTREAM=<upstream's FWSS proxy on that chain>
 export FILECOIN_PAY_ADDRESS=$(cast call "$UPSTREAM" 'paymentsContractAddress()(address)')
 export PDP_VERIFIER_PROXY_ADDRESS=$(cast call "$UPSTREAM" 'pdpVerifierAddress()(address)')
 export SERVICE_PROVIDER_REGISTRY_PROXY_ADDRESS=$(cast call "$UPSTREAM" 'serviceProviderRegistry()(address)')
@@ -491,7 +509,7 @@ cast code "$SAFE"                               # contract code, never 0x
 cast call "$SAFE" 'getOwners()(address[])'      # the signers supplied at deploy
 cast call "$SAFE" 'getThreshold()(uint256)'     # the threshold supplied at deploy
 export FILBEAM_BENEFICIARY_ADDRESS=$SAFE FILBEAM_CONTROLLER_ADDRESS=$SAFE
-export MAX_PROVING_PERIOD=2880 CHALLENGE_WINDOW_SIZE=60
+export MAX_PROVING_PERIOD=<2880 or 20> CHALLENGE_WINDOW_SIZE=<60 or 5>
 export SKIP_UPDATE_DEPLOYMENTS=true
 ```
 
@@ -506,10 +524,16 @@ forge script script/FWSSDeploy.s.sol --rpc-url "$ETH_RPC_URL" --sender <deployer
 ```
 
 `make erc8167` builds the dispatcher artifacts with the evm CLI, as the script asks. The simulation sends nothing and
-prints the proxy address. Then add `--account <deployer keystore> --broadcast --skip-simulation` (or the hardware
-wallet's flags from [Owner sends](#owner-sends)) to deploy, as path B step 1 describes, including what to do when it
-stops partway. The deploy creates each module, the `selectors()` contract, the migration, the initializer and the proxy,
-one transaction each.
+prints the proxy address the deploy will produce at the deployer's current nonce. Then add `--account <deployer
+keystore> --broadcast --skip-simulation` (or the hardware wallet's flags from [Owner sends](#owner-sends)) to deploy.
+The deploy creates each module, the `selectors()` contract, the migration, the initializer and the proxy, one
+transaction each.
+
+Without `--skip-simulation`, forge sets each gas limit from its local EVM, and a Filecoin node rejects the first
+transaction ("'GasLimit' field cannot be less than the cost of storing a message on chain"). If the deploy stops
+partway, do not run it again: a second run starts at the next nonce and deploys every contract at new addresses.
+Forge reads the script path relative to the working directory, and from the repository root fails with "contract
+source info format must be `<path>:<contractname>`".
 
 ```bash
 export PROXY=<the proxy address the deploy printed>
@@ -517,7 +541,7 @@ export PROXY=<the proxy address the deploy printed>
 
 Check the proxy with read-only calls: `VERSION()` is the release, `owner()` is the deployer, `cast implementation`
 is `$FWSS_DISPATCHER_ADDRESS`, `viewContractAddress()` is the proxy, `getPDPConfig()` returns the proving period and
-challenge window (2880 and 60), `filBeamControllerAddress()` and `filBeamBeneficiaryAddress()` are `$SAFE`, every
+challenge window from step 1, `filBeamControllerAddress()` and `filBeamBeneficiaryAddress()` are `$SAFE`, every
 dependency getter in step 1 returns its input, and `getStorageTerms` of id zero returns `$USDFC_TOKEN_ADDRESS`, 18, a
 zero salt, 2.5 USDFC and `true`.
 
@@ -609,11 +633,13 @@ The entry is accepted when `josuke verify` and `josuke check` pass. `josuke audi
 installed from its logs and checks each is recorded. It is optional, and runs when an RPC that serves the proxy's logs
 and state from its deploy block is at hand; on calibration the public Glif RPC keeps about 14 days. Add record zero to
 `fwss/storage-terms.json` with the proxy's creation transaction and block, and commit both files in one pull request.
-Register Forge's axlUSDC terms as [Register terms](#register-terms) shows, one record per deal.
+Register Forge's axlUSDC terms as [Register terms](#register-terms) shows, one record per deal; on calibration the
+token is the 6-decimal test token Forge deploys.
 
 ### 5. Before a stage uses it
 
-Pointing prod at the proxy is separate work: the `chain` block in `terraform/envs/prod/platform/terraform.tfvars`,
+On calibration, path B moves dev and staging onto the proxy from its step 2. On mainnet, pointing prod at the proxy is
+separate work: the `chain` block in `terraform/envs/prod/platform/terraform.tfvars`,
 the payer's funding and operator approval, and each node's `node.env` in infra-nodes. The payer's deposit and operator
 approval are in axlUSDC.
 
