@@ -206,11 +206,12 @@ smoke:
 .PHONY: check
 check:
 	@set -euo pipefail; \
-	  unformatted=$$(gofmt -l cmd internal); \
+	  unformatted=$$(gofmt -l cmd internal fwss); \
 	if [ -n "$$unformatted" ]; then \
 		echo "gofmt needed for:"; echo "$$unformatted"; exit 1; \
 	fi
 	go vet ./...
+# Includes fwss/, whose test validates the FWSS ledger against josuke's schema.
 	go test ./...
 	tofu -chdir=terraform fmt -check -recursive
 	set -euo pipefail; git ls-files -z '*.sh' | xargs -0 -r shellcheck
@@ -242,5 +243,5 @@ check:
 
 .PHONY: fmt
 fmt:
-	gofmt -w cmd internal
+	gofmt -w cmd internal fwss
 	tofu -chdir=terraform fmt -recursive
