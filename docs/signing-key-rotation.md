@@ -56,9 +56,14 @@ REGISTRY=$(cast call "$FWSS" 'sessionKeyRegistry()(address)' --rpc-url "$RPC_URL
 # The payer is the wallet every node names as PAYER_ADDRESS in
 # infra-nodes, checked out beside this repository. It must be one address.
 PAYER=$(sed -n 's/^PAYER_ADDRESS=//p' ../infra-nodes/nodes/"$STAGE"/*/node.env | sort -u)
-KEY=$(aws ssm get-parameter --name "/forge-central/$STAGE/signing-service/signing-key.address" \
+KEY=$(aws ssm get-parameter --region us-east-2 \
+  --name "/forge-central/$STAGE/signing-service/signing-key.address" \
   --query Parameter.Value --output text)
+echo "${KEY:?the signing key address is missing}"
 ```
+
+Every stage runs in us-east-2. Without `--region`, the CLI looks in the
+profile's region and reports `ParameterNotFound`.
 
 Check when the grant expires. The registry keeps one expiry per permission, as
 a Unix timestamp, and 0 means no grant:
