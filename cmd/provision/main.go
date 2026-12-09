@@ -19,6 +19,9 @@
 // apply must not move money, issue a credential or delete a registration. An
 // operator runs each one through a script in scripts/ that shows the plan and
 // asks before acting. The switch in handle lists them all.
+//
+// The same image also runs the fwss-watch function, which reads the stage's
+// FWSS proxy on a schedule; see fwsswatch.go.
 package main
 
 import (
@@ -252,6 +255,10 @@ var baseLogger = slog.New(slog.NewJSONHandler(os.Stderr, nil))
 
 func main() {
 	slog.SetDefault(baseLogger)
+	if os.Getenv("FORGE_FUNCTION") == fwssWatchFunction {
+		lambda.Start(fwssWatch)
+		return
+	}
 	lambda.Start(handle)
 }
 
