@@ -86,7 +86,7 @@ func (c *HiltClient) AddProvider(ctx context.Context, providerDID, region string
 		return err
 	}
 
-	err = c.admin.AddProvider(ctx, parsed, region, nodes)
+	err = c.admin.AddProvider(ctx, parsed, region, nodes, nil, nil)
 	if err == nil || isAlreadyRegistered(err) {
 		return nil
 	}
@@ -106,7 +106,7 @@ func (c *HiltClient) SetProviderNodes(ctx context.Context, providerDID string, n
 		return err
 	}
 
-	if err := c.admin.SetProviderNodes(ctx, parsed, nodes); err != nil {
+	if err := c.admin.SetProviderNodes(ctx, parsed, nodes, nil, nil); err != nil {
 		return fmt.Errorf("set %s's storage nodes: %w", providerDID, err)
 	}
 	return nil
