@@ -1,7 +1,8 @@
 # Rotating the signing service's session key
 
-This runbook is for a stage whose payer is a hardware wallet that grants
-piri-signing-service a session key in the SessionKeyRegistry. The signing
+This runbook is for a stage whose payer, a hardware wallet or a Safe multisig,
+grants piri-signing-service a session key in the SessionKeyRegistry. Staging's
+payer is a Safe, managed through https://safe.filecoin.io/. The signing
 service holds that key as `signing-service/signing-key` in Secrets Manager. Each
 Piri sends the service's signatures to warm storage (FWSS), which accepts them
 only while the payer's grant to the key is in force.
@@ -11,8 +12,9 @@ key means changing the payer, which this runbook does not cover.
 
 ## The grant
 
-The hardware wallet holder grants the key three permissions, named by their
-EIP-712 typehashes:
+The payer grants the key three permissions, named by their EIP-712 typehashes.
+CreateDataSet covers data sets created under storage terms too: FWSS checks a
+`CreateDataSetWithStorageTerms` signature against the same permission.
 
 | Permission            | Typehash                                                             |
 | --------------------- | -------------------------------------------------------------------- |
@@ -21,6 +23,21 @@ EIP-712 typehashes:
 | SchedulePieceRemovals | `0x5415701e313bb627e755b16924727217bb356574fe20e7061442c200b0822b22` |
 
 Do not grant TerminateService. Piri never asks for it.
+
+A Safe sends each `login` and `revoke` below as a Safe transaction. Build its
+calldata on each signer's machine, with `$STAGE`, `$REGISTRY` and `$KEY` set
+by the commands below, and propose it in the Transaction Builder with
+`$REGISTRY` as the target and a value of 0:
+
+```bash
+EXPIRY=$(( $(date +%s) + 90*24*3600 ))
+cast calldata 'login(address,uint256,bytes32[],string)' "$KEY" "$EXPIRY" \
+  '[0x25ebf20299107c91b4624d5bac3a16d32cabf0db23b450ee09ab7732983b1dc9,0x954bdc254591a7eab1b73f03842464d9283a08352772737094d710a4428fd183,0x5415701e313bb627e755b16924727217bb356574fe20e7061442c200b0822b22]' \
+  "$STAGE"
+```
+
+The revoke is `cast calldata 'revoke(address,bytes32[],string)'` with the old
+key, the same list and the stage.
 
 The grant expires. Once it does, FWSS rejects every AddPieces signature, and
 every Piri of the stage stops adding pieces at once. Each Piri retries a batch
@@ -36,12 +53,17 @@ CHAIN=$(tofu -chdir=terraform/envs/$STAGE/platform output -json platform | jq .c
 RPC_URL=$(jq -r .rpc_url <<<"$CHAIN")
 FWSS=$(jq -r .contracts.fwss <<<"$CHAIN")
 REGISTRY=$(cast call "$FWSS" 'sessionKeyRegistry()(address)' --rpc-url "$RPC_URL")
-# The payer is the hardware wallet every node names as PAYER_ADDRESS in
+# The payer is the wallet every node names as PAYER_ADDRESS in
 # infra-nodes, checked out beside this repository. It must be one address.
 PAYER=$(sed -n 's/^PAYER_ADDRESS=//p' ../infra-nodes/nodes/"$STAGE"/*/node.env | sort -u)
-KEY=$(aws ssm get-parameter --name "/forge-central/$STAGE/signing-service/signing-key.address" \
+KEY=$(aws ssm get-parameter --region us-east-2 \
+  --name "/forge-central/$STAGE/signing-service/signing-key.address" \
   --query Parameter.Value --output text)
+echo "${KEY:?the signing key address is missing}"
 ```
+
+Every stage runs in us-east-2. Without `--region`, the CLI looks in the
+profile's region and reports `ParameterNotFound`.
 
 Check when the grant expires. The registry keeps one expiry per permission, as
 a Unix timestamp, and 0 means no grant:
@@ -58,7 +80,7 @@ done
 
 ## Renewing the grant
 
-Renew before the expiry: the hardware wallet holder calls `login` again for the
+Renew before the expiry: the payer calls `login` again for the
 same key, with a later expiry. `login` overwrites the expiry of each permission
 it names, so nothing needs revoking and the signing service needs no deploy.
 
@@ -101,10 +123,10 @@ expiry check above afterwards.
    apps job that follows it in the same run redeploys the signing service with
    the new secret. From that moment until step 4 lands, the service signs with
    a key that holds no grant, and AddPieces fails on every Piri. Have the
-   hardware wallet holder ready before merging. Once the apps job finishes,
+   payer's signers ready before merging. Once the apps job finishes,
    read the new address into `$KEY` again.
 
-4. **Grant the new key.** The hardware wallet holder calls `login` for the new
+4. **Grant the new key.** The payer calls `login` for the new
    address, with all three permissions:
 
    ```text
@@ -126,7 +148,7 @@ expiry check above afterwards.
    land, follow "Piri is not adding aggregates on chain" in infra-nodes'
    runbook.
 
-6. **Revoke the old key.** The hardware wallet holder calls `revoke` for the
+6. **Revoke the old key.** The payer calls `revoke` for the
    address recorded in step 1:
 
    ```text
