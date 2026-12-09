@@ -33,6 +33,13 @@ chain = {
   }
 }
 
+# Tokens the fund phase can fund besides USDFC. FFTT is the Fil Forge Test
+# Token, a 6-decimal stand-in for axlUSDC on Calibration:
+#   https://github.com/fil-forge/testnet-token
+payment_tokens = {
+  fftt = { address = "0xCaBab4e06A411c374d7BCFC8DF0f84D87f5c0d13", decimals = 6 }
+}
+
 # The appliances this stage serves: each region label and its machines, each
 # named by one letter and mapped to its egress IPv4 address. Adding a region
 # creates the transit key its node's OpenBao seals against and the IAM user it

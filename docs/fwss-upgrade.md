@@ -224,7 +224,8 @@ Copy all three limits of the payer's approval for the FWSS it leaves, which File
 The defaults (3 USDFC lockup, 0.1 USDFC per epoch, 86,400 epochs) are smelt's, and a shorter period than the old
 approval's can make new proof sets fail to lock up. The old proof sets keep their lockup, and the fund phase skips the
 deposit whenever the account's total funds exceed it, so pass `--force-deposit` when little of that total is
-available. The script prints its plan and asks before it signs.
+available. The script prints its plan and asks before it signs. Operator approvals are per token, so a stage that
+lists `payment_tokens` repeats the command with `FUND_ARGS="--token <name> ..."` for each entry.
 
 ### 4. Reset the node, then central
 

@@ -76,6 +76,11 @@ resource "aws_lambda_function" "this" {
       FORGE_USDFC_ADDRESS        = var.chain.contracts.usdfc_token
       FORGE_FILECOIN_PAY_ADDRESS = var.chain.contracts.filecoin_pay
       FORGE_FWSS_ADDRESS         = var.chain.contracts.fwss
+      }, length(var.payment_tokens) == 0 ? {} : {
+      # Used only by the fund phase. Set only when the stage configures a
+      # token beyond USDFC, so a stage without one keeps the environment it
+      # had before payment tokens existed.
+      FORGE_PAYMENT_TOKENS = jsonencode(var.payment_tokens)
       }, var.backup_replica_region == null ? {} : {
       FORGE_BACKUP_REPLICA_REGION = var.backup_replica_region
       }, var.pandora_db_connection == null ? {} : {

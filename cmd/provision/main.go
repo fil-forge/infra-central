@@ -150,9 +150,13 @@ type Request struct {
 
 	// --- fund phase only ---
 
-	// Amounts are decimal USDFC strings exactly as the operator typed them, so
-	// the number shown in the confirmation prompt is the number that is signed.
-	// Empty means the default.
+	// Token names the payment token to fund: "usdfc", or a name from the
+	// stage's payment_tokens. Empty means USDFC.
+	Token string `json:"token,omitempty"`
+
+	// Amounts are decimal strings in whole tokens of Token, exactly as the
+	// operator typed them, so the number shown in the confirmation prompt is
+	// the number that is signed. Empty means the default.
 	Deposit         string `json:"deposit,omitempty"`
 	LockupAllowance string `json:"lockup_allowance,omitempty"`
 	RateAllowance   string `json:"rate_allowance,omitempty"`

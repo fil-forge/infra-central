@@ -824,7 +824,7 @@ wallet. Both need tFIL on Calibration or FIL on mainnet. Faucet:
 USDFC per day, which is why the amounts below stay small.
 
 **Depositing into FilecoinPay.** USDFC sitting in the payer's wallet is not
-enough. Creating a proof set locks up around 0.9 USDFC, and lockup can only draw
+enough. Creating a proof set locks up 0.62 USDFC, and lockup can only draw
 on funds _deposited into_ the FilecoinPay contract, so a freshly faucet-funded
 wallet still fails with `InsufficientLockupFunds(..., Available=0)`.
 
@@ -858,9 +858,45 @@ scripts/fund-payer.sh --stage staging --deposit 3 --force-deposit
 Terraform never invokes this phase. An apply must not move money, so funding is
 always an explicit operator action.
 
-Two preconditions are checked before anything is signed: the RPC must report the
-chain id the stage expects, and the payer wallet must already hold at least the
-deposit amount. Neither is recoverable by this tooling, so both fail loudly.
+Three preconditions are checked before anything is signed: the RPC must report
+the chain id the stage expects, the token's `decimals()` must equal the
+configured decimals, and the payer wallet must already hold at least the
+deposit amount. None is recoverable by this tooling, so each fails loudly.
+
+**Paying in another token.** The phase funds USDFC at 18 decimals unless the
+request names another token. A data set created under a storage terms record
+for another token locks up in that token, and FilecoinPay keeps balances and
+operator approvals per token, so the payer needs a deposit and a warm storage
+approval in it too. Creation checks 0.62 tokens available, a lockup allowance
+0.62 above current usage, a rate allowance covering the per-epoch fee and a
+maximum lockup period of 86,400 epochs, all of which the defaults cover.
+
+Staging's second token is [FFTT](https://github.com/fil-forge/testnet-token),
+the Fil Forge Test Token: a 6-decimal ERC-20 on Calibration that stands in for
+axlUSDC, which is not actively bridged to Calibration. Its platform
+`terraform.tfvars` lists it:
+
+```hcl
+payment_tokens = {
+  fftt = { address = "0xCaBab4e06A411c374d7BCFC8DF0f84D87f5c0d13", decimals = 6 }
+}
+```
+
+Anyone can mint up to 10,000 FFTT per call, so top up the payer wallet with
+the `mint` command in the testnet-token README, then fund it by name:
+
+```bash
+make fund-payer STAGE=staging FUND_ARGS="--token fftt"
+```
+
+The stage's provision image must include payment tokens. The script refuses,
+before anything is signed, when the Lambda plans for a token other than the
+one named.
+
+Amounts are always typed in whole tokens and scaled by the token's decimals, so
+`--deposit 3` is 3,000,000 base units at 6 decimals. With no `payment_tokens`
+the Lambda's environment carries no token list and `--token` accepts only
+`usdfc`.
 
 To read the balances without invoking anything:
 

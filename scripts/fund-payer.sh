@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Move USDFC into the payer's FilecoinPay account so proof set creation can lock
-# up against it.
+# Move a payment token into the payer's FilecoinPay account and approve warm
+# storage in it, so proof set creation can lock up against it. The token is
+# USDFC unless --token names one of the stage's payment_tokens.
 #
 # The signing happens inside the provision Lambda, in AWS. This script only
 # invokes it. That is the difference from smelt's scripts/staging-fund-payer.sh,
@@ -12,24 +13,27 @@
 #   2. after you approve it, with confirmation, which signs and broadcasts
 #
 # Usage:
-#   scripts/fund-payer.sh [--stage staging] [--deposit 3] [--yes]
+#   scripts/fund-payer.sh [--stage staging] [--token usdfc] [--deposit 3] [--yes]
 #
 # Options:
 #   --stage             stage to fund                     (default: staging)
-#   --deposit           USDFC to deposit                  (default: 3)
-#   --lockup-allowance  operator lockup cap, USDFC        (default: 3)
-#   --rate-allowance    operator rate cap, USDFC/epoch    (default: 0.1)
+#   --token             payment token to fund             (default: usdfc)
+#   --deposit           tokens to deposit                 (default: 3)
+#   --lockup-allowance  operator lockup cap, tokens       (default: 3)
+#   --rate-allowance    operator rate cap, tokens/epoch   (default: 0.1)
 #   --max-lockup-period operator period cap, epochs       (default: 86400)
 #   --force-deposit     deposit even if the account already holds enough
 #   --yes               skip the interactive prompt (for a reviewed pipeline)
 #
 # Prerequisites:
 #   - AWS credentials for the account holding the stage
-#   - the payer wallet already holds >= the deposit amount in USDFC; faucet it at
-#     https://forest-explorer.chainsafe.dev/faucet/calibnet_usdfc (10/day cap)
+#   - the payer wallet already holds >= the deposit amount in the token; faucet
+#     USDFC at https://forest-explorer.chainsafe.dev/faucet/calibnet_usdfc
+#     (10/day cap)
 set -euo pipefail
 
 STAGE="${STAGE:-staging}"
+TOKEN=usdfc
 DEPOSIT="${DEPOSIT:-3}"
 LOCKUP_ALLOWANCE="${LOCKUP_ALLOWANCE:-3}"
 RATE_ALLOWANCE="${RATE_ALLOWANCE:-0.1}"
@@ -40,13 +44,14 @@ ASSUME_YES=false
 while [ $# -gt 0 ]; do
   case "$1" in
     --stage)             STAGE="$2"; shift 2 ;;
+    --token)             TOKEN="$2"; shift 2 ;;
     --deposit)           DEPOSIT="$2"; shift 2 ;;
     --lockup-allowance)  LOCKUP_ALLOWANCE="$2"; shift 2 ;;
     --rate-allowance)    RATE_ALLOWANCE="$2"; shift 2 ;;
     --max-lockup-period) MAX_LOCKUP_PERIOD="$2"; shift 2 ;;
     --force-deposit)     FORCE_DEPOSIT=true; shift ;;
     --yes|-y)            ASSUME_YES=true; shift ;;
-    -h|--help)           sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help)           sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *)                   echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -66,12 +71,13 @@ invoke() {
   local confirm="$1" payload response out
   payload="$(jq -nc \
     --argjson confirm "$confirm" \
+    --arg token "$TOKEN" \
     --arg deposit "$DEPOSIT" \
     --arg lockup "$LOCKUP_ALLOWANCE" \
     --arg rate "$RATE_ALLOWANCE" \
     --argjson period "$MAX_LOCKUP_PERIOD" \
     --argjson force "$FORCE_DEPOSIT" \
-    '{phase:"fund", confirm:$confirm, deposit:$deposit, lockup_allowance:$lockup,
+    '{phase:"fund", confirm:$confirm, token:$token, deposit:$deposit, lockup_allowance:$lockup,
       rate_allowance:$rate, max_lockup_period:$period, force_deposit:$force}')"
 
   out="$(mktemp)" || return 1
@@ -98,18 +104,38 @@ invoke() {
 
 echo "=== Fund the ${STAGE} payer ==="
 echo "  Lambda:   $FUNCTION"
-echo "  Deposit:  $DEPOSIT USDFC"
-echo "  Lockup:   $LOCKUP_ALLOWANCE USDFC cap at $RATE_ALLOWANCE USDFC/epoch, $MAX_LOCKUP_PERIOD epochs"
+echo "  Token:    $TOKEN"
+echo "  Deposit:  $DEPOSIT"
+echo "  Lockup:   $LOCKUP_ALLOWANCE cap at $RATE_ALLOWANCE/epoch, $MAX_LOCKUP_PERIOD epochs"
 echo
 
 echo "Reading the chain (nothing is signed yet)…"
 plan="$(invoke false)"
 
+# An image built before payment tokens drops the token from the request and
+# plans USDFC under its old field names, with no token in the plan. That is
+# still the right plan for USDFC, so only another token is refused.
+planned="$(jq -r '.fund_plan.token.symbol // empty' <<<"$plan")"
+want="$(tr '[:upper:]' '[:lower:]' <<<"$TOKEN")"
+if [ -z "$planned" ] && [ "$want" = usdfc ]; then
+  :
+elif [ "$(tr '[:upper:]' '[:lower:]' <<<"$planned")" != "$want" ]; then
+  echo "ERROR: the $FUNCTION Lambda did not plan for token $TOKEN, so its image predates payment tokens." >&2
+  echo "Set a newer provision image for $STAGE; nothing was signed." >&2
+  exit 1
+fi
+
 jq -r '
+  (.fund_plan.token.symbol // "USDFC") as $sym |
   "  Payer:          \(.fund_plan.payer)",
   "  Chain:          \(.fund_plan.chain_id)",
-  "  Wallet balance: \(.fund_plan.wallet_balance_usdfc) USDFC",
-  "  Account funds:  \(.fund_plan.account_funds_usdfc) USDFC",
+  (if .fund_plan.token then
+    "  Token:          \($sym) \(.fund_plan.token.address), \(.fund_plan.token.decimals) decimals, matching the token"
+  else
+    "  Token:          USDFC"
+  end),
+  "  Wallet balance: \(.fund_plan.wallet_balance // .fund_plan.wallet_balance_usdfc) \($sym)",
+  "  Account funds:  \(.fund_plan.account_funds // .fund_plan.account_funds_usdfc) \($sym)",
   "",
   "Transactions to broadcast:",
   (.fund_plan.actions[] | "  - \(.)")
@@ -129,5 +155,5 @@ result="$(invoke true)"
 jq -r '
   (.fund_result.transactions[] | "  ✓ \(.action)  \(.hash)  block \(.block)"),
   "",
-  "FilecoinPay account funds now: \(.fund_result.account_funds_after_usdfc) USDFC"
+  "FilecoinPay account funds now: \(.fund_result.account_funds_after // .fund_result.account_funds_after_usdfc) \(.fund_result.token.symbol // "USDFC")"
 ' <<<"$result"

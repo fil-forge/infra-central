@@ -58,6 +58,15 @@ variable "chain" {
   })
 }
 
+variable "payment_tokens" {
+  description = "Tokens the fund phase can fund besides USDFC, each name mapped to an address and decimals. Validated in the platform module. Empty leaves FORGE_PAYMENT_TOKENS unset."
+  type = map(object({
+    address  = string
+    decimals = number
+  }))
+  default = {}
+}
+
 variable "db_host" {
   type = string
 }
