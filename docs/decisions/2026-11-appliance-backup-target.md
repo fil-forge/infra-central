@@ -13,6 +13,11 @@
 > reset rather than restored from long history ([RFC 43](https://github.com/fil-one/RFC/pull/43)),
 > so it gives up RFC 37's 35 days by choice.
 
+> **Update 2026-12-09:** A writer can also read base backup stop sentinels, which WAL-G checks for
+> before each base backup from v3.0.10. "What a writer can do" below lists the access before that.
+> See [Backup writers can read WAL-G's base backup stop
+> sentinels](2026-12-backup-stop-sentinels.md).
+
 Regional appliances push their Postgres WAL and base backups
 ([FIL-1599](https://linear.app/filecoin-foundation/issue/FIL-1599)) and their OpenBao raft snapshots
 ([FIL-1745](https://linear.app/filecoin-foundation/issue/FIL-1745)) off the host. [RFC 37]'s

@@ -311,7 +311,9 @@ following:
 - WAL-G writes under `WALG_S3_PREFIX=s3://<bucket>/<region>/postgres`. Leave `S3_RETENTION_PERIOD`
   unset, so the bucket's compliance lock applies for the stage's `retention_days`. The key can read
   back only the timeline history files under that prefix, which WAL-G checks before overwriting
-  one, and can delete nothing.
+  one, and the base backup stop sentinels, which it checks for before a base backup
+  ([decisions/2026-12-backup-stop-sentinels.md](decisions/2026-12-backup-stop-sentinels.md)), and
+  can delete nothing.
 - Set `S3_ENABLE_VERSIONING=disabled` for WAL-G. Left unset, WAL-G asks S3 whether the bucket is
   versioned, and the key is not allowed to ask. A versioned bucket would switch WAL-G to listing
   object versions, which the key cannot do either. The bucket's lock and lifecycle rules still apply.
