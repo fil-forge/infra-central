@@ -48,8 +48,8 @@ payment_tokens = {
 # named by one letter and mapped to its egress IPv4 address. Adding a region
 # creates the transit key its node's OpenBao seals against and the IAM user it
 # writes backups as. Each machine's unseal token is bound to its address, and
-# the signing service admits only the listed addresses, since it signs with the
-# payer key for whoever reaches it. Removing a machine revokes its token.
+# the signing service admits only the listed addresses, since it signs for the
+# payer, as the Safe's session key, for whoever reaches it. Removing a machine revokes its token.
 # Retiring a region moves its label to retired_appliance_regions, which destroys
 # the key and the user and revokes every machine's token; a retired label stays
 # in that list. docs/appliance-onboarding.md is the procedure for each.

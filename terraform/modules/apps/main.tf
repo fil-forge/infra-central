@@ -442,7 +442,7 @@ module "signing_service" {
   health_check_command = "wget -q --spider http://127.0.0.1:7446/healthcheck"
   health_check_path    = "/healthcheck"
 
-  # It signs with the payer key for whoever reaches it, so only the appliances'
+  # It signs for the payer for whoever reaches it, so only the appliances'
   # addresses get through. A stage that admits no address gets no route.
   hostname             = local.signer_routed ? local.host["signing-service"] : null
   allowed_source_cidrs = local.signer_routed ? local.signer_cidrs : null

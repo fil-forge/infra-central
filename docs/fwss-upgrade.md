@@ -292,6 +292,22 @@ service's. It moves the stage's FWSS proxy watch to the new proxy too.
 
 ### 3. Approve the new FWSS as the payer's operator
 
+How the payer approves depends on who holds its key. `PAYER_ADDRESS` in the node's `node.env` names it, and
+`cast code <payer>` returns code for a Safe and `0x` for a single-key wallet.
+
+**A payer that is a Safe**, as on staging, approves with Safe transactions, built with `cast calldata` and proposed in
+the Transaction Builder as [Owner sends](#owner-sends) describes:
+
+- **The approval:** FilecoinPay's `setOperatorApproval(token, <new FWSS>, true, rateAllowance, lockupAllowance,
+  maxLockupPeriod)` in the token the stage's storage terms name, with the limits chosen as below. A Safe that pays in
+  a new token deposits it with FilecoinPay's `deposit` first.
+- **The session key:** the signing service signs each data set request as the payer, and a Safe cannot sign them
+  itself, so the Safe grants `signing-service/signing-key` a session key in the new FWSS's `sessionKeyRegistry()`.
+  [signing-key-rotation.md](signing-key-rotation.md) gives the grant and the check that it is in force. The grant
+  must be in force before step 5, when `piri init` creates the proof sets.
+
+**A payer whose key is `signing-service/signing-key`** approves from infra-central, which signs with that key in AWS:
+
 ```bash
 make fund-payer STAGE=<stage> \
   FUND_ARGS="--lockup-allowance <cap> --rate-allowance <cap> --max-lockup-period <epochs> --force-deposit"
@@ -332,6 +348,11 @@ database. When the stage pays under a registered record, the same change sets Pi
 record's id from [`fwss/storage-terms.json`](../fwss/storage-terms.json), so each new proof set is created under it
 ([Storage terms](#storage-terms)).
 
+A change to the node's `PAYEE_ADDRESS` needs one more step before the merge. Piri sends the payee only when it
+registers its provider, and the reset keeps the registration, so each provider is removed from the
+ServiceProviderRegistry first and registers again under a new provider id. infra-nodes' RUNBOOK covers it under
+"Change the payee of a node's Piris". Each owner wallet needs at least 6 tFIL for it, since registering again costs 5.
+
 Then, on the appliance host, bring the checkout to that commit and follow [reset-apps.md](reset-apps.md) step 3:
 
 ```bash
@@ -348,8 +369,8 @@ it back on, so nothing starts Piri on the old FWSS in between. Keep the window s
 
 Continue from step 5 of [reset-apps.md](reset-apps.md): onboard each Piri with the command
 `scripts/host/onboarding-request.sh` prints, reset FilOne's tenants for the region with
-`bin/reset-region-provisioning.ts`, and run `make smoke STAGE=<stage>`. Each Piri keeps its keys and wallet, so its
-provider registration is reused and its wallet needs no funding. Check that each new proof set has the new FWSS as its
+`bin/reset-region-provisioning.ts`, and run `make smoke STAGE=<stage>`. Each Piri keeps its keys and wallet. Its
+provider registration is reused unless step 5 removed it for a new payee. Check that each new proof set has the new FWSS as its
 listener, then that it gains pieces and records a proof, as in path A step 7.
 
 ## Storage terms
