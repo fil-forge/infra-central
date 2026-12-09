@@ -477,7 +477,7 @@ own FWSS proxy on the same chain, so Forge's proxy shares upstream's FilecoinPay
 |---|---|---|
 | Upstream's FWSS proxy | 0x8408502033C418E1bbC97cE9ac48E5528F371A9f | 0x02925630df557F957f70E112bA06e50965417CA0 |
 | `MAX_PROVING_PERIOD`, `CHALLENGE_WINDOW_SIZE` | 2880 and 60 epochs, the values upstream's mainnet proxy runs. The Piri alerts in `terraform/envs/grafana/alerts.tf` assume a 2880-epoch period on mainnet | 20 and 5 epochs, the values Forge's calibration proxy has run, so dev and staging tests see proofs within minutes |
-| The owner Safe | The mainnet Safe | The calibration Safe 0x34eB4bdD6A54c1A921D09A59aac0656b89fC4E8E, created at [safe.filecoin.io](https://safe.filecoin.io). Its signers are 0x66ea6779E3a44A3c64a1b9513142AA4c7bF2d683 (bajtos, a Ledger) and 0xDb3b19d1917107A5D2D2fadBa609C9Ac20902D52 (srdjan), and its threshold is 2 |
+| The owner Safe | The mainnet Safe | The calibration Safe 0x34eB4bdD6A54c1A921D09A59aac0656b89fC4E8E, created at [safe.filecoin.io](https://safe.filecoin.io). Its signers are 0x66ea6779E3a44A3c64a1b9513142AA4c7bF2d683 (miroslav, a Ledger) and 0xDb3b19d1917107A5D2D2fadBa609C9Ac20902D52 (srdjan), and its threshold is 2 |
 | `ETH_RPC_URL` | A mainnet RPC | `chain.rpc_url` from the dev or staging tfvars |
 
 | Input | Value |
