@@ -28,7 +28,8 @@ run "grants_the_writer_access_from_any_source_address" {
 
 # The decision record's "no appliance can read a backup" rests on this: the
 # writer reads only the two kinds of small file WAL-G checks before an upload,
-# under its own region's prefix, and has no action beyond the four it needs.
+# under its own region's prefix, lists only that prefix, and has no action
+# beyond the four it needs.
 run "lets_the_writer_read_only_history_files_and_stop_sentinels" {
   command = plan
 
@@ -55,5 +56,17 @@ run "lets_the_writer_read_only_history_files_and_stop_sentinels" {
       "s3:PutObject", "s3:AbortMultipartUpload", "s3:GetObject", "s3:ListBucket",
     ])
     error_message = "The writer's policy should grant PutObject, AbortMultipartUpload, GetObject and ListBucket and nothing else."
+  }
+
+  assert {
+    condition = [
+      for statement in data.aws_iam_policy_document.writer["any-region"].statement : [
+        for c in statement.condition : { test = c.test, variable = c.variable, values = toset(c.values) }
+      ]
+      if contains(statement.actions, "s3:ListBucket")
+      ] == [[
+        { test = "StringLike", variable = "s3:prefix", values = toset(["any-region/*"]) },
+    ]]
+    error_message = "The writer should list only under its own region's prefix."
   }
 }

@@ -6,8 +6,7 @@
 # region's user can add objects under its own prefix and read nothing but two
 # kinds of small file WAL-G checks before an upload: Postgres timeline history
 # files and base backup stop sentinels. Why it is shaped this way is in
-# docs/decisions/2026-11-appliance-backup-target.md and, for the sentinels,
-# docs/decisions/2026-12-backup-stop-sentinels.md.
+# docs/decisions/2026-11-appliance-backup-target.md.
 #
 # The access keys are not created here. The provision Lambda's
 # appliance-backup-key phase mints them, so no secret enters Terraform state.
@@ -227,9 +226,9 @@ data "aws_iam_policy_document" "writer" {
   }
 
   # From v3.0.10, WAL-G checks whether a base backup's stop sentinel already
-  # exists before it uploads the backup, and fails the backup on any answer but
-  # the object or a 404. A sentinel holds the backup's name, WAL positions,
-  # sizes and timestamps, and no table data.
+  # exists before it uploads the backup, and goes ahead only on a 404. A
+  # sentinel holds backup metadata (WAL positions, sizes, times, the host name
+  # and data directory) and no table data.
   statement {
     sid       = "ReadOwnBackupStopSentinels"
     actions   = ["s3:GetObject"]
@@ -237,8 +236,9 @@ data "aws_iam_policy_document" "writer" {
   }
 
   # Lets the reads above answer 404 for a file that does not exist yet, where
-  # without ListBucket S3 answers 403 and WAL-G fails. The prefix keeps
-  # each appliance from listing the key names of every other region's backups.
+  # without ListBucket S3 answers 403 and WAL-G fails, and lets WAL-G list a
+  # base backup's folder before it uploads one. The prefix keeps each appliance
+  # from listing the key names of every other region's backups.
   statement {
     sid       = "ListOwnPrefix"
     actions   = ["s3:ListBucket"]

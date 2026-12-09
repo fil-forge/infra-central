@@ -13,10 +13,11 @@
 > reset rather than restored from long history ([RFC 43](https://github.com/fil-one/RFC/pull/43)),
 > so it gives up RFC 37's 35 days by choice.
 
-> **Update 2026-12-09:** A writer can also read base backup stop sentinels, which WAL-G checks for
-> before each base backup from v3.0.10. "What a writer can do" below lists the access before that.
-> See [Backup writers can read WAL-G's base backup stop
-> sentinels](2026-12-backup-stop-sentinels.md).
+> **Update 2026-12-09:** A writer can also read its region's WAL-G base backup stop sentinels,
+> `<region>/postgres/*_backup_stop_sentinel.json`. From v3.0.10, WAL-G checks for one before each
+> base backup and fails the backup if the check is refused. A sentinel holds backup metadata
+> (positions, sizes, times, host and paths) and no table data. Pinning v3.0.9, which skips the
+> check, would only put the problem off to the next upgrade.
 
 Regional appliances push their Postgres WAL and base backups
 ([FIL-1599](https://linear.app/filecoin-foundation/issue/FIL-1599)) and their OpenBao raft snapshots
@@ -146,11 +147,11 @@ bucket has four lifecycle rules:
   `days`.
 - Incomplete multipart uploads are aborted after seven days.
 
-The bucket does not enforce `If-None-Match` on puts. WAL-G never sends the header, and it
-re-archives a WAL segment when an upload is retried, so a refused retry would stop WAL archiving. A
-put to an existing key therefore adds a version, and some keys collect several. The earlier version
-stays locked until its own retention ends, 35 days after it was written, and is deleted after that
-like any other backup.
+The bucket does not enforce `If-None-Match` on puts. WAL-G sends the header only to reserve a base
+backup's name, and it re-archives a WAL segment when an upload is retried, so a refused retry would
+stop WAL archiving. A put to an existing key therefore adds a version, and some keys collect
+several. The earlier version stays locked until its own retention ends, 35 days after it was
+written, and is deleted after that like any other backup.
 
 That meets RFC 37's overwrite requirement only in part. A leaked key cannot destroy a backup, but
 it can put a forged object at a backup's key. The forged version becomes current, and a plain

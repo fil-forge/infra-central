@@ -23,6 +23,7 @@
 #
 # Prerequisites:
 #   - administrator credentials for the account holding the stage
+#   - an AWS CLI v2 recent enough to send put-object --if-none-match
 #   - the region's writer user, created by the apply from appliances
 set -euo pipefail
 
@@ -174,7 +175,7 @@ expect_not_found() {
   elif grep -q 'NoSuchKey' <<<"$out"; then
     pass "$name"
   elif grep -q 'AccessDenied' <<<"$out"; then
-    fail "$name" "got 403, so $2; the s3:prefix condition on ListBucket does not cover this read"
+    fail "$name" "got 403, so $2; if the get above passed, the s3:prefix condition on ListBucket does not cover this read"
   else
     fail "$name" "$(head -1 <<<"$out")"
   fi
