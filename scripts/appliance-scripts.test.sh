@@ -223,10 +223,22 @@ if [ -e "$tree/bin/aws-calls" ]; then
   failures=$((failures + 1))
 fi
 
+# check-appliance-backup-access: an empty --retention-days stops before any AWS call,
+# rather than falling back to the platform root.
+rm -f "$tree/bin/aws-calls"
+status=0
+out="$(PATH="$tree/bin:$PATH" "$tree/scripts/check-appliance-backup-access.sh" any-stage any-region --retention-days "" 2>&1)" || status=$?
+expect "backup check refuses an empty --retention-days" 2 "$status" "$out" "--retention-days needs a number of days"
+if [ -e "$tree/bin/aws-calls" ]; then
+  echo "FAIL: backup check called aws with an empty --retention-days" >&2
+  failures=$((failures + 1))
+fi
+
 # check-appliance-backup-access: a stage with no platform root stops before any AWS call.
+rm -f "$tree/bin/aws-calls"
 status=0
 out="$(PATH="$tree/bin:$PATH" "$tree/scripts/check-appliance-backup-access.sh" other-stage any-region 2>&1)" || status=$?
-expect "backup check refuses a stage whose platform root sets no retention" 2 "$status" "$out" "could not read appliance_backups retention_days"
+expect "backup check refuses a stage with no platform root" 2 "$status" "$out" "could not read appliance_backups retention_days"
 if [ -e "$tree/bin/aws-calls" ]; then
   echo "FAIL: backup check called aws for a stage with no retention" >&2
   failures=$((failures + 1))

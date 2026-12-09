@@ -138,10 +138,10 @@ or overwrite a backup version before then. Prod keeps 35 days, which is what RFC
 keeps 7, as a reviewer asked on
 [fil-forge/infra-nodes#494](https://github.com/fil-forge/infra-nodes/pull/494#discussion_r4854104479).
 It holds only test data, its Filecoin wallet is on the Calibration testnet, and it is reset rather
-than restored from long history ([RFC 43]). Once
-[fil-forge/infra-nodes#494](https://github.com/fil-forge/infra-nodes/pull/494) switches staging's
-WAL archive on, its appliance takes a Postgres base backup daily, so a week holds several to restore
-from; until then its daily backups are the OpenBao snapshots. The 7 days covers everything in
+than restored from long history ([RFC 43]). Once staging's WAL archive is switched on, which
+[fil-forge/infra-nodes#494](https://github.com/fil-forge/infra-nodes/pull/494) is to do, its
+appliance takes a Postgres base backup daily, so a week holds several to restore from; until then
+its daily backups are the OpenBao snapshots. The 7 days covers everything in
 staging's bucket, the OpenBao snapshots included.
 
 The bucket has four lifecycle rules:
