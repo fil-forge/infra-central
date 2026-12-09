@@ -20,7 +20,7 @@ image_digests = {
 
   delegator = "sha256:1c52f05005050601cea87b07b7ff071c8ce9d8dcf439de6382a92d0a6aafd654"
 
-  signing_service = "sha256:6755190cb6e3652513bd685019fec53a5cea7f4f17d1e3f43f63e3cbdf2377a2"
+  signing_service = "sha256:2766d9932c317442224a76e9cdc16eaf6b998f3d96d1f341142046910a4b01cc"
 
   plc = "sha256:5adecd74dc3b5ba523ac070bfcda9b05b3be44cc2f3c2df448f89f8401761e4a"
 }
