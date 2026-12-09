@@ -30,7 +30,7 @@ chain = {
   chain_id = 314159
 
   contracts = {
-    fwss                      = "0x55325AB46CDAB0FbDef559c810cd6bc95cBFEfFd"
+    fwss                      = "0x2f4748eD901Cc9Ba95208a8aA078994f957B0651"
     filecoin_pay              = "0x09a0fDc2723fAd1A7b8e3e00eE5DF73841df55a0"
     service_provider_registry = "0x839e5c9988e4e9977d40708d0094103c0839Ac9D"
     usdfc_token               = "0xb3042734b608a1B16e9e86B374A3f3e389B4cDf0"
