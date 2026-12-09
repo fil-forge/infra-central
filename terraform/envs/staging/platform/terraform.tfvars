@@ -19,8 +19,12 @@ ingot_hostname_suffix = "staging.filonecontent.com"
 #
 # Owned by this workspace rather than by apps, so the services and the fund
 # phase read the same values. Sources:
-#   https://github.com/FilOzone/filecoin-services/releases
-#   https://github.com/fil-forge/filecoin-services/blob/main/service_contracts/deployments.json
+#   fwss: Forge's proxy, recorded in fwss/josuke.json and run from the
+#   FilOzone/filecoin-services release fwss/upstream.env pins
+#   (docs/fwss-upgrade.md).
+#   filecoin_pay, service_provider_registry, usdfc_token: the shared contracts
+#   that proxy was deployed against, which its paymentsContractAddress(),
+#   serviceProviderRegistry() and usdfcTokenAddress() return.
 chain = {
   rpc_url  = "https://api.calibration.node.glif.io/rpc/v1"
   chain_id = 314159

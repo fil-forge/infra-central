@@ -141,10 +141,13 @@ internal/ssmstore/            the never-overwrite parameter store
 internal/fund/                the three FilecoinPay transactions
 internal/onboard/             the appliance registration writes and their verification
 build/                        Lambda container image
-fwss/                         FWSS deployment ledger, the upstream release it pins, josuke's ledger schema
+fwss/                         FWSS deployment ledger, the upstream release it pins, josuke's ledger schema,
+                              the storage terms registered on each proxy
 scripts/compose-bump-title.sh  titles an image bump pull request after its service commit
 scripts/fund-payer.sh         invokes the fund phase, with a confirmation prompt
 scripts/fwss-checkout.sh      checks out the pinned FWSS release for josuke and the deploy scripts
+scripts/fwss-deploy-env.sh    reads a new FWSS proxy's deploy inputs from upstream's proxy on the chain
+scripts/fwss-record-deploy.sh  adds a freshly deployed FWSS proxy to the ledger
 scripts/fwss-verify.sh        runs josuke verify and check on the FWSS ledger against a stage's chain
 scripts/mint-appliance-credentials.sh  issues an appliance's unseal token and backup key, wrapped
 scripts/onboard-appliance.sh  registers an appliance and returns its S3 proof
@@ -160,7 +163,7 @@ scripts/wait-services-stable.sh  waits for a cluster's ECS services to reach ste
 
 # Documentation beyond this file
 docs/appliance-onboarding.md  the runbook for admitting a regional appliance
-docs/fwss-upgrade.md          deploying and upgrading Forge's FWSS proxies
+docs/fwss-upgrade.md          deploying and upgrading Forge's FWSS proxies, and registering storage terms
 docs/jump-host.md             the static-IP SSH jump host, and how to connect through it
 docs/observability.md         what a stage ships to Grafana and the queries that find it
 docs/reset-apps.md            the runbook for wiping staging's app state
@@ -807,17 +810,23 @@ retiring a region destroys are in
 ### Funding the wallets
 
 The seed phase mints two secp256k1 wallets and reports their addresses. Both
-start empty, and nothing works until they hold funds:
+start empty. On Calibration the signing key is the payer, and nothing works
+until it holds funds:
 
 ```bash
 tofu -chdir=terraform/envs/staging/platform output wallet_addresses
 ```
 
-**Gas, for both wallets.** The delegator's transactor sends provider approvals.
-The payer sends the three funding transactions below; its signatures on PDP
-operations cost no gas, because each Piri node submits those from its own
-wallet. Both need tFIL on Calibration or FIL on mainnet. Faucet:
-<https://faucet.calibnet.chainsafe-fil.io/>
+**Gas, for the payer.** The payer sends the three funding transactions below;
+its signatures on PDP operations cost no gas, because each Piri node submits
+those from its own wallet. It needs tFIL on Calibration. The delegator's
+transactor sends a provider approval only when one is requested through the
+delegator's `/registrar/request-approval` endpoint, and Piri no longer requests
+one. Faucet: <https://faucet.calibnet.chainsafe-fil.io/>
+
+On mainnet the payer is a separate wallet that holds the payment token and
+grants the signing key a session key. The signing key holds no funds there, and
+the delegator's transactor sends no approvals.
 
 **USDFC, for the payer only.** Faucet:
 <https://forest-explorer.chainsafe.dev/faucet/calibnet_usdfc> — capped at 10

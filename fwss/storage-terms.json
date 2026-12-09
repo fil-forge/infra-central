@@ -1,0 +1,19 @@
+[
+    {
+        "chain": 314159,
+        "proxy": "0x55325AB46CDAB0FbDef559c810cd6bc95cBFEfFd",
+        "terms": [
+            {
+                "id": "0x0000000000000000000000000000000000000000000000000000000000000000",
+                "token": "0xb3042734b608a1B16e9e86B374A3f3e389B4cDf0",
+                "tokenDecimals": 18,
+                "salt": "0x0000000000000000000000000000000000000000000000000000000000000000",
+                "pricePerTiBPerMonth": "2500000000000000000",
+                "enabled": true,
+                "registeredBy": "initializer",
+                "tx": "0x13cf1f0aaf651c13b720f01ed4671db7a0583c815005e54f5568f06204b37881",
+                "block": 4262795
+            }
+        ]
+    }
+]
