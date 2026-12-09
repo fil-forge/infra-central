@@ -196,7 +196,8 @@ snapshot's root key is wrapped by `appliance-unseal-<region>`, the transit key a
 machines share. Never raise that key's
 `min_decryption_version` while the backup bucket still holds a snapshot wrapped by an older
 version, which it does until a day after the snapshot's retention ends (7 days on staging, 35 on
-prod), or those snapshots stop restoring. The first, read-only round
+prod; a staging snapshot written before staging moved from 35 days to 7 keeps 35), or those
+snapshots stop restoring. The first, read-only round
 of `make mint-appliance-credentials` prints the key's latest version and the oldest version it still
 decrypts, and warns when that is above 1. Run it and answer anything but `mint` at its prompt to
 check the key without minting anything. The node side is in infra-nodes'

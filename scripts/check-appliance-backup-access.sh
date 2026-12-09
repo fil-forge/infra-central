@@ -31,7 +31,11 @@ positional=()
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --retention-days) RETENTION_DAYS="$2"; shift 2 ;;
+    --retention-days)
+      if [ $# -lt 2 ] || [ -z "$2" ]; then
+        echo "--retention-days needs a number of days" >&2; exit 2
+      fi
+      RETENTION_DAYS="$2"; shift 2 ;;
     -h|--help)
       awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"
       exit 0 ;;

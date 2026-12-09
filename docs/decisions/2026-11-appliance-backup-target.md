@@ -8,6 +8,11 @@
 > has to admit every machine's address. See [Each machine of a node holds its own unseal
 > token](2026-12-machines-per-node.md).
 
+> **Update 2026-12-09:** Staging keeps its backups for 7 days instead of 35, since it holds only
+> test data; prod keeps 35. Backups staging wrote before the change keep the 35-day lock they were
+> written with. See [Locked for 35 days on prod and 7 on staging, then
+> expired](#locked-for-35-days-on-prod-and-7-on-staging-then-expired).
+
 Regional appliances push their Postgres WAL and base backups
 ([FIL-1599](https://linear.app/filecoin-foundation/issue/FIL-1599)) and their OpenBao raft snapshots
 ([FIL-1745](https://linear.app/filecoin-foundation/issue/FIL-1745)) off the host. [RFC 37]'s
@@ -123,6 +128,8 @@ can list the key names of another region's backups, which would reveal what back
 
 A writer has no `s3:DeleteObject`, so it cannot place a delete marker in front of a backup either.
 
+<a name="locked-for-35-days-then-expired"></a>
+
 ## Locked for 35 days on prod and 7 on staging, then expired
 
 Object Lock runs in compliance mode with a default retention of `retention_days`, which each stage
@@ -131,9 +138,11 @@ or overwrite a backup version before then. Prod keeps 35 days, which is what RFC
 keeps 7, as a reviewer asked on
 [fil-forge/infra-nodes#494](https://github.com/fil-forge/infra-nodes/pull/494#discussion_r4854104479).
 It holds only test data, its Filecoin wallet is on the Calibration testnet, and it is reset rather
-than restored from long history ([RFC 43]). Its appliance takes a Postgres base backup daily, so a
-week still holds several to restore from. The 7 days covers everything in staging's bucket, the
-OpenBao snapshots included.
+than restored from long history ([RFC 43]). Once
+[fil-forge/infra-nodes#494](https://github.com/fil-forge/infra-nodes/pull/494) switches staging's
+WAL archive on, its appliance takes a Postgres base backup daily, so a week holds several to restore
+from; until then its daily backups are the OpenBao snapshots. The 7 days covers everything in
+staging's bucket, the OpenBao snapshots included.
 
 The bucket has four lifecycle rules:
 
