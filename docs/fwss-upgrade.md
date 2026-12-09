@@ -322,7 +322,9 @@ Follow [reset-apps.md](reset-apps.md) steps 1 and 2.
 
 Merge the change to `FWSS_ADDRESS` and `FWSS_VIEW_ADDRESS` in infra-nodes' `nodes/<node>/node.env` as soon as central
 reports the stage up. Merged before the node reset, it starts Piri against the new FWSS with the old proof set in its
-database.
+database. When the stage pays under a registered record, the same change sets Piri's `pdp.storage_terms_id` to the
+record's id from [`fwss/storage-terms.json`](../fwss/storage-terms.json), so each new proof set is created under it
+([Storage terms](#storage-terms)).
 
 Then, on the appliance host, bring the checkout to that commit and follow [reset-apps.md](reset-apps.md) step 3:
 
@@ -349,8 +351,12 @@ listener, then that it gains pieces and records a proof, as in path A step 7.
 A storage-terms record sets the token a data set pays in and its storage price. The client picks a record when it
 creates a data set, and the data set keeps that record for its life: its rail is priced from it, and
 `getDataSetV2(<data set id>)` returns its `storageTermsId`. A client picks a record other than record zero only by
-signing the `CreateDataSetWithStorageTerms` EIP-712 type. The `eip712` Go package Forge's services import from the
-fork's `legacy/main` branch has no such type, so the data sets they create use record zero.
+signing the `CreateDataSetWithStorageTerms` EIP-712 type. A Piri node creates its data sets under a record when its
+`pdp.storage_terms_id` names the record's id ([fil-forge/piri#285](https://github.com/fil-forge/piri/pull/285)), and
+the signing service then signs that type
+([fil-forge/piri-signing-service#31](https://github.com/fil-forge/piri-signing-service/pull/31)). A node without the
+setting uses record zero. Deploy the signing service before any node sets a terms id: Piri refuses the legacy
+signature an older signing service returns, and creates no data set.
 
 On mainnet Forge's data sets pay in axlUSDC, a 6-decimal token. Each deal, an off-chain price agreement with one
 provider, gets its own record with its own salt, so a proxy carries several records over time. On calibration the
@@ -593,9 +599,9 @@ separate work: the `chain` block in `terraform/envs/prod/platform/terraform.tfva
 the payer's funding and operator approval, and each node's `node.env` in infra-nodes. The payer's deposit and operator
 approval are in axlUSDC.
 
-Forge's data sets pay in axlUSDC only once Piri and the signing service create them with `CreateDataSetWithStorageTerms`
-naming the deal's record. Until then they use record zero, which pays in USDFC, and a payer that holds only axlUSDC
-fails the lockup check on every data set.
+A stage's data sets pay under the deal's record once each Piri sets `pdp.storage_terms_id` to the record's id and the
+payer has a deposit and an operator approval in the record's token. A Piri without the setting creates its data sets
+under record zero, which pays in USDFC, and a payer that holds only axlUSDC fails the lockup check on each of them.
 
 Forge sends no `addApprovedProvider` on mainnet. The approved-provider list gates no data set in v1.7.0. The signing service decides which data
 sets Forge pays for: a data set is created on the payer's account only with a signature from the session key the payer
