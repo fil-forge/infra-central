@@ -1,6 +1,6 @@
 // Package fund moves a payment token into the payer's FilecoinPay account so
 // that proof set creation can lock up against it. The token is USDFC unless the
-// stage configures another, such as a 6-decimal axlUSDC that a storage terms
+// stage configures another, such as the 6-decimal FFTT that a storage terms
 // record names. FilecoinPay keeps balances and operator approvals per token, so
 // each token is funded and approved on its own.
 //

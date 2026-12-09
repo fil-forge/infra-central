@@ -52,7 +52,7 @@ variable "payment_tokens" {
     Tokens the fund phase can deposit and approve in besides USDFC, which
     chain.contracts.usdfc_token names and the phase funds at 18 decimals by
     default. Each name, which an operator passes to choose the token, maps to
-    the token's address and its decimals: 6 for axlUSDC. FilecoinPay keeps
+    the token's address and its decimals: 6 for FFTT. FilecoinPay keeps
     balances and operator approvals per token, so a data set that pays in a
     token needs the payer funded and warm storage approved in that token.
     Empty in a stage that pays in USDFC alone, and then the function's

@@ -9,7 +9,7 @@ import (
 
 // These values are signed into transactions that move money, so the conversion
 // has to be exact. 0.1 is the case a float64 gets wrong. USDFC has 18 decimals
-// and axlUSDC has 6, and the same typed amount is a different integer in each.
+// and FFTT has 6, and the same typed amount is a different integer in each.
 func TestParseAmount(t *testing.T) {
 	cases := []struct {
 		input    string

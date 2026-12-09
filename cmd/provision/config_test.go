@@ -63,34 +63,34 @@ func TestFundDefaultsToUSDFCAt18Decimals(t *testing.T) {
 	if token != want {
 		t.Errorf("paymentToken(\"\") = %+v, want %+v", token, want)
 	}
-	if _, err := cfg.paymentToken("ausdc"); err == nil {
-		t.Error("paymentToken(\"ausdc\") succeeded in a stage that configures no such token")
+	if _, err := cfg.paymentToken("fftt"); err == nil {
+		t.Error("paymentToken(\"fftt\") succeeded in a stage that configures no such token")
 	}
 }
 
 func TestFundReadsAConfiguredPaymentToken(t *testing.T) {
 	setRequiredEnv(t)
-	t.Setenv("FORGE_PAYMENT_TOKENS", `{"ausdc":{"address":"0xCb7996d51Ff923b2C6076d42C065a6ca000D32A1","decimals":6}}`)
+	t.Setenv("FORGE_PAYMENT_TOKENS", `{"fftt":{"address":"0xCaBab4e06A411c374d7BCFC8DF0f84D87f5c0d13","decimals":6}}`)
 
 	cfg, err := loadConfig()
 	if err != nil {
 		t.Fatalf("loadConfig() error = %v", err)
 	}
-	token, err := cfg.paymentToken("ausdc")
+	token, err := cfg.paymentToken("fftt")
 	if err != nil {
-		t.Fatalf("paymentToken(\"ausdc\") error = %v", err)
+		t.Fatalf("paymentToken(\"fftt\") error = %v", err)
 	}
-	want := fund.Token{Symbol: "ausdc", Address: "0xCb7996d51Ff923b2C6076d42C065a6ca000D32A1", Decimals: 6}
+	want := fund.Token{Symbol: "fftt", Address: "0xCaBab4e06A411c374d7BCFC8DF0f84D87f5c0d13", Decimals: 6}
 	if token != want {
-		t.Errorf("paymentToken(\"ausdc\") = %+v, want %+v", token, want)
+		t.Errorf("paymentToken(\"fftt\") = %+v, want %+v", token, want)
 	}
 }
 
 func TestLoadConfigRefusesAPaymentTokenWithoutDecimals(t *testing.T) {
 	setRequiredEnv(t)
-	t.Setenv("FORGE_PAYMENT_TOKENS", `{"ausdc":{"address":"0xCb7996d51Ff923b2C6076d42C065a6ca000D32A1"}}`)
+	t.Setenv("FORGE_PAYMENT_TOKENS", `{"fftt":{"address":"0xCaBab4e06A411c374d7BCFC8DF0f84D87f5c0d13"}}`)
 
-	if _, err := loadConfig(); err == nil || !strings.Contains(err.Error(), "ausdc has no decimals") {
+	if _, err := loadConfig(); err == nil || !strings.Contains(err.Error(), "fftt has no decimals") {
 		t.Errorf("loadConfig() error = %v, want one naming the missing decimals", err)
 	}
 }

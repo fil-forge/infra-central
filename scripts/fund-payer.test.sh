@@ -43,7 +43,7 @@ expect() {
 # names and never echoes a token.
 tree="$(new_tree '{"phase":"fund","fund_plan":{"payer":"0x01","chain_id":314159,"wallet_balance_usdfc":"5","account_funds_usdfc":"0","actions":["deposit 3 USDFC"]}}')"
 status=0
-out="$(PATH="$tree/bin:$PATH" "$tree/scripts/fund-payer.sh" --stage any-stage --token ausdc --yes 2>&1)" || status=$?
+out="$(PATH="$tree/bin:$PATH" "$tree/scripts/fund-payer.sh" --stage any-stage --token fftt --yes 2>&1)" || status=$?
 expect "fund stops when the Lambda predates payment tokens" 1 "$status" "$out" "image predates payment tokens"
 if grep -q '"confirm":true' "$tree/bin/aws-calls"; then
   echo "FAIL: fund confirmed with a Lambda that predates payment tokens" >&2

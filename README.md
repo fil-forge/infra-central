@@ -865,23 +865,28 @@ deposit amount. None is recoverable by this tooling, so each fails loudly.
 
 **Paying in another token.** The phase funds USDFC at 18 decimals unless the
 request names another token. A data set created under a storage terms record
-for a token such as axlUSDC locks up in that token, and FilecoinPay keeps
-balances and operator approvals per token, so the payer needs a deposit and a
-warm storage approval in it too. Creation checks 0.62 tokens available, a
-lockup allowance 0.62 above current usage, a rate allowance covering the
-per-epoch fee and a maximum lockup period of 86,400 epochs, all of which the
-defaults cover. List the token in the stage's platform `terraform.tfvars`:
+for another token locks up in that token, and FilecoinPay keeps balances and
+operator approvals per token, so the payer needs a deposit and a warm storage
+approval in it too. Creation checks 0.62 tokens available, a lockup allowance
+0.62 above current usage, a rate allowance covering the per-epoch fee and a
+maximum lockup period of 86,400 epochs, all of which the defaults cover.
+
+Staging pays in [FFTT](https://github.com/fil-forge/testnet-token), the Fil
+Forge Test Token: a 6-decimal ERC-20 on Calibration that stands in for
+axlUSDC, which is not actively bridged to Calibration. Its platform
+`terraform.tfvars` lists it:
 
 ```hcl
 payment_tokens = {
-  ausdc = { address = "0x...", decimals = 6 }
+  fftt = { address = "0xCaBab4e06A411c374d7BCFC8DF0f84D87f5c0d13", decimals = 6 }
 }
 ```
 
-then fund it by name:
+Anyone can mint up to 10,000 FFTT per call, so top up the payer wallet with
+the `mint` command in the testnet-token README, then fund it by name:
 
 ```bash
-make fund-payer STAGE=staging FUND_ARGS="--token ausdc"
+make fund-payer STAGE=staging FUND_ARGS="--token fftt"
 ```
 
 The stage's provision image must include payment tokens. The script refuses,
