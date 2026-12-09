@@ -8,6 +8,11 @@
 > has to admit every machine's address. See [Each machine of a node holds its own unseal
 > token](2026-12-machines-per-node.md).
 
+> **Update 2026-12-09:** Staging keeps its backups for 7 days; prod keeps the 35 RFC 37 asks. Each
+> stage sets `retention_days`, so the 35 days below is prod's. Staging holds only test data and is
+> reset rather than restored from long history ([RFC 43](https://github.com/fil-one/RFC/pull/43)),
+> so it gives up RFC 37's 35 days by choice.
+
 Regional appliances push their Postgres WAL and base backups
 ([FIL-1599](https://linear.app/filecoin-foundation/issue/FIL-1599)) and their OpenBao raft snapshots
 ([FIL-1745](https://linear.app/filecoin-foundation/issue/FIL-1745)) off the host. [RFC 37]'s

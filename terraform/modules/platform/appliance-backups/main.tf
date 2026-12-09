@@ -89,9 +89,16 @@ resource "aws_s3_bucket_public_access_block" "this" {
 
 # An object's current version gets a delete marker once its retention ends, and
 # the version behind it is deleted a day later, after its lock has lapsed. A
-# backup is therefore gone 36 days after it was written. A put to an existing
-# key leaves the earlier version locked and noncurrent, and it goes the day
-# after its own retention ends.
+# backup is therefore gone a day after its retention ends, retention_days + 1
+# days after it was written. A put to an existing key leaves the earlier version
+# locked and noncurrent, and it goes the day after its own retention ends.
+#
+# Lifecycle rules apply to every object already in the bucket, so a change to
+# retention_days reaches backups written before it. The lock each version took
+# when it was written does not change: compliance mode cannot shorten it. After
+# a cut, a backup older than the new retention gets its delete marker at the
+# next lifecycle run, and its version stays, stored and billed, until the day
+# after its original lock lapses.
 resource "aws_s3_bucket_lifecycle_configuration" "this" {
   bucket = aws_s3_bucket.this.id
 

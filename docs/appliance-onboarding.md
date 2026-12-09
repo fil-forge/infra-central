@@ -195,7 +195,9 @@ has. Any live unseal token for the region unseals any of the region's snapshots,
 snapshot's root key is wrapped by `appliance-unseal-<region>`, the transit key all of the region's
 machines share. Never raise that key's
 `min_decryption_version` while the backup bucket still holds a snapshot wrapped by an older
-version, which is 35 days on staging, or those snapshots stop restoring. The first, read-only round
+version, which it does until a day after the snapshot's retention ends (7 days on staging, 35 on
+prod; a staging snapshot written before staging moved from 35 days to 7 keeps 35), or those
+snapshots stop restoring. The first, read-only round
 of `make mint-appliance-credentials` prints the key's latest version and the oldest version it still
 decrypts, and warns when that is above 1. Run it and answer anything but `mint` at its prompt to
 check the key without minting anything. The node side is in infra-nodes'
@@ -307,9 +309,9 @@ following:
   a key that cannot write fails during provisioning. The bucket's lifecycle removes that object
   with the backups.
 - WAL-G writes under `WALG_S3_PREFIX=s3://<bucket>/<region>/postgres`. Leave `S3_RETENTION_PERIOD`
-  unset, so the bucket's 35-day compliance lock applies. The key can read back only the timeline
-  history files under that prefix, which WAL-G checks before overwriting one, and can delete
-  nothing.
+  unset, so the bucket's compliance lock applies for the stage's `retention_days`. The key can read
+  back only the timeline history files under that prefix, which WAL-G checks before overwriting
+  one, and can delete nothing.
 - Set `S3_ENABLE_VERSIONING=disabled` for WAL-G. Left unset, WAL-G asks S3 whether the bucket is
   versioned, and the key is not allowed to ask. A versioned bucket would switch WAL-G to listing
   object versions, which the key cannot do either. The bucket's lock and lifecycle rules still apply.
@@ -330,8 +332,10 @@ scripts/check-appliance-backup-access.sh staging eu-central-3
 ```
 
 It creates a temporary second key on the region's user, tries every allowed and every refused call,
-reads back the lock and lifecycle configuration, and deletes the key. Each run leaves a few small
-locked objects under `<region>/check/` that expire after 36 days.
+reads back the lock and lifecycle configuration, and deletes the key. It expects the lock and the
+expiry to be the stage's `retention_days`, read from its platform root, unless `--retention-days`
+names another. Each run leaves a few small locked objects under `<region>/check/` that are gone a
+day after that retention ends.
 
 ## Admitting the node to the signing service
 
@@ -523,8 +527,8 @@ again, and everything on its disks stays encrypted with a key that no longer exi
 
 The same apply deletes the region's backup writer user and its access key, so
 the node stops writing backups within seconds, even while it keeps running. The backups it already
-wrote stay locked and expire on schedule, 36 days after each was written; nothing can remove them
-sooner.
+wrote stay locked and expire on schedule, a day after their retention ends (8 days after each was
+written on staging, 36 on prod); nothing can remove them sooner.
 
 An apply that fails partway has revoked the tokens and left the key standing, which is what brings
 the region back to the next apply to finish the rest. Read what the phase reported rather than
