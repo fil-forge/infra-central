@@ -871,8 +871,8 @@ approval in it too. Creation checks 0.62 tokens available, a lockup allowance
 0.62 above current usage, a rate allowance covering the per-epoch fee and a
 maximum lockup period of 86,400 epochs, all of which the defaults cover.
 
-Staging pays in [FFTT](https://github.com/fil-forge/testnet-token), the Fil
-Forge Test Token: a 6-decimal ERC-20 on Calibration that stands in for
+Staging's second token is [FFTT](https://github.com/fil-forge/testnet-token),
+the Fil Forge Test Token: a 6-decimal ERC-20 on Calibration that stands in for
 axlUSDC, which is not actively bridged to Calibration. Its platform
 `terraform.tfvars` lists it:
 
