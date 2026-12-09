@@ -19,26 +19,37 @@ ingot_hostname_suffix = "staging.filonecontent.com"
 #
 # Owned by this workspace rather than by apps, so the services and the fund
 # phase read the same values. Sources:
-#   https://github.com/FilOzone/filecoin-services/releases
-#   https://github.com/fil-forge/filecoin-services/blob/main/service_contracts/deployments.json
+#   fwss: Forge's proxy, recorded in fwss/josuke.json and run from the
+#   FilOzone/filecoin-services release fwss/upstream.env pins
+#   (docs/fwss-upgrade.md).
+#   filecoin_pay, service_provider_registry, usdfc_token: the shared contracts
+#   that proxy was deployed against, which its paymentsContractAddress(),
+#   serviceProviderRegistry() and usdfcTokenAddress() return.
 chain = {
   rpc_url  = "https://api.calibration.node.glif.io/rpc/v1"
   chain_id = 314159
 
   contracts = {
-    fwss                      = "0x55325AB46CDAB0FbDef559c810cd6bc95cBFEfFd"
+    fwss                      = "0x2f4748eD901Cc9Ba95208a8aA078994f957B0651"
     filecoin_pay              = "0x09a0fDc2723fAd1A7b8e3e00eE5DF73841df55a0"
     service_provider_registry = "0x839e5c9988e4e9977d40708d0094103c0839Ac9D"
     usdfc_token               = "0xb3042734b608a1B16e9e86B374A3f3e389B4cDf0"
   }
 }
 
+# Tokens the fund phase can fund besides USDFC. FFTT is the Fil Forge Test
+# Token, a 6-decimal stand-in for axlUSDC on Calibration:
+#   https://github.com/fil-forge/testnet-token
+payment_tokens = {
+  fftt = { address = "0xCaBab4e06A411c374d7BCFC8DF0f84D87f5c0d13", decimals = 6 }
+}
+
 # The appliances this stage serves: each region label and its machines, each
 # named by one letter and mapped to its egress IPv4 address. Adding a region
 # creates the transit key its node's OpenBao seals against and the IAM user it
 # writes backups as. Each machine's unseal token is bound to its address, and
-# the signing service admits only the listed addresses, since it signs with the
-# payer key for whoever reaches it. Removing a machine revokes its token.
+# the signing service admits only the listed addresses, since it signs for the
+# payer, as the Safe's session key, for whoever reaches it. Removing a machine revokes its token.
 # Retiring a region moves its label to retired_appliance_regions, which destroys
 # the key and the user and revokes every machine's token; a retired label stays
 # in that list. docs/appliance-onboarding.md is the procedure for each.

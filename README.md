@@ -112,9 +112,10 @@ These each cost an afternoon to rediscover.
   `desired_count = 1` until someone sets the relevant `*_SKIP_MIGRATIONS`.
 - **No service exposes Prometheus metrics.** Observability is JSON logs on
   stdout, collected by CloudWatch into `/forge-central/<stage>/<service>` and
-  the provision Lambda into `/aws/lambda/fc-<stage>-provision`, both kept for
-  30 days, and forwarded from there to Grafana Cloud together with the AWS
-  metrics for ECS, the ALB, RDS and the NAT gateway. See
+  the provision Lambda into `/aws/lambda/fc-<stage>-provision` and the FWSS
+  proxy watch into `/aws/lambda/fc-<stage>-fwss-watch`, all kept for 30 days,
+  and forwarded from there to Grafana Cloud together with the AWS metrics for
+  ECS, the ALB, RDS and the NAT gateway. See
   [docs/observability.md](docs/observability.md) for the labels and queries.
 - **swarf's `/revocations/:since` is a long-lived SSE stream**, so the ALB idle
   timeout is raised well above its 60-second default.
@@ -133,18 +134,23 @@ These each cost an afternoon to rediscover.
 
 ```
 # Go binary executed in AWS to provision DB & secrets
-cmd/provision/                the Lambda: phase dispatch, seeding, OpenBao, funding, appliances
+cmd/provision/                the Lambda: phase dispatch, seeding, OpenBao, funding, appliances,
+                              and the FWSS proxy watch the same image runs
 internal/keygen/              Ed25519 identities, secp256k1 wallets, UCAN proofs
 internal/dbinit/              idempotent role and database creation
 internal/vaultinit/           OpenBao init, mounts, hilt's AppRole
 internal/ssmstore/            the never-overwrite parameter store
 internal/fund/                the three FilecoinPay transactions
 internal/onboard/             the appliance registration writes and their verification
+internal/fwsswatch/           the FWSS proxy reads the watch logs for Grafana
 build/                        Lambda container image
-fwss/                         FWSS deployment ledger, the upstream release it pins, josuke's ledger schema
+fwss/                         FWSS deployment ledger, the upstream release it pins, josuke's ledger schema,
+                              the storage terms registered on each proxy
 scripts/compose-bump-title.sh  titles an image bump pull request after its service commit
 scripts/fund-payer.sh         invokes the fund phase, with a confirmation prompt
 scripts/fwss-checkout.sh      checks out the pinned FWSS release for josuke and the deploy scripts
+scripts/fwss-deploy-env.sh    reads a new FWSS proxy's deploy inputs from upstream's proxy on the chain
+scripts/fwss-record-deploy.sh  adds a freshly deployed FWSS proxy to the ledger
 scripts/fwss-verify.sh        runs josuke verify and check on the FWSS ledger against a stage's chain
 scripts/mint-appliance-credentials.sh  issues an appliance's unseal token and backup key, wrapped
 scripts/onboard-appliance.sh  registers an appliance and returns its S3 proof
@@ -160,7 +166,7 @@ scripts/wait-services-stable.sh  waits for a cluster's ECS services to reach ste
 
 # Documentation beyond this file
 docs/appliance-onboarding.md  the runbook for admitting a regional appliance
-docs/fwss-upgrade.md          deploying and upgrading Forge's FWSS proxies
+docs/fwss-upgrade.md          deploying and upgrading Forge's FWSS proxies, and registering storage terms
 docs/jump-host.md             the static-IP SSH jump host, and how to connect through it
 docs/observability.md         what a stage ships to Grafana and the queries that find it
 docs/reset-apps.md            the runbook for wiping staging's app state
@@ -633,9 +639,9 @@ The regional root, `bootstrap/<account>/<region>/`, holds three things:
 - `forge-central/provision`, the **ECR repository** for the provision Lambda
   image. Lambda pulls an image only from ECR in the same region as the
   function. Stages sharing an account and region share the repository and pin
-  different digests. Its repository policy is what lets Lambda pull the image;
-  without it, creating a stage's provision Lambda fails with
-  `AccessDeniedException`.
+  different digests. Its repository policy is what lets Lambda pull the image
+  for the provision Lambda and the FWSS proxy watch, which runs the same image;
+  without it, creating either function fails with `AccessDeniedException`.
 - The **telemetry egress** to Grafana Cloud: one log Firehose per stage, from
   the stage list in `terraform/modules/shared/constants`, and one CloudWatch
   metric stream, which covers one account in one region.
@@ -807,24 +813,30 @@ retiring a region destroys are in
 ### Funding the wallets
 
 The seed phase mints two secp256k1 wallets and reports their addresses. Both
-start empty, and nothing works until they hold funds:
+start empty. On Calibration the signing key is the payer, and nothing works
+until it holds funds:
 
 ```bash
 tofu -chdir=terraform/envs/staging/platform output wallet_addresses
 ```
 
-**Gas, for both wallets.** The delegator's transactor sends provider approvals.
-The payer sends the three funding transactions below; its signatures on PDP
-operations cost no gas, because each Piri node submits those from its own
-wallet. Both need tFIL on Calibration or FIL on mainnet. Faucet:
-<https://faucet.calibnet.chainsafe-fil.io/>
+**Gas, for the payer.** The payer sends the three funding transactions below;
+its signatures on PDP operations cost no gas, because each Piri node submits
+those from its own wallet. It needs tFIL on Calibration. The delegator's
+transactor sends a provider approval only when one is requested through the
+delegator's `/registrar/request-approval` endpoint, and Piri no longer requests
+one. Faucet: <https://faucet.calibnet.chainsafe-fil.io/>
+
+On mainnet the payer is a separate wallet that holds the payment token and
+grants the signing key a session key. The signing key holds no funds there, and
+the delegator's transactor sends no approvals.
 
 **USDFC, for the payer only.** Faucet:
 <https://forest-explorer.chainsafe.dev/faucet/calibnet_usdfc> — capped at 10
 USDFC per day, which is why the amounts below stay small.
 
 **Depositing into FilecoinPay.** USDFC sitting in the payer's wallet is not
-enough. Creating a proof set locks up around 0.9 USDFC, and lockup can only draw
+enough. Creating a proof set locks up 0.62 USDFC, and lockup can only draw
 on funds _deposited into_ the FilecoinPay contract, so a freshly faucet-funded
 wallet still fails with `InsufficientLockupFunds(..., Available=0)`.
 
@@ -858,9 +870,45 @@ scripts/fund-payer.sh --stage staging --deposit 3 --force-deposit
 Terraform never invokes this phase. An apply must not move money, so funding is
 always an explicit operator action.
 
-Two preconditions are checked before anything is signed: the RPC must report the
-chain id the stage expects, and the payer wallet must already hold at least the
-deposit amount. Neither is recoverable by this tooling, so both fail loudly.
+Three preconditions are checked before anything is signed: the RPC must report
+the chain id the stage expects, the token's `decimals()` must equal the
+configured decimals, and the payer wallet must already hold at least the
+deposit amount. None is recoverable by this tooling, so each fails loudly.
+
+**Paying in another token.** The phase funds USDFC at 18 decimals unless the
+request names another token. A data set created under a storage terms record
+for another token locks up in that token, and FilecoinPay keeps balances and
+operator approvals per token, so the payer needs a deposit and a warm storage
+approval in it too. Creation checks 0.62 tokens available, a lockup allowance
+0.62 above current usage, a rate allowance covering the per-epoch fee and a
+maximum lockup period of 86,400 epochs, all of which the defaults cover.
+
+Staging's second token is [FFTT](https://github.com/fil-forge/testnet-token),
+the Fil Forge Test Token: a 6-decimal ERC-20 on Calibration that stands in for
+axlUSDC, which is not actively bridged to Calibration. Its platform
+`terraform.tfvars` lists it:
+
+```hcl
+payment_tokens = {
+  fftt = { address = "0xCaBab4e06A411c374d7BCFC8DF0f84D87f5c0d13", decimals = 6 }
+}
+```
+
+Anyone can mint up to 10,000 FFTT per call, so top up the payer wallet with
+the `mint` command in the testnet-token README, then fund it by name:
+
+```bash
+make fund-payer STAGE=staging FUND_ARGS="--token fftt"
+```
+
+The stage's provision image must include payment tokens. The script refuses,
+before anything is signed, when the Lambda plans for a token other than the
+one named.
+
+Amounts are always typed in whole tokens and scaled by the token's decimals, so
+`--deposit 3` is 3,000,000 base units at 6 decimals. With no `payment_tokens`
+the Lambda's environment carries no token list and `--token` accepts only
+`usdfc`.
 
 To read the balances without invoking anything:
 

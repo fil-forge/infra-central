@@ -166,10 +166,13 @@ covers refusals and the proof.
 Each Piri registers on its next restart, within about a minute. One that then
 fails to create its proof set with `InsufficientLockupAllowance` has reached the
 payer's lockup allowance. Raise it, and the Piri gets through on a later
-restart:
+restart. Staging's payer is a Safe: its signers raise the allowance with a Safe
+transaction, as infra-nodes' RUNBOOK describes under "Piri is not adding
+aggregates on chain". A payer whose key is `signing-service/signing-key`
+raises it from here:
 
 ```bash
-make fund-payer STAGE=staging FUND_ARGS="--lockup-allowance 10"
+make fund-payer STAGE=prod FUND_ARGS="--lockup-allowance 10"
 ```
 
 The script prints what it would send and asks before signing. It skips the
@@ -185,11 +188,15 @@ be skipped. Top the wallet up from the faucet the error names, or pass a
 FilOne still records the tenant IDs central no longer has. From the fil-one
 repository, run the script against every FilOne stage that provisions tenants in
 the region. `--stage` is FilOne's stage name, which need not match central's.
-FilOne's `staging` stage provisions tenants in `eu-central-3`:
+FilOne's `staging` stage provisions tenants in `eu-central-3`.
+
+The script reads FilOne's own AWS account and exits unless `AWS_PROFILE` is
+set. Log in to your profile for that account and export it first, then run a
+dry run, which prints the accounts it would reset and changes nothing:
 
 ```bash
-./bin/reset-region-provisioning.ts --stage staging --region eu-central-3 --dry-run
-./bin/reset-region-provisioning.ts --stage staging --region eu-central-3
+node bin/reset-region-provisioning.ts --stage staging --region eu-central-3 --dry-run
+node bin/reset-region-provisioning.ts --stage staging --region eu-central-3
 ```
 
 ### 7. Confirm

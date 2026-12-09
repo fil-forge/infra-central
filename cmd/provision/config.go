@@ -1,10 +1,16 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/ethereum/go-ethereum/common"
+
+	"github.com/fil-forge/infra-central/internal/fund"
 )
 
 // config is the Lambda's environment, set by Terraform. Everything here is
@@ -40,6 +46,11 @@ type config struct {
 	USDFCAddress       string
 	FilecoinPayAddress string
 	FWSSAddress        string
+
+	// PaymentTokens are the tokens the fund phase can fund besides USDFC, by
+	// the name an operator passes to choose one. Empty in a stage that pays
+	// in USDFC alone.
+	PaymentTokens map[string]fund.Token
 
 	// PrivateCIDRs bounds hilt's AppRole to the VPC. See the note in
 	// internal/vaultinit about what this does and does not buy.
@@ -85,6 +96,11 @@ func loadConfig() (config, error) {
 	cfg.DBPort = port
 
 	cfg.Pandora, err = loadPandoraTarget(os.Getenv)
+	if err != nil {
+		return config{}, err
+	}
+
+	cfg.PaymentTokens, err = parsePaymentTokens(os.Getenv("FORGE_PAYMENT_TOKENS"))
 	if err != nil {
 		return config{}, err
 	}
@@ -184,4 +200,63 @@ func envOr(name, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// usdfc names the stage's default payment token, which is always available
+// and needs no entry in FORGE_PAYMENT_TOKENS.
+const (
+	usdfcName     = "usdfc"
+	usdfcDecimals = 18
+)
+
+// parsePaymentTokens reads FORGE_PAYMENT_TOKENS, the JSON Terraform encodes
+// from the stage's payment_tokens: each name mapped to an address and the
+// token's decimals. Empty means USDFC alone.
+func parsePaymentTokens(raw string) (map[string]fund.Token, error) {
+	if raw == "" {
+		return nil, nil
+	}
+
+	var entries map[string]struct {
+		Address  string `json:"address"`
+		Decimals *uint8 `json:"decimals"`
+	}
+	if err := json.Unmarshal([]byte(raw), &entries); err != nil {
+		return nil, fmt.Errorf("FORGE_PAYMENT_TOKENS is not a map of tokens: %w", err)
+	}
+
+	tokens := make(map[string]fund.Token, len(entries))
+	for name, entry := range entries {
+		if strings.EqualFold(name, usdfcName) {
+			return nil, fmt.Errorf("FORGE_PAYMENT_TOKENS names %q, which is the stage's USDFC and comes from FORGE_USDFC_ADDRESS", name)
+		}
+		if !common.IsHexAddress(entry.Address) {
+			return nil, fmt.Errorf("FORGE_PAYMENT_TOKENS: %s has address %q, which is not an address", name, entry.Address)
+		}
+		// A missing decimals would read as 0 and scale every amount wrongly.
+		if entry.Decimals == nil {
+			return nil, fmt.Errorf("FORGE_PAYMENT_TOKENS: %s has no decimals", name)
+		}
+		tokens[name] = fund.Token{Symbol: name, Address: entry.Address, Decimals: *entry.Decimals}
+	}
+	return tokens, nil
+}
+
+// paymentToken returns the token the fund phase deposits and approves in. An
+// empty name is USDFC at 18 decimals, which is what every stage paid in before
+// payment tokens were configurable.
+func (c config) paymentToken(name string) (fund.Token, error) {
+	if name == "" || strings.EqualFold(name, usdfcName) {
+		return fund.Token{Symbol: "USDFC", Address: c.USDFCAddress, Decimals: usdfcDecimals}, nil
+	}
+	if token, ok := c.PaymentTokens[name]; ok {
+		return token, nil
+	}
+
+	known := []string{usdfcName}
+	for configured := range c.PaymentTokens {
+		known = append(known, configured)
+	}
+	sort.Strings(known)
+	return fund.Token{}, fmt.Errorf("no payment token %q in this stage; it has %s", name, strings.Join(known, ", "))
 }

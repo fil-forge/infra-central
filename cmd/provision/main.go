@@ -19,6 +19,9 @@
 // apply must not move money, issue a credential or delete a registration. An
 // operator runs each one through a script in scripts/ that shows the plan and
 // asks before acting. The switch in handle lists them all.
+//
+// The same image also runs the fwss-watch function, which reads the stage's
+// FWSS proxy on a schedule; see fwsswatch.go.
 package main
 
 import (
@@ -150,9 +153,13 @@ type Request struct {
 
 	// --- fund phase only ---
 
-	// Amounts are decimal USDFC strings exactly as the operator typed them, so
-	// the number shown in the confirmation prompt is the number that is signed.
-	// Empty means the default.
+	// Token names the payment token to fund: "usdfc", or a name from the
+	// stage's payment_tokens. Empty means USDFC.
+	Token string `json:"token,omitempty"`
+
+	// Amounts are decimal strings in whole tokens of Token, exactly as the
+	// operator typed them, so the number shown in the confirmation prompt is
+	// the number that is signed. Empty means the default.
 	Deposit         string `json:"deposit,omitempty"`
 	LockupAllowance string `json:"lockup_allowance,omitempty"`
 	RateAllowance   string `json:"rate_allowance,omitempty"`
@@ -248,6 +255,10 @@ var baseLogger = slog.New(slog.NewJSONHandler(os.Stderr, nil))
 
 func main() {
 	slog.SetDefault(baseLogger)
+	if os.Getenv("FORGE_FUNCTION") == fwssWatchFunction {
+		lambda.Start(fwssWatch)
+		return
+	}
 	lambda.Start(handle)
 }
 

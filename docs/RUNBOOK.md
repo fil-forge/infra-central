@@ -242,3 +242,79 @@ that spill to disk fail once it is full.
 Check first: which queries are writing temporary files. CloudWatch Database Insights shows the top
 SQL by load. A query that sorts or hashes more than fits in `work_mem` is the usual cause. If the
 load is legitimate, size up `db_instance_class`, which brings more local storage with it.
+
+## FWSS proxy has a pending migration plan
+
+The FWSS proxy's owner has announced a migration, and the alert names its target and the epoch from
+which it may run. Every stage on the proxy alerts. [observability.md](observability.md#the-fwss-proxy)
+says how the state is read.
+
+Check first: whether someone is running [fwss-upgrade.md](fwss-upgrade.md)'s Path A and announced
+this target. If so, the alert is the announcement landing, and it clears when the migration runs.
+If nobody planned it, treat the owner key as compromised. Stop any upgrade in progress, and tell
+whoever holds the key. The owner can replace the plan with another announcement before its epoch.
+
+## FWSS proxy owner changed
+
+The proxy's `owner()` returned more than one value in the last day. Only the owner can transfer
+ownership, so this follows a planned handover or a compromised key. The watch's log shows each value
+and when it was first seen:
+
+```logql
+{aws_log_group="/aws/lambda/fc-<stage>-fwss-watch"} | json | msg = "fwss proxy state" | line_format "{{.block}} {{.owner}} {{.version}} {{.implementation}} {{.pending_target}}"
+```
+
+Check first: whether the new owner is the one a planned handover named. If not, the new owner
+controls migrations from now on. Staging can move to a proxy Forge owns, as
+[fwss-upgrade.md](fwss-upgrade.md)'s Path B describes. Path B is not for prod, which would lose its
+data; what prod does then is an owner decision.
+
+## FWSS proxy announced or ran a migration
+
+The proxy emitted `UpgradeAnnounced` (a migration was announced) or `DiamondDelegateCall` (a
+migration ran) in the transaction the alert names. This catches an announce and a migrate that land
+between two runs of the watch, which can leave the owner, `VERSION()`, implementation and pending
+plan as they were.
+
+```logql
+{aws_log_group="/aws/lambda/fc-<stage>-fwss-watch"} | json | msg = "fwss proxy migration event"
+```
+
+Check first: whether the target is the migration a [fwss-upgrade.md](fwss-upgrade.md) Path A run
+announced. If so, silence the rule on `stage` until the day has passed. If nobody planned it, treat
+the owner key as compromised and compare the proxy's routes with the ledger:
+`josuke check -f "$JOSUKE_LEDGER"` from the pinned checkout.
+
+## FWSS proxy VERSION changed
+
+The proxy's `VERSION()` returned more than one value in the last day, which a migration causes. The
+query under [FWSS proxy owner changed](#fwss-proxy-owner-changed) shows each value.
+
+Check first: whether a migration from [fwss-upgrade.md](fwss-upgrade.md) ran. If it did, silence the
+rule on `stage` until the day has passed. If not, handle it as an unplanned
+[pending migration plan](#fwss-proxy-has-a-pending-migration-plan) that has already run.
+
+## FWSS proxy implementation changed
+
+The proxy's ERC-1967 implementation slot named more than one address in the last day. Upstream's
+dispatcher releases keep the implementation fixed and change routes, so a planned upgrade moves it
+only at the one-time dispatcher transition. The query under
+[FWSS proxy owner changed](#fwss-proxy-owner-changed) shows each value.
+
+Check first: whether the new implementation is the dispatcher the pinned release records. If nobody
+planned the change, treat the owner key as compromised.
+
+## FWSS proxy watch is not reporting
+
+`fc-<stage>-fwss-watch` has logged no proxy state for twenty minutes, or never has, so the other
+FWSS proxy rules cannot fire for the stage.
+
+Check first: the function's log.
+
+```logql
+{aws_log_group="/aws/lambda/fc-<stage>-fwss-watch"}
+```
+
+`reading the fwss proxy failed` names the RPC error; the public RPC usually recovers by itself. A
+`missing required environment` error naming the database means the stage's provision image predates
+the watch: run `make publish` for the stage and commit the digest.

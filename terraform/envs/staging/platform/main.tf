@@ -58,6 +58,15 @@ variable "chain" {
   })
 }
 
+variable "payment_tokens" {
+  description = "Tokens the fund phase can deposit and approve in besides USDFC, in terraform.tfvars: each name mapped to the token's address and decimals. Empty funds USDFC alone."
+  type = map(object({
+    address  = string
+    decimals = number
+  }))
+  default = {}
+}
+
 variable "appliances" {
   description = "The appliances this stage serves, each region label with its machines, each a one-letter suffix and its egress IPv4 address, in terraform.tfvars. See docs/appliance-onboarding.md."
   type        = map(map(string))
@@ -89,7 +98,8 @@ module "platform" {
   provision_image_repository_url = "${module.constants.nonprod_account_id}.dkr.ecr.${var.region}.amazonaws.com/${module.constants.provision_repository_name}"
   provision_image_digest         = var.provision_image_digest
 
-  chain = var.chain
+  chain          = var.chain
+  payment_tokens = var.payment_tokens
 
   appliances                = var.appliances
   retired_appliance_regions = var.retired_appliance_regions

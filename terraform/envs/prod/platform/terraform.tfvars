@@ -9,7 +9,7 @@ ingot_hostname_suffix = "filonecontent.com"
 
 # Pinned by digest rather than tag, so the image can never move underneath a
 # deploy. `make publish STAGE=prod` prints the line to paste here.
-provision_image_digest = "sha256:e16fad3bc1b5e65a2ad57bf8ad402f27cba53c8fc233ce87d3d0621fa0dee2b7"
+provision_image_digest = "sha256:92b650321b8ed4afc91fa83fa5ec3f9bb59b8f6aaaa989f6f73cdfee3fa85a5d"
 
 # Calibration testnet, with the proxy addresses staging uses, for the
 # first prod stack's test run. Prod moves to mainnet with the Forge contracts
@@ -17,8 +17,12 @@ provision_image_digest = "sha256:e16fad3bc1b5e65a2ad57bf8ad402f27cba53c8fc233ce8
 #
 # Public on-chain addresses, and a contract redeployment should arrive as a
 # reviewable diff. Sources:
-#   https://github.com/FilOzone/filecoin-services/releases
-#   https://github.com/fil-forge/filecoin-services/blob/main/service_contracts/deployments.json
+#   fwss: Forge's proxy, recorded in fwss/josuke.json and run from the
+#   FilOzone/filecoin-services release fwss/upstream.env pins
+#   (docs/fwss-upgrade.md).
+#   filecoin_pay, service_provider_registry, usdfc_token: the shared contracts
+#   that proxy was deployed against, which its paymentsContractAddress(),
+#   serviceProviderRegistry() and usdfcTokenAddress() return.
 chain = {
   rpc_url  = "https://api.calibration.node.glif.io/rpc/v1"
   chain_id = 314159
