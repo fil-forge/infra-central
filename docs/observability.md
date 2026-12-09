@@ -7,7 +7,7 @@ decision](decisions/2026-09-grafana-telemetry.md).
 
 ## What ships
 
-**Logs.** Every line the six services, OpenBao and the provision Lambda write to CloudWatch, within
+**Logs.** Every line the six services, OpenBao, the provision Lambda and the FWSS proxy watch write to CloudWatch, within
 about a minute of being written. The CloudWatch groups stay as they are, thirty days deep, for
 `scripts/tail-logs.sh` and the deploy workflow's diagnose jobs.
 
@@ -193,6 +193,12 @@ which "Provision Lambda errors" reports.
 | Appliance host memory low                            | Forge capacity           | node exporter                 | FIL-1214 |
 | Appliance ZFS cache squeezed by other memory use     | Forge capacity           | node exporter                 | sc-1280  |
 | Appliance host CPU high                              | Forge capacity           | node exporter                 | FIL-1214 |
+| FWSS proxy has a pending migration plan              | Forge FWSS proxy         | fwss-watch's log, Loki        | —        |
+| FWSS proxy announced or ran a migration              | Forge FWSS proxy         | fwss-watch's log, Loki        | —        |
+| FWSS proxy implementation changed                    | Forge FWSS proxy         | fwss-watch's log, Loki        | —        |
+| FWSS proxy owner changed                             | Forge FWSS proxy         | fwss-watch's log, Loki        | —        |
+| FWSS proxy VERSION changed                           | Forge FWSS proxy         | fwss-watch's log, Loki        | —        |
+| FWSS proxy watch is not reporting                    | Forge FWSS proxy         | fwss-watch's log, Loki        | —        |
 
 "Appliance host memory low" and the forge-regions "Memory used" panels count the ZFS ARC above its
 minimum (`node_zfs_arc_size - node_zfs_arc_c_min`) as available memory, because ZFS shrinks the
@@ -231,6 +237,44 @@ us-east-1, and write them to `/forge-central/prod/kms-key-changes`, one line per
 {aws_log_group="/forge-central/prod/kms-key-changes"} | json
 ```
 
+### The FWSS proxy
+
+Only the FWSS proxy's owner can announce a migration, transfer ownership or change what the proxy
+runs, so a change nobody planned means someone else holds the owner key. Each stage runs a function,
+`fc-<stage>-fwss-watch`, that reads the proxy and RPC in its platform root's `chain` block every five
+minutes and logs one line: the owner, `VERSION()`, the ERC-1967 implementation slot, and the pending
+plan in storage slot 19, its target and `afterEpoch`. The reads follow the release
+`fwss/upstream.env` pins, and [fwss-upgrade.md](fwss-upgrade.md) is the procedure that changes these
+values on purpose.
+
+Those four values can miss a migration. The owner can announce with a one-epoch delay and migrate
+within one five-minute run, and a migration clears the plan and keeps the implementation, so one that
+keeps the `VERSION()` route leaves all four as they were. Each run therefore also reads the proxy's
+`UpgradeAnnounced` and `DiamondDelegateCall` logs over the last 40 blocks, twenty minutes, and logs
+each on a `fwss proxy migration event` line with the event, its target and its transaction. An event
+appears in up to four runs.
+
+```logql
+{aws_log_group="/aws/lambda/fc-staging-fwss-watch"} | json | msg = "fwss proxy state"
+{aws_log_group="/aws/lambda/fc-staging-fwss-watch"} | json | msg = "fwss proxy migration event"
+```
+
+"FWSS proxy has a pending migration plan" fires while the plan's target is not the zero address.
+The three change rules count the distinct values a stage logged in the last day, so each fires once
+the value changes and resolves a day later; a planned upgrade fires them too. "FWSS proxy announced
+or ran a migration" fires for each event's transaction for a day. "FWSS proxy watch is not
+reporting" fires for each alerting stage whose watch has logged no state line in the last twenty
+minutes, including one whose function never ran. The watch logs neither line when it cannot read
+both the state and the events. Every rule is a warning: an
+announced migration can run one epoch later, so a page would rarely stop it, and only the owner key
+can replace the plan. Staging and prod both use calibration's proxy, so each alert arrives once per
+stage.
+
+The function runs from the provision image, selected by its `FORGE_FUNCTION` environment variable,
+under a role that can write its own log group and nothing else. An image published before the
+function existed runs the provision handler instead, which fails for want of its environment, so
+"FWSS proxy watch is not reporting" fires until `make publish` ships a newer image to the stage.
+
 ## Adding an alert or panel
 
 What a change needs so that on-call hears when it breaks. Appliance services (Piri, Ingot and the
@@ -239,7 +283,8 @@ live here.
 
 - **Alerts** go in the rule group whose evaluation interval and no-data handling fit; the
   appliance has three. The groups are in `terraform/envs/grafana/`: most in `alerts.tf`, the
-  capacity and database groups in `alerts_capacity.tf` and `alerts_database.tf`. Each rule needs:
+  capacity, database and FWSS proxy groups in `alerts_capacity.tf`, `alerts_database.tf` and
+  `alerts_fwss.tf`. Each rule needs:
   - `team_name = "forge"` and a `component` (`central`, `appliance` or `usage`);
   - a `severity` chosen by the severity definitions above;
   - `stage` when it watches a stage. A Central rule gets it from its query's labels, from a label

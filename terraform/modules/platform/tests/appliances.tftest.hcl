@@ -30,6 +30,12 @@ mock_provider "aws" {
   mock_resource "aws_lambda_invocation" {
     defaults = { result = "{}" }
   }
+  mock_resource "aws_lambda_function" {
+    defaults = { arn = "arn:aws:lambda:us-east-2:000000000000:function:any" }
+  }
+  mock_resource "aws_cloudwatch_event_rule" {
+    defaults = { arn = "arn:aws:events:us-east-2:000000000000:rule/any" }
+  }
   mock_resource "aws_service_discovery_service" {
     defaults = { arn = "arn:aws:servicediscovery:us-east-2:000000000000:service/srv-any" }
   }

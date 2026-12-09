@@ -225,6 +225,8 @@ export CALLDATA=$(cast calldata 'announceMigration(address,uint96)' "$MIGRATION"
 
 Simulate and send it as [Owner sends](#owner-sends) shows. Read the pending plan afterwards, as the checklist's "Read
 the pending plan" shows: its target is `$MIGRATION`, and its `afterEpoch` is the announcement's block plus the delay.
+Grafana's "FWSS proxy has a pending migration plan" fires for every stage on the proxy within ten minutes and stays
+firing until the migration runs ([observability.md](observability.md#the-fwss-proxy)).
 
 ### 5. Review during the delay
 
@@ -246,6 +248,8 @@ chain that every proposed selector routes to its module, and moves `proposed` to
 `josuke check` on the accepted ledger; the upgrade is accepted when both pass, and `josuke audit` runs too when an RPC
 with the proxy's full history is at hand. Commit the ledger here. The
 checklist's step that records `fwss_version` in `deployments.json` is upstream's own record and does not apply.
+The new `VERSION()` fires "FWSS proxy VERSION changed" for each stage on the proxy, and the announcement and the
+migration fire "FWSS proxy announced or ran a migration"; silence both on `stage` for a day.
 
 ### 7. Check the stages
 
@@ -282,7 +286,7 @@ that chain then deploys modules for both proxies. Remove the old entry in a pull
 
 Change `chain.contracts.fwss` in `terraform/envs/<stage>/platform/terraform.tfvars` and let the stage's apply finish
 before the reset. The apply changes the provision Lambda's `FORGE_FWSS_ADDRESS`, then the delegator's and the signing
-service's.
+service's. It moves the stage's FWSS proxy watch to the new proxy too.
 
 ### 3. Approve the new FWSS as the payer's operator
 
