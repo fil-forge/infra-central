@@ -240,7 +240,7 @@ status=0
 out="$(PATH="$tree/bin:$PATH" "$tree/scripts/check-appliance-backup-access.sh" other-stage any-region 2>&1)" || status=$?
 expect "backup check refuses a stage with no platform root" 2 "$status" "$out" "could not read appliance_backups retention_days"
 if [ -e "$tree/bin/aws-calls" ]; then
-  echo "FAIL: backup check called aws for a stage with no retention" >&2
+  echo "FAIL: backup check called aws for a stage with no platform root" >&2
   failures=$((failures + 1))
 fi
 
