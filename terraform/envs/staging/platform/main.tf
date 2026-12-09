@@ -104,9 +104,11 @@ module "platform" {
   appliances                = var.appliances
   retired_appliance_regions = var.retired_appliance_regions
 
-  # Each backup is locked for 35 days in compliance mode, which is what RFC 37
-  # asks of the appliance backup target.
-  appliance_backups = { retention_days = 35 }
+  # Each backup is locked for 7 days in compliance mode, then expires. Prod
+  # keeps the 35 days RFC 37 asks of the appliance backup target. Staging holds
+  # only test data and is reset rather than restored from long history; see
+  # docs/decisions/2026-11-appliance-backup-target.md.
+  appliance_backups = { retention_days = 7 }
 
   # Staging keeps one small database instance for the shared Postgres and
   # OpenBao workload. RDS takes the major version and applies minors on its

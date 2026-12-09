@@ -15,10 +15,11 @@ Regional appliances push their Postgres WAL and base backups
 appliance credential can read, delete or overwrite a backup within 35 days, and no appliance can
 reach another appliance's backups.
 
-Each stage that takes backups gets one S3 bucket with Object Lock in compliance mode and a 35-day
-default retention. Each region gets an IAM user that can add objects under its own prefix and
-nothing more, with an access key the provision Lambda mints and delivers wrapped, the way it
-delivers the unseal token. Staging and prod take backups. Dev takes none.
+Each stage that takes backups gets one S3 bucket with Object Lock in compliance mode and a default
+retention the stage sets: 35 days on prod, as RFC 37 asks, and 7 days on staging, which holds only
+test data. Each region gets an IAM user that can add objects under its own prefix and nothing more,
+with an access key the provision Lambda mints and delivers wrapped, the way it delivers the unseal
+token. Staging and prod take backups. Dev takes none.
 
 ## One bucket per stage
 
@@ -32,9 +33,10 @@ label:
 
 A bucket per region would separate the appliances by resource instead of by policy, which is easier
 to audit. It fails at retirement. S3 refuses to delete a bucket that holds a locked object, and
-compliance mode means nobody can remove the lock, so a retired region's bucket would stand for 35
-days after its last write, with Terraform failing to destroy it on every apply in between. A
-stage-wide bucket outlives every region, and a retired region's prefix expires on its own.
+compliance mode means nobody can remove the lock, so a retired region's bucket would stand for its
+stage's whole retention, 35 days on prod, after its last write, with Terraform failing to destroy it
+on every apply in between. A stage-wide bucket outlives every region, and a retired region's prefix
+expires on its own.
 
 S3 bucket names allow 63 characters. Staging's is 40 (`forge-nodes-backups-staging-654654381893`)
 and prod's is 37. IAM user names allow 64, and `forge-nodes-backup-staging-` takes 27 of them,
@@ -121,26 +123,43 @@ can list the key names of another region's backups, which would reveal what back
 
 A writer has no `s3:DeleteObject`, so it cannot place a delete marker in front of a backup either.
 
-## Locked for 35 days, then expired
+## Locked for 35 days on prod and 7 on staging, then expired
 
-Object Lock runs in compliance mode with a 35-day default retention, so no credential in the
-account, an administrator's included, can delete or overwrite a backup version before then. The
-bucket has four lifecycle rules:
+Object Lock runs in compliance mode with a default retention of `retention_days`, which each stage
+sets in its platform root, so no credential in the account, an administrator's included, can delete
+or overwrite a backup version before then. Prod keeps 35 days, which is what RFC 37 asks. Staging
+keeps 7, as a reviewer asked on
+[fil-forge/infra-nodes#494](https://github.com/fil-forge/infra-nodes/pull/494#discussion_r4854104479).
+It holds only test data, its Filecoin wallet is on the Calibration testnet, and it is reset rather
+than restored from long history ([RFC 43]). Its appliance takes a Postgres base backup daily, so a
+week still holds several to restore from. The 7 days covers everything in staging's bucket, the
+OpenBao snapshots included.
 
-- The current version of every object expires after 35 days, which puts a delete marker in front of
-  it.
-- Noncurrent versions are deleted one day after they become noncurrent or when their lock lapses,
-  whichever comes later, because lifecycle cannot delete a locked version. With a 35-day lock that
-  is almost always the lock, so a backup is gone about 36 days after it was written.
+The bucket has four lifecycle rules:
+
+- The current version of every object expires after `retention_days`, which puts a delete marker in
+  front of it.
+- Noncurrent versions are deleted one day after they become noncurrent, or when their lock lapses if
+  that is later, because lifecycle cannot delete a locked version. A backup's current version
+  becomes noncurrent as its lock lapses, so it is gone about a day after its retention ends: 36 days
+  after it was written on prod, 8 on staging.
 - Expired delete markers are removed, in a rule of their own because S3 refuses that action beside
   `days`.
 - Incomplete multipart uploads are aborted after seven days.
 
+A change to `retention_days` reaches the backups already in the bucket only through these rules.
+Lifecycle rules apply to every object in the bucket, but each version keeps the retention it took
+when it was written, and compliance mode cannot shorten it. So when staging went from 35 days to 7,
+each backup then older than 7 days got its delete marker at the next lifecycle run, after which a
+listing or a plain `GetObject` treats it as deleted. Its version stays, locked, stored and billed,
+until 35 days after it was written, and is deleted the day after; until then a restore can still
+read it by version ID. Backups written after the change are locked for 7 days.
+
 The bucket does not enforce `If-None-Match` on puts. WAL-G never sends the header, and it
 re-archives a WAL segment when an upload is retried, so a refused retry would stop WAL archiving. A
 put to an existing key therefore adds a version, and some keys collect several. The earlier version
-stays locked until its own retention ends, 35 days after it was written, and is deleted after that
-like any other backup.
+stays locked until its own retention ends, `retention_days` after it was written, and is deleted
+after that like any other backup.
 
 That meets RFC 37's overwrite requirement only in part. A leaked key cannot destroy a backup, but
 it can put a forged object at a backup's key. The forged version becomes current, and a plain
@@ -193,3 +212,4 @@ Freshness alerts for both kinds of backup arrive with FIL-1599 and FIL-1745. An 
 with nothing uploading.
 
 [RFC 37]: https://github.com/fil-one/RFC/pull/37
+[RFC 43]: https://github.com/fil-one/RFC/pull/43

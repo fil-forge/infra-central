@@ -417,7 +417,8 @@ aws secretsmanager list-secrets --filters Key=name,Values=forge-central/staging/
 Appliance backups survive a destroy too. Each region's backups go to
 `forge-nodes-backups-<stage>-<account id>`, which is locked in
 compliance mode: S3 refuses to delete a backup, or the bucket holding it, until
-35 days after it was written, whoever asks. The bucket carries `prevent_destroy`,
+the stage's retention has passed since it was written, 35 days on prod and 7 on
+staging, whoever asks. The bucket carries `prevent_destroy`,
 so a plan that would destroy it fails first. The writer users go with the stage,
 and with them every appliance's ability to add a backup.
 

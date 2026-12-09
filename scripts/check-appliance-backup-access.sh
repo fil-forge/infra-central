@@ -10,20 +10,23 @@
 #
 # Every run leaves a few small objects under <region>/check/ and
 # <region>/postgres/check/. They are locked in compliance mode like any backup,
-# so nothing can delete them early; they expire 36 days after the run.
+# so nothing can delete them early; they are gone a day after the stage's
+# retention ends.
 #
 # Usage:
 #   scripts/check-appliance-backup-access.sh staging eu-central-3
 #
 # Options:
-#   --retention-days  the lock the bucket should apply  (default: 35)
+#   --retention-days  the lock the bucket should apply  (default: the stage's
+#                     appliance_backups retention_days, read from its platform
+#                     root)
 #
 # Prerequisites:
 #   - administrator credentials for the account holding the stage
 #   - the region's writer user, created by the apply from appliances
 set -euo pipefail
 
-RETENTION_DAYS=35
+RETENTION_DAYS=""
 positional=()
 
 while [ $# -gt 0 ]; do
@@ -40,6 +43,23 @@ done
 [ "${#positional[@]}" -eq 2 ] || { echo "usage: $0 <stage> <region>" >&2; exit 2; }
 STAGE="${positional[0]}"
 REGION="${positional[1]}"
+
+# The stage's platform root sets the retention on one line, as
+# `appliance_backups = { retention_days = N }`, and the lock and lifecycle rules
+# follow it, so that is the default to expect.
+if [ -z "$RETENTION_DAYS" ]; then
+  root="$(dirname "$0")/../terraform/envs/${STAGE}/platform"
+  RETENTION_DAYS="$(sed -nE 's/^[[:space:]]*appliance_backups[[:space:]]*=[[:space:]]*\{[[:space:]]*retention_days[[:space:]]*=[[:space:]]*([0-9]+)[[:space:]]*\}.*/\1/p' \
+    "$root"/*.tf 2>/dev/null | head -n 1 || true)"
+  if [ -z "$RETENTION_DAYS" ]; then
+    echo "could not read appliance_backups retention_days from $root; pass --retention-days" >&2
+    exit 2
+  fi
+fi
+if ! [[ "$RETENTION_DAYS" =~ ^[1-9][0-9]*$ ]]; then
+  echo "--retention-days must be a whole number of days, at least 1: $RETENTION_DAYS" >&2
+  exit 2
+fi
 
 command -v aws >/dev/null || { echo "ERROR: aws CLI not found in PATH" >&2; exit 1; }
 command -v jq  >/dev/null || { echo "ERROR: jq not found in PATH" >&2; exit 1; }
@@ -70,8 +90,9 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
 
 echo "=== Check the ${REGION} backup writer on ${STAGE} ==="
-echo "  Bucket:  $BUCKET"
-echo "  Writer:  $WRITER"
+echo "  Bucket:     $BUCKET"
+echo "  Writer:     $WRITER"
+echo "  Retention:  $RETENTION_DAYS days"
 echo
 
 # --- 1. A temporary key for the writer --------------------------------------
@@ -252,5 +273,5 @@ unset WRITER_SECRET
 
 echo "$passed passed, $failed failed."
 echo "This run left small locked objects under $REGION/check/ and $REGION/postgres/check/;"
-echo "they expire 36 days from now and cannot be deleted before."
+echo "they expire $((RETENTION_DAYS + 1)) days from now and cannot be deleted before."
 [ "$failed" -eq 0 ]
