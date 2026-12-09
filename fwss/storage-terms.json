@@ -15,5 +15,22 @@
                 "block": 4262795
             }
         ]
+    },
+    {
+        "chain": 314159,
+        "proxy": "0x2f4748eD901Cc9Ba95208a8aA078994f957B0651",
+        "terms": [
+            {
+                "id": "0x0000000000000000000000000000000000000000000000000000000000000000",
+                "token": "0xb3042734b608a1B16e9e86B374A3f3e389B4cDf0",
+                "tokenDecimals": 18,
+                "salt": "0x0000000000000000000000000000000000000000000000000000000000000000",
+                "pricePerTiBPerMonth": "2500000000000000000",
+                "enabled": true,
+                "registeredBy": "initializer",
+                "tx": "0xfcb105b44e417387ef30644bcf142e42dd53a366faffacef84fed3e0f9ae077f",
+                "block": 4316399
+            }
+        ]
     }
 ]

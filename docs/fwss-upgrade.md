@@ -13,8 +13,9 @@ cast call "$FWSS_PROXY_ADDRESS" 'owner()(address)'
 
 Every command below that names `<owner>` means that address. Forge's proxies are owned by a Safe on each chain, whose
 address, signers and threshold are inputs supplied at deploy, so calibration runs the owner calls the way mainnet does.
-The calibration proxy 0x55325AB46CDAB0FbDef559c810cd6bc95cBFEfFd predates this and is owned by a keystore wallet until a
-Safe-owned proxy replaces it. [Owner sends](#owner-sends) describes how a call is sent from each.
+Forge's first calibration proxy 0x55325AB46CDAB0FbDef559c810cd6bc95cBFEfFd predates this and is owned by a keystore
+wallet. The Safe-owned calibration proxy 0x2f4748eD901Cc9Ba95208a8aA078994f957B0651 replaces it as stages move onto
+it. [Owner sends](#owner-sends) describes how a call is sent from each.
 
 Forge runs FWSS from FilOzone's filecoin-services releases, checked out at the tag `fwss/upstream.env` pins, and
 records its own proxies in `fwss/josuke.json`. [Decision record](decisions/2026-12-fwss-operations-from-upstream.md).
@@ -39,8 +40,9 @@ has no use for its Path A, which moves a proxy off the v1.4.0 monolith once.
 ## Ledger and release pin
 
 [`fwss/josuke.json`](../fwss/josuke.json) is Forge's josuke ledger. It records each Forge proxy, its modules and the
-upstream commit each module was built from, and holds Forge's proxies only. Today that is the calibration proxy
-0x55325AB46CDAB0FbDef559c810cd6bc95cBFEfFd. [`fwss/upstream.env`](../fwss/upstream.env) pins the FilOzone
+upstream commit each module was built from, and holds Forge's proxies only. Today those are the two calibration
+proxies, the keystore-owned 0x55325AB46CDAB0FbDef559c810cd6bc95cBFEfFd and the Safe-owned
+0x2f4748eD901Cc9Ba95208a8aA078994f957B0651. [`fwss/upstream.env`](../fwss/upstream.env) pins the FilOzone
 filecoin-services release Forge runs (tag and commit) and the Foundry version that builds it. `make check` validates
 the ledger against josuke's schema, copied to `fwss/josuke.schema.json` from the josuke revision the pinned release's
 `Makefile` names.
@@ -119,9 +121,9 @@ signing, as the checklist's "Reproduce and Decode Safe Calldata" describes. The 
 signers has signed. The Safe UI for Filecoin is [safe.filecoin.io](https://safe.filecoin.io), which serves both
 mainnet and calibration.
 
-**The calibration proxy 0x55325AB46CDAB0FbDef559c810cd6bc95cBFEfFd is owned by a keystore wallet** until a Safe-owned
-proxy replaces it, and signs with Foundry's keystore. The deployer of a new proxy signs the same way until it hands the
-proxy to the Safe. Never pass a private key in a flag, an environment variable or a file.
+**Forge's first calibration proxy 0x55325AB46CDAB0FbDef559c810cd6bc95cBFEfFd is owned by a keystore wallet**, which
+signs with Foundry's keystore. The deployer of a new proxy signs the same way until it hands the proxy to the Safe.
+Never pass a private key in a flag, an environment variable or a file.
 
 ```bash
 cast send --account <owner keystore> "$FWSS_PROXY_ADDRESS" --data "$CALLDATA"
@@ -459,8 +461,8 @@ registration or disable, with the `getStorageTerms` output. `make check` fails w
 `fwss/josuke.json`, when a record's id is not the one the proxy gives its fields, or when a registered record names no
 approver.
 
-On calibration the proxy holds record zero only: no `StorageTermsRegistered` or `StorageTermsDisabled` event between
-its deploy at block 4262795 and block 4310083.
+On calibration the keystore-owned proxy 0x55325AB46CDAB0FbDef559c810cd6bc95cBFEfFd holds record zero only: no
+`StorageTermsRegistered` or `StorageTermsDisabled` event between its deploy at block 4262795 and block 4310083.
 
 ## First deploy of a Safe-owned proxy
 
