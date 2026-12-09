@@ -49,11 +49,18 @@ upstream does not ship would need a fork again, and its own decision.
   data sets Forge pays for. The mainnet payer is a wallet of its own that holds the payment token
   and grants the signing service's key a session key; the signing key holds no funds, and each
   node's worker wallet holds FIL only.
-- **Storage terms.** The mainnet payment token is axlUSDC, with 6 decimals. Each deal gets its own
-  storage-terms record with its own salt. A registration is approved by the Safe's signers, who
-  sign it, and `fwss/storage-terms.json` names the approver when the record is added. Prices and
-  counterparties are written nowhere until a record is registered on chain. On calibration the
-  stand-in is a 6-decimal test token that Forge deploys.
+- **Storage terms.** The mainnet payment token is axlUSDC, with 6 decimals. A deal is an off-chain
+  agreement on price with one storage provider. Each deal gets its own storage-terms record, with a
+  salt that keeps it apart from other providers' records at the same price. Forge runs the
+  provider's Piri node and holds its PDP key, so Forge creates that provider's data sets under the
+  deal's record. The Safe's signers approve only registering and disabling records, never
+  individual data sets, and `fwss/storage-terms.json` names the approver when a record is added.
+  A record's fields can't change, and a data set keeps its record for life (see
+  [What cannot change](../fwss-upgrade.md#what-cannot-change)). A new price for a provider
+  therefore needs new data sets with the pieces moved into them. How to do that is an open
+  question this record leaves unanswered. Prices and counterparties are written nowhere until a
+  record is registered on chain. On calibration the stand-in is FFTT, a 6-decimal test token that
+  Forge deploys from [fil-forge/testnet-token](https://github.com/fil-forge/testnet-token).
 - **Acceptance.** A deploy or an upgrade is accepted when `josuke check` and `josuke verify` pass.
   `josuke audit` is optional and runs when an RPC with the proxy's full history is at hand.
 

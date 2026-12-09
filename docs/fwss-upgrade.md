@@ -352,9 +352,11 @@ creates a data set, and the data set keeps that record for its life: its rail is
 signing the `CreateDataSetWithStorageTerms` EIP-712 type. The `eip712` Go package Forge's services import from the
 fork's `legacy/main` branch has no such type, so the data sets they create use record zero.
 
-On mainnet Forge's data sets pay in axlUSDC, a 6-decimal token. Each deal Forge makes gets its own record with its own
-salt, so a proxy carries several records over time. On calibration the stand-in is a 6-decimal test token that Forge
-deploys. A record's price and counterparty are written nowhere until the record is registered on chain.
+On mainnet Forge's data sets pay in axlUSDC, a 6-decimal token. Each deal, an off-chain price agreement with one
+provider, gets its own record with its own salt, so a proxy carries several records over time. On calibration the
+stand-in is FFTT, a 6-decimal test token that Forge deploys from
+[fil-forge/testnet-token](https://github.com/fil-forge/testnet-token). A record's price and counterparty are written
+nowhere until the record is registered on chain.
 
 ### What a record holds
 
@@ -362,7 +364,7 @@ deploys. A record's price and counterparty are written nowhere until the record 
 |---|---|
 | `token` | The ERC-20 the data set pays in, or `address(0)` for native FIL |
 | `tokenDecimals` | Must equal the token's `decimals()` (18 for FIL), and at most 18 |
-| `salt` | Any 32 bytes; two records with the same token and price differ only by it. Each deal's record has a fresh one |
+| `salt` | Any 32 bytes; two records with the same token and price differ only by it. Each provider's record has its own, so disabling one provider's record leaves the others enabled |
 | `pricePerTiBPerMonth` | In the token's smallest unit. At least 2.5 tokens per TiB per month, scaled to its decimals: 2500000 for a 6-decimal token |
 
 The proxy stores each record under an id, `keccak256(abi.encode(keccak256("filecoin.FWSS.StorageTerms.v1"), token,
@@ -581,7 +583,8 @@ installed from its logs and checks each is recorded. It is optional, and runs wh
 and state from its deploy block is at hand; on calibration the public Glif RPC keeps about 14 days. Add record zero to
 `fwss/storage-terms.json` with the proxy's creation transaction and block, and commit both files in one pull request.
 Register Forge's axlUSDC terms as [Register terms](#register-terms) shows, one record per deal; on calibration the
-token is the 6-decimal test token Forge deploys.
+token is FFTT, the 6-decimal test token Forge deploys from
+[fil-forge/testnet-token](https://github.com/fil-forge/testnet-token).
 
 ### 5. Before a stage uses it
 
