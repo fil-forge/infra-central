@@ -115,7 +115,9 @@ type walletSpec struct {
 // These two hold real funds on Filecoin: the transactor's gas, and the signing
 // key's Filecoin Pay deposit wherever the signing key is the stage's payer.
 // Their private keys are the most valuable material this function handles,
-// and the reason every write goes through ensureKey, which never overwrites.
+// and the reason every write here goes through ensureKey, which never
+// overwrites. The one phase that replaces them, promote-next, writes keys
+// minted in advance by mint-next; see nextkeys.go.
 var wallets = []walletSpec{
 	{service: "signing-service", name: "signing-key", encode: (*keygen.EVMWallet).RawHex},
 	{service: "delegator", name: "transactor-key", encode: (*keygen.EVMWallet).Hex0x},
