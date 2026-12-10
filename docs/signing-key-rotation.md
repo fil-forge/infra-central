@@ -92,7 +92,7 @@ SessionKeyRegistry.login(KEY, NEW_EXPIRY, [CreateDataSet, AddPieces, SchedulePie
 in its `AuthorizationsUpdated` event and checks nothing about it. Run the
 expiry check above afterwards.
 
-Prod's payer is a wallet the Finance department controls on mainnet. Its
+Prod's payer is a wallet on mainnet that its owner controls outside Forge. Its
 renewal follows [mainnet-payer.md](mainnet-payer.md#renewing-the-session-key).
 
 ## Rotating the key

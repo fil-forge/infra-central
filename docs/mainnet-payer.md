@@ -1,7 +1,7 @@
 # Setting up the prod payer on Filecoin mainnet
 
-Forge's prod storage runs on Filecoin mainnet and is paid in axlUSDC from a wallet the Finance department controls,
-the payer. The payer keeps a balance in FilecoinPay, lets Forge's warm storage contract (FWSS) charge it within limits
+Forge's prod storage runs on Filecoin mainnet and is paid in axlUSDC from the payer wallet, which its owner controls
+outside Forge. The payer keeps a balance in FilecoinPay, lets Forge's warm storage contract (FWSS) charge it within limits
 the payer sets, and lets Forge's signing service sign upload requests for it for 90 days at a time.
 
 The setup is one pass of six steps, followed by a reply to Forge. Steps 2 to 5 are four contract calls and one FIL
@@ -142,7 +142,7 @@ PAYER=$(cast wallet address "${SIGNER[@]}")
 echo "payer $PAYER, deposit $DEPOSIT, rate $RATE_ALLOWANCE, lockup $LOCKUP_ALLOWANCE, expiry $(date -r "$EXPIRY")"
 ```
 
-`SIGNER=(--ledger)` signs with a Ledger; for a Foundry keystore account, use `SIGNER=(--account finance-payer)`
+`SIGNER=(--ledger)` signs with a Ledger; for a Foundry keystore account, use `SIGNER=(--account payer)`
 with the account's name. `MONTHLY_CAP` is the monthly cap from the worked example in axlUSDC; change it if the budget
 differs. On Linux, `date -d
 "@$EXPIRY"` replaces `date -r "$EXPIRY"`. Check the printed line, then send:
@@ -229,7 +229,7 @@ cast call "$FWSS" 'paymentsContractAddress()(address)' # 0x23b1e018F08BB982348b1
 ```
 
 Build the Safe batch with the variables from [From a single-key wallet](#from-a-single-key-wallet), except `PAYER`
-and `SIGNER`. Set `EXPIRY` to 90 days from the day Finance is expected to sign:
+and `SIGNER`. Set `EXPIRY` to 90 days from the day the payer wallet owner is expected to sign:
 
 ```bash
 for address in "$FWSS" "$SIGNING_KEY" "$FORGE_FIL_WALLET"; do cast to-check-sum-address "$address" >/dev/null; done
@@ -260,8 +260,8 @@ jq -n --arg axlusdc "$AXLUSDC" --arg pay "$FILECOIN_PAY" --arg registry "$REGIST
 ```
 
 The approval and the deposit carry their arguments instead of calldata, and the Transaction Builder encodes them on
-import. The deposit's `to` is the payer's own address, which Forge learns only from the reply, and Finance may change
-the amount in both. For a renewal, build the batch
+import. The deposit's `to` is the payer's own address, which Forge learns only from the reply, and the payer wallet owner
+may change the amount in both. For a renewal, build the batch
 again with the new `EXPIRY` and keep the `login` transaction:
 
 ```bash
@@ -270,4 +270,4 @@ jq '.transactions |= [.[3]] | .meta.name = "Forge prod session key renewal"' for
 ```
 
 Every value in the request also goes into the request message in words (the deposit, the caps, the expiry date), so
-Finance's signers can compare what the Safe shows against something other than the file.
+the payer's signers can compare what the Safe shows against something other than the file.
