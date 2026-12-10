@@ -58,9 +58,32 @@ skips a wallet it already promoted.
    make mint-next STAGE=prod
    ```
 
-   Give the payer the printed signing key address, for the grant in
-   [signing-key-rotation.md](signing-key-rotation.md#the-grant). Read both
-   addresses again at any time:
+   The payer grants the printed signing key address on the new chain, with
+   the `login` call in
+   [signing-key-rotation.md](signing-key-rotation.md#the-grant). Its commands
+   read the live key and the chain the stage runs on today, so set the
+   variables they need from the replacement key and the new chain instead.
+   `fwss/josuke.json` records each FWSS proxy under its chain ID:
+
+   ```bash
+   STAGE=prod
+   RPC_URL=https://api.node.glif.io/rpc/v1
+   CHAIN_ID=$(cast chain-id --rpc-url "$RPC_URL")
+   FWSS=$(jq -r --arg chain "$CHAIN_ID" '[.[] | select(.deployments[$chain]) | .address]
+     | if length == 1 then .[0] else error("expected one FWSS proxy on chain \($chain), found \(length)") end' \
+     fwss/josuke.json)
+   REGISTRY=$(cast call "$FWSS" 'sessionKeyRegistry()(address)' --rpc-url "$RPC_URL")
+   KEY=$(aws ssm get-parameter --region us-east-2 \
+     --name "/forge-central/$STAGE/signing-service/signing-key-next.address" \
+     --query Parameter.Value --output text)
+   echo "${KEY:?the replacement signing key address is missing}"
+   ```
+
+   With these set, build the `login` calldata and run the expiry check from
+   that section, with `PAYER` set to the payer's address on the new chain.
+   Every expiry must be in the future before step 2.
+
+   Read both addresses again at any time:
 
    ```bash
    STAGE=prod
