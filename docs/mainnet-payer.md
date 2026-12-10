@@ -49,15 +49,28 @@ moves no funds.
 
 - **Deposit.** The axlUSDC moved into FilecoinPay. It must cover the storage charges for the period, one more 30 days
   of storage held locked, the reserve and the upload charges:
-  `deposit ≥ (4.250607 × TiB stored + 0.12) × months + (4.250607 × TiB stored + 0.12) + 0.525 + F × TiB uploaded`.
+
+  ```text
+  deposit ≥ (4.250607 × TiB stored + 0.12) × months + (4.250607 × TiB stored + 0.12) + 0.525 + F × TiB uploaded
+  ```
+
 - **Monthly cap (rate allowance).** The most FWSS may charge per 30 days in storage and data-set fees. Uploads stop
-  once storage would exceed it. FilecoinPay counts it per epoch (30 seconds), so the call takes
-  `ceil(monthly cap × 1,000,000 / 86,400)` units.
+  once storage would exceed it. FilecoinPay counts it per epoch (30 seconds), so the call takes this many units:
+
+  ```text
+  rate allowance = ceil(monthly cap × 1,000,000 / 86,400)
+  ```
+
 - **Lockup allowance.** The most FWSS may lock or charge in one-off fees. It must cover 30 days at the monthly cap,
   the reserve and creation fee, and every upload charge for as long as the approval stands, because FilecoinPay
   subtracts each upload charge from it for good:
-  `lockup allowance ≥ monthly cap + 0.525 + F × TiB uploaded`. Removal requests draw on it too. Add a margin above
-  the minimum, because running out stops the node's proofs, and plan to raise it as uploads grow.
+
+  ```text
+  lockup allowance ≥ monthly cap + 0.525 + F × TiB uploaded
+  ```
+
+  Removal requests draw on it too. Add a margin above the minimum, because running out stops the node's proofs, and
+  plan to raise it as uploads grow.
 
 The maximum lockup period is fixed at 86,400 epochs (30 days), the minimum FWSS accepts.
 
@@ -80,25 +93,42 @@ Send to the payer wallet:
 - **FIL:** a single-key wallet needs about 1 FIL for gas. A Safe pays no gas itself; the signer
   who executes the batch needs about 1 FIL in their own wallet.
 
-**Check:** the Safe's Assets page, or for a single-key wallet `cast balance "$PAYER" --ether` and
-`cast call "$AXLUSDC" 'balanceOf(address)(uint256)' "$PAYER"` with the variables from
-[From a single-key wallet](#from-a-single-key-wallet). The axlUSDC balance is in units of 0.000001.
+**Check:** a Safe shows both balances on its Assets page. A single-key wallet sets the variables from
+[From a single-key wallet](#from-a-single-key-wallet) and runs:
+
+```bash
+cast balance "$PAYER" --ether
+cast call "$AXLUSDC" 'balanceOf(address)(uint256)' "$PAYER"
+```
+
+The first line is the FIL balance. The second is the axlUSDC balance in units of 0.000001.
 
 ## Steps 2 to 4
 
 - **Step 2, approve and deposit.** axlUSDC's `approve` lets FilecoinPay take the deposit, and FilecoinPay's `deposit`
   moves it into the payer's account.
-- **Step 3, approve FWSS.** FilecoinPay's `setOperatorApproval(axlUSDC, FWSS, true, rate allowance, lockup allowance,
-  86400)` lets Forge's FWSS charge the payer within the caps.
-- **Step 4, grant the session key.** SessionKeyRegistry's `login(signing key, expiry, permissions, "prod")` lets
-  Forge's signing service sign three kinds of request for the payer until the expiry, 90 days on. The permissions are
-  CreateDataSet, AddPieces and SchedulePieceRemovals, named by their typehashes in
+- **Step 3, approve FWSS.** FilecoinPay's `setOperatorApproval` lets Forge's FWSS charge the payer within the caps:
+
+  ```text
+  setOperatorApproval(axlUSDC, FWSS, true, rate allowance, lockup allowance, 86400)
+  ```
+
+- **Step 4, grant the session key.** SessionKeyRegistry's `login` lets Forge's signing service sign three kinds of
+  request for the payer until the expiry, 90 days on:
+
+  ```text
+  login(signing key, expiry, permissions, "prod")
+  ```
+
+  The permissions are CreateDataSet, AddPieces and SchedulePieceRemovals, named by their typehashes in
   [signing-key-rotation.md](signing-key-rotation.md#the-grant). The key cannot withdraw or transfer the payer's
   funds, but the uploads it signs are charged to the payer up to the caps and the deposit.
 
 ### From a Safe
 
-Forge's request includes `forge-prod-payer.json`, a Transaction Builder batch with the four transactions:
+The Safe batch is a file, `forge-prod-payer.json`, attached to Forge's request message. It exists only there: Forge
+builds it for each request, as [Preparing the request](#preparing-the-request-forge) describes, and this repository
+does not store it. The batch holds four transactions:
 
 | # | Contract | Call | What the Safe shows |
 |---|---|---|---|
@@ -113,10 +143,10 @@ Forge's request includes `forge-prod-payer.json`, a Transaction Builder batch wi
    Builder, and drop the file onto it. The builder warns that the file was modified since it was generated; that is
    expected, because the file carries no checksum.
 3. Compare each transaction with the table above and with the values in Forge's request. Transaction 2 must show
-   `deposit` with the Safe's address; anything else means the paste in step 1 went wrong, so start again from the
-   file in Forge's request. The batch's description
-   gives the session key's expiry date. For a deposit other than Forge's proposal, change `amount` in both
-   transaction 1 and transaction 2 of the file before step 2, to the same number of units, and tell Forge.
+   `deposit` with the Safe's address; anything else means the paste in step 1 went wrong, so start again from the file
+   attached to Forge's request. The batch's description gives the session key's expiry date. For a deposit other than
+   Forge's proposal, change `amount` in both transaction 1 and transaction 2 of the file before step 2, to the same
+   number of units, and tell Forge.
 4. Create the batch, collect the signatures and execute it. All four land in one transaction.
 
 ### From a single-key wallet
@@ -142,10 +172,20 @@ PAYER=$(cast wallet address "${SIGNER[@]}")
 echo "payer $PAYER, deposit $DEPOSIT, rate $RATE_ALLOWANCE, lockup $LOCKUP_ALLOWANCE, expiry $(date -r "$EXPIRY")"
 ```
 
-`SIGNER=(--ledger)` signs with a Ledger; for a Foundry keystore account, use `SIGNER=(--account payer)`
-with the account's name. `MONTHLY_CAP`, `DEPOSIT` and `LOCKUP_ALLOWANCE` hold the 1 PiB minimums from the worked
-example, in axlUSDC; set them to the budget with its margin. On Linux, `date -d "@$EXPIRY"` replaces
-`date -r "$EXPIRY"`. Check the printed line, then send:
+`SIGNER` signs with a Ledger. For a Foundry keystore account, set it to the account's name instead:
+
+```bash
+SIGNER=(--account payer)
+```
+
+`MONTHLY_CAP`, `DEPOSIT` and `LOCKUP_ALLOWANCE` hold the 1 PiB minimums from the worked example, in axlUSDC; set them
+to the budget with its margin. On Linux, the last line prints the expiry with this instead:
+
+```bash
+echo "payer $PAYER, deposit $DEPOSIT, rate $RATE_ALLOWANCE, lockup $LOCKUP_ALLOWANCE, expiry $(date -d "@$EXPIRY")"
+```
+
+Check the printed line, then send:
 
 ```bash
 cast send "${SIGNER[@]}" "$AXLUSDC" 'approve(address,uint256)' "$FILECOIN_PAY" "$DEPOSIT"
@@ -161,13 +201,23 @@ Send them in this order: the deposit fails without the approval before it.
 ## Checking the result
 
 These reads change nothing and need no signature. Set the variables from the block above, with `PAYER` set to the
-Safe's address for a Safe:
+Safe's address for a Safe.
 
-| Step | Command | Expected |
-|---|---|---|
-| 2 | `cast call "$FILECOIN_PAY" 'accounts(address,address)(uint256,uint256,uint256,uint256)' "$AXLUSDC" "$PAYER"` | first number = the deposit in units |
-| 3 | `cast call "$FILECOIN_PAY" 'operatorApprovals(address,address,address)(bool,uint256,uint256,uint256,uint256,uint256)' "$AXLUSDC" "$PAYER" "$FWSS"` | `true`, the rate allowance, the lockup allowance, 0, 0, 86400 |
-| 4 | the loop below | the expiry, three times |
+**Step 2.** The first number is the deposit in units:
+
+```bash
+cast call "$FILECOIN_PAY" 'accounts(address,address)(uint256,uint256,uint256,uint256)' "$AXLUSDC" "$PAYER"
+```
+
+**Step 3.** The output is `true`, the rate allowance, the lockup allowance, 0, 0 and 86400:
+
+```bash
+cast call "$FILECOIN_PAY" \
+  'operatorApprovals(address,address,address)(bool,uint256,uint256,uint256,uint256,uint256)' \
+  "$AXLUSDC" "$PAYER" "$FWSS"
+```
+
+**Step 4.** Each of the three lines is the expiry:
 
 ```bash
 for permission in $(tr -d '[]' <<<"$PERMISSIONS" | tr ',' ' '); do
@@ -191,16 +241,21 @@ Forge runs the checks above and confirms.
 Forge sends a request each month, and the payer repeats steps 2 to 4 with that month's values:
 
 - **Step 2** deposits the month's axlUSDC: the next month's storage charges and its expected upload charges.
-- **Step 3** raises the caps with FilecoinPay's `increaseOperatorApproval(axlUSDC, FWSS, rate increase, lockup
-  increase)`, which adds to the current caps. The lockup increase covers the upload charges the new axlUSDC pays for,
+- **Step 3** raises the caps with FilecoinPay's `increaseOperatorApproval`, which adds to the current caps:
+
+  ```text
+  increaseOperatorApproval(axlUSDC, FWSS, rate increase, lockup increase)
+  ```
+
+  The lockup increase covers the upload charges the new axlUSDC pays for,
   and the rate increase is 0 unless storage will pass the monthly cap.
 - **Step 4** renews the session key with a new expiry, 90 days from the request. `login` overwrites the old expiry, so
   nothing needs revoking. Renewing monthly keeps the grant at least 60 days ahead of its expiry; once it expires,
   uploads stop.
 
-**A Safe** gets `forge-prod-monthly.json`, a batch with four transactions: `approve` and `deposit` as in the first
-setup, then `increaseOperatorApproval` and `login`. Sign it as in [From a Safe](#from-a-safe), pasting the Safe's
-address into the deposit the same way.
+**A Safe** gets `forge-prod-monthly.json`, attached to the month's request, a batch with four transactions: `approve`
+and `deposit` as in the first setup, then `increaseOperatorApproval` and `login`. Sign it as in [From a
+Safe](#from-a-safe), pasting the Safe's address into the deposit the same way.
 
 **A single-key wallet** sets the variables from [From a single-key wallet](#from-a-single-key-wallet), with `DEPOSIT`,
 `RATE_INCREASE` and `LOCKUP_INCREASE` in units and `EXPIRY` as Forge's request gives them, then runs:
@@ -274,5 +329,5 @@ jq --arg increase "$(cast calldata 'increaseOperatorApproval(address,address,uin
   > forge-prod-monthly.json
 ```
 
-Every value in the request also goes into the request message in words (the deposit, the caps, the expiry date), so
-the payer's signers can compare what the Safe shows against something other than the file.
+Attach the file to the request message. Every value in it also goes into the message in words (the deposit, the caps,
+the expiry date), so the payer's signers can compare what the Safe shows against something other than the file.
