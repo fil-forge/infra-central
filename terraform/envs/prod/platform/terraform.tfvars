@@ -11,36 +11,45 @@ ingot_hostname_suffix = "filonecontent.com"
 # deploy. `make publish STAGE=prod` prints the line to paste here.
 provision_image_digest = "sha256:3b3e88505bd9e2f88001584f29a9eb0b6e39b6fb8a9731846bada210080e2193"
 
-# Calibration testnet, with the proxy addresses staging uses, for the
-# first prod stack's test run. Prod moves to mainnet with the Forge contracts
-# from FIL-1277; see docs/decisions/2026-10-prod-first-stack.md.
+# Filecoin mainnet, with Forge's own FWSS proxy, owned by the mainnet Safe.
+# Central reads the chain through Glif's anonymous endpoint, as staging does on
+# Calibration.
 #
 # Public on-chain addresses, and a contract redeployment should arrive as a
 # reviewable diff. Sources:
-#   fwss: Forge's proxy, recorded in fwss/josuke.json and run from the
+#   fwss: Forge's mainnet proxy, recorded in fwss/josuke.json and run from the
 #   FilOzone/filecoin-services release fwss/upstream.env pins
 #   (docs/fwss-upgrade.md).
 #   filecoin_pay, service_provider_registry, usdfc_token: the shared contracts
 #   that proxy was deployed against, which its paymentsContractAddress(),
 #   serviceProviderRegistry() and usdfcTokenAddress() return.
 chain = {
-  rpc_url  = "https://api.calibration.node.glif.io/rpc/v1"
-  chain_id = 314159
+  rpc_url  = "https://api.node.glif.io/rpc/v1"
+  chain_id = 314
 
   contracts = {
-    fwss                      = "0x55325AB46CDAB0FbDef559c810cd6bc95cBFEfFd"
-    filecoin_pay              = "0x09a0fDc2723fAd1A7b8e3e00eE5DF73841df55a0"
-    service_provider_registry = "0x839e5c9988e4e9977d40708d0094103c0839Ac9D"
-    usdfc_token               = "0xb3042734b608a1B16e9e86B374A3f3e389B4cDf0"
+    # PLACEHOLDER: the zero address stands in for Forge's mainnet FWSS proxy
+    # until it is deployed. Do not merge with it.
+    fwss                      = "0x0000000000000000000000000000000000000000"
+    filecoin_pay              = "0x23b1e018F08BB982348b15a86ee926eEBf7F4DAa"
+    service_provider_registry = "0xf55dDbf63F1b55c3F1D4FA7e339a68AB7b64A5eB"
+    usdfc_token               = "0x80B98d3aa09ffff255c3ba4A241111Ff1262F045"
   }
+}
+
+# Tokens the fund phase can fund besides USDFC. Prod pays in axlUSDC, Axelar's
+# bridged USDC, which prod's storage terms record names.
+payment_tokens = {
+  axlusdc = { address = "0xEB466342C4d449BC9f53A865D5Cb90586f405215", decimals = 6 }
 }
 
 # The appliances this stage serves: each region label and its machines, each
 # named by one letter and mapped to its egress IPv4 address. Adding a region
 # creates the transit key its node's OpenBao seals against and the IAM user it
 # writes backups as. Each machine's unseal token is bound to its address, and
-# the signing service admits only the listed addresses, since it signs with the
-# payer key for whoever reaches it. Removing a machine revokes its token.
+# the signing service admits only the listed addresses, since it signs for the
+# payer, as the payer's session key, for whoever reaches it. Removing a machine
+# revokes its token.
 # Retiring a region moves its label to retired_appliance_regions, which destroys
 # the key and the user and revokes every machine's token; a retired label stays
 # in that list. docs/appliance-onboarding.md is the procedure for each.

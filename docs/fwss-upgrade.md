@@ -16,9 +16,10 @@ address, signers and threshold are inputs supplied at deploy, so calibration run
 On calibration that is the proxy 0x2f4748eD901Cc9Ba95208a8aA078994f957B0651. [Owner sends](#owner-sends) describes
 how a call is sent.
 
-Prod still runs on the legacy calibration proxy 0x55325AB46CDAB0FbDef559c810cd6bc95cBFEfFd, owned by a keystore wallet,
-until it moves to the Safe-owned proxy. The legacy proxy then stays dormant on chain, and its entries leave
-`fwss/josuke.json` and `fwss/storage-terms.json`.
+Prod runs on Filecoin mainnet, on the proxy in the `chain` block of `terraform/envs/prod/platform/terraform.tfvars`,
+owned by Forge's mainnet Safe. The legacy calibration proxy 0x55325AB46CDAB0FbDef559c810cd6bc95cBFEfFd that prod ran
+before, owned by a keystore wallet, stays dormant on chain, and its entries leave `fwss/josuke.json` and
+`fwss/storage-terms.json`.
 
 Forge runs FWSS from FilOzone's filecoin-services releases, checked out at the tag `fwss/upstream.env` pins, and
 records its own proxies in `fwss/josuke.json`. [Decision record](decisions/2026-12-fwss-operations-from-upstream.md).

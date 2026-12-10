@@ -267,8 +267,8 @@ reporting" fires for each alerting stage whose watch has logged no state line in
 minutes, including one whose function never ran. The watch logs neither line when it cannot read
 both the state and the events. Every rule is a warning: an
 announced migration can run one epoch later, so a page would rarely stop it, and only the owner key
-can replace the plan. Staging and prod both use calibration's proxy, so each alert arrives once per
-stage.
+can replace the plan. Staging watches its calibration proxy and prod its mainnet proxy, so each alert
+names the one stage whose proxy changed.
 
 The function runs from the provision image, selected by its `FORGE_FUNCTION` environment variable,
 under a role that can write its own log group and nothing else. An image published before the
