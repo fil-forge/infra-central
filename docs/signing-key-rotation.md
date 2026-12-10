@@ -92,6 +92,9 @@ SessionKeyRegistry.login(KEY, NEW_EXPIRY, [CreateDataSet, AddPieces, SchedulePie
 in its `AuthorizationsUpdated` event and checks nothing about it. Run the
 expiry check above afterwards.
 
+Prod's payer is a wallet the Finance department controls on mainnet. Its
+renewal follows [mainnet-payer.md](mainnet-payer.md#renewing-the-session-key).
+
 ## Rotating the key
 
 1. **Record the old key's address.** The rotation destroys the key, and step 6
