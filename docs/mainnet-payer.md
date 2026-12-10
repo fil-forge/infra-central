@@ -4,9 +4,9 @@ Forge's prod storage runs on Filecoin mainnet and is paid in axlUSDC from the pa
 outside Forge. The payer keeps a balance in FilecoinPay, lets Forge's warm storage contract (FWSS) charge it within
 limits the payer sets, and lets Forge's signing service sign upload requests for it for 90 days at a time.
 
-The setup is one pass of five steps, the last a reply to Forge. Steps 2 to 4 are four contract calls. A Safe signs
-them as one Transaction Builder batch; a single-key wallet sends them with `cast`. Every month the payer tops up
-the deposit and renews the session key, as [Every month](#every-month-top-up-and-renew-the-session-key) describes.
+The setup is one pass of five steps, the last a reply to the Forge Eng Team. Steps 2 to 4 are four contract calls. A
+Safe signs them as one Transaction Builder batch; a single-key wallet sends them with `cast`. Every month the payer tops
+up the deposit and renews the session key, as [Every month](#every-month-top-up-and-renew-the-session-key) describes.
 
 | Item | Value |
 |---|---|
@@ -39,8 +39,8 @@ and *F* rises to between 249 and 498 axlUSDC per TiB.
 
 FilecoinPay keeps 30 days of storage charges locked ahead at all times. FWSS collects the upload charges when the
 storage node starts its daily proof. If the balance or the lockup allowance below can no longer cover a charge, that
-call fails: the node stops proving its data, and FWSS deletes a data set that goes 30 days without a proof. Forge
-watches both and asks for a top-up well before either runs out.
+call fails: the node stops proving its data, and FWSS deletes a data set that goes 30 days without a proof. The Forge
+Eng Team watches both and asks for a top-up well before either runs out.
 
 ## Choosing the amounts
 
@@ -156,9 +156,9 @@ The first line is the FIL balance. The second is the axlUSDC balance in units of
 
 ### From a Safe
 
-The Safe batch is a file, `forge-prod-payer.json`, attached to Forge's request message. It exists only there: Forge
-builds it for each request, as [Preparing the request](#preparing-the-request-forge) describes, and this repository
-does not store it. The batch holds four transactions:
+The Safe batch is a file, `forge-prod-payer.json`, attached to the Forge Eng Team's request message. It exists only
+there: the Forge Eng Team builds it for each request, as [Preparing the request](#preparing-the-request-forge-eng-team)
+describes, and this repository does not store it. The batch holds four transactions:
 
 | # | Contract | Call | What the Safe shows |
 |---|---|---|---|
@@ -170,16 +170,16 @@ does not store it. The batch holds four transactions:
 1. Open the file in a text editor and replace `PASTE_THE_SAFE_ADDRESS_HERE` with the Safe's address. FilecoinPay
    credits the deposit to the address in that field, so it must be the Safe itself.
 
-   The file carries the amounts in Forge's request. To use other amounts, run the block in [Calculating your own
-   amounts](#calculating-your-own-amounts) and put the units it prints into the file: the deposit into `amount` in
-   transactions 1 and 2, the rate allowance into `rateAllowance` and the lockup allowance into `lockupAllowance` in
-   transaction 3. Tell Forge the new amounts in the reply.
+   The file carries the amounts in the Forge Eng Team's request. To use other amounts, run the block in [Calculating
+   your own amounts](#calculating-your-own-amounts) and put the units it prints into the file: the deposit into `amount`
+   in transactions 1 and 2, the rate allowance into `rateAllowance` and the lockup allowance into `lockupAllowance` in
+   transaction 3. Tell the Forge Eng Team the new amounts in the reply.
 2. In [safe.filecoin.io](https://safe.filecoin.io), open the Safe on Filecoin mainnet, then Apps, then Transaction
    Builder, and drop the file onto it. The builder warns that the file was modified since it was generated; that is
    expected, because the file carries no checksum.
-3. Compare each transaction with the table above and with the values in Forge's request. Transaction 2 must show
-   `deposit` with the Safe's address; anything else means the paste in step 1 went wrong, so start again from the file
-   attached to Forge's request. The batch's description gives the session key's expiry date.
+3. Compare each transaction with the table above and with the values in the Forge Eng Team's request. Transaction 2 must
+   show `deposit` with the Safe's address; anything else means the paste in step 1 went wrong, so start again from the
+   file attached to the Forge Eng Team's request. The batch's description gives the session key's expiry date.
 4. Create the batch, collect the signatures and execute it. All four land in one transaction.
 
 ### From a single-key wallet
@@ -255,19 +255,19 @@ for permission in $(tr -d '[]' <<<"$PERMISSIONS" | tr ',' ' '); do
 done
 ```
 
-## Step 5: reply to Forge
+## Step 5: reply to the Forge Eng Team
 
 Reply with:
 
 - the payer address;
 - the transaction hash of the Safe batch, or of each of the four `cast send` calls;
-- the deposit, rate allowance and lockup allowance actually sent, if they differ from Forge's proposal.
+- the deposit, rate allowance and lockup allowance actually sent, if they differ from the Forge Eng Team's proposal.
 
-Forge runs the checks above and confirms.
+The Forge Eng Team runs the checks above and confirms.
 
 ## Every month: top up and renew the session key
 
-Forge sends a request each month, and the payer repeats steps 2 to 4 with that month's values:
+The Forge Eng Team sends a request each month, and the payer repeats steps 2 to 4 with that month's values:
 
 - **Step 2** deposits the month's axlUSDC: the next month's storage charges and its expected upload charges.
 - **Step 3** raises the caps with FilecoinPay's `increaseOperatorApproval`, which adds to the current caps:
@@ -323,7 +323,7 @@ cast send "${SIGNER[@]}" "$REGISTRY" 'login(address,uint256,bytes32[],string)' \
 Check with [Checking the result](#checking-the-result): the account's funds and both caps went up by the month's
 amounts, and all three expiries equal the new one. Reply with the transaction hashes.
 
-## Preparing the request (Forge)
+## Preparing the request (Forge Eng Team)
 
 Compute the proposed amounts with the block in [Calculating your own amounts](#calculating-your-own-amounts).
 [prod-mainnet.md](prod-mainnet.md) records the FWSS proxy and the signing key. Check that the proxy runs FWSS 1.7.0
@@ -375,8 +375,8 @@ jq -n --arg axlusdc "$AXLUSDC" --arg pay "$FILECOIN_PAY" --arg registry "$REGIST
 ```
 
 The first three transactions carry their arguments instead of calldata, and the Transaction Builder encodes them on
-import. The deposit's `to` is the payer's own address, which Forge learns only from the reply, and the payer wallet
-owner may change the amounts.
+import. The deposit's `to` is the payer's own address, which the Forge Eng Team learns only from the reply, and the
+payer wallet owner may change the amounts.
 
 For the monthly request, run the block in [Every month](#every-month-top-up-and-renew-the-session-key) with the
 expected growth, set `EXPIRY` to 90 days from the request, build the batch above again, then swap its operator
