@@ -36,10 +36,62 @@ It proves every 2,880 epochs with a 60-epoch challenge window.
 
 | Field | Value |
 |---|---|
-| Token | axlUSDC, 6 decimals |
+| Token | axlUSDC, 0xEB466342C4d449BC9f53A865D5Cb90586f405215 |
+| Token decimals | 6 |
 | Price | 4250607, which is 4.250607 axlUSDC per TiB per 30 days |
 | Salt | 0xa3f700d758af240ebfa3d466fa299db533ee5dd3160b7f05e1457975bd3e7741 |
 | Terms id | 0x39ff8622ce536fab3f350aad305483707b714419cf8c312e44addbde8a343e16 |
+
+The Piri node's `pdp.storage_terms_id` is the terms id. [`fwss/storage-terms.json`](../fwss/storage-terms.json)
+holds the same record.
+
+### Check the record
+
+Each value above can be checked against sources outside this repository, with read-only calls.
+
+**The token is Axelar's USDC on Filecoin.** Axelar's asset registry lists the address for USDC on Filecoin, and the
+contract reports 6 decimals:
+
+```bash
+curl -s https://api.axelarscan.io/api/getAssets \
+  | jq -r '.[] | select(.denom == "uusdc") | .addresses.filecoin.address'   # 0xEB466342C4d449BC9f53A865D5Cb90586f405215
+export ETH_RPC_URL=https://api.node.glif.io/rpc/v1
+cast call 0xEB466342C4d449BC9f53A865D5Cb90586f405215 'decimals()(uint8)'    # 6
+```
+
+**The price is the agreed 4.250607 axlUSDC per TiB.** The record stores it in the token's smallest unit, so the
+agreed price times 10^6 must equal the record's price. FWSS bills it per 86,400 epochs, which is 30 days.
+
+```bash
+echo '4.250607 * 10^6' | bc                                                   # 4250607.000000
+```
+
+**The proxy holds the record, enabled, and the id is derived from these four fields.** The terms id is
+`keccak256(abi.encode(keccak256("filecoin.FWSS.StorageTerms.v1"), token, decimals, salt, price))`, so the same four
+fields always give the same id, and any other field gives another id:
+
+```bash
+FWSS=0xE1Ee0a4c050db89882Feabffd421085084BbDe4e
+TOKEN=0xEB466342C4d449BC9f53A865D5Cb90586f405215 DECIMALS=6 PRICE=4250607
+SALT=0xa3f700d758af240ebfa3d466fa299db533ee5dd3160b7f05e1457975bd3e7741
+TERMS_ID=0x39ff8622ce536fab3f350aad305483707b714419cf8c312e44addbde8a343e16
+cast keccak "$(cast abi-encode 'f(bytes32,address,uint8,bytes32,uint96)' \
+  "$(cast keccak 'filecoin.FWSS.StorageTerms.v1')" "$TOKEN" "$DECIMALS" "$SALT" "$PRICE")"   # equals TERMS_ID
+cast call "$FWSS" 'getStorageTermsId((address,uint8,bytes32,uint96))(bytes32)' \
+  "($TOKEN,$DECIMALS,$SALT,$PRICE)"                                          # equals TERMS_ID
+cast call "$FWSS" 'getStorageTerms(bytes32)((address,uint8,bytes32,uint96),bool)' "$TERMS_ID"
+# (0xEB466342C4d449BC9f53A865D5Cb90586f405215, 6, 0xa3f7…7741, 4250607) and true
+```
+
+**The owner Safe registered it.** The registration transaction was sent to the Safe, which called the proxy. Its
+receipt carries the proxy's `StorageTermsRegistered` event with the terms id as the indexed topic:
+
+```bash
+cast receipt 0x6216d699979142a2475e36984f0cefca0162164eab9b7dc1e6c020f6dabff541 --json \
+  | jq -r '.to, (.logs[] | select(.address == "0xe1ee0a4c050db89882feabffd421085084bbde4e") | .topics[1])'
+# 0xf1520cb7b4ef6ded9177cf9fb4f939a2618f3b11, then the terms id
+cast call "$FWSS" 'owner()(address)'                                         # 0xF1520Cb7b4EF6deD9177cF9Fb4f939a2618F3B11
+```
 
 ## Transactions
 
