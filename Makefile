@@ -128,8 +128,8 @@ fund-payer:
 
 # Replace the signing key and the delegator's transactor with keys minted in
 # advance, inside the provision Lambda. mint-next creates the replacements and
-# prints their addresses; promote-next swaps them in. docs/next-keys.md has the
-# procedure.
+# prints their addresses; promote-next swaps them in and redeploys the services
+# that read them. docs/next-keys.md has the procedure.
 #
 #   make mint-next STAGE=prod
 #   make promote-next STAGE=prod

@@ -10,7 +10,8 @@ Two phases of the provision Lambda handle this, and no key leaves AWS:
 
 - `make mint-next` mints the replacements beside the live keys and prints
   their addresses.
-- `make promote-next` swaps them in at the cutover.
+- `make promote-next` swaps them in at the cutover and redeploys the two
+  services that read them.
 
 Rotating the signing key on the same chain is a different procedure:
 [signing-key-rotation.md](signing-key-rotation.md).
@@ -51,12 +52,7 @@ skips a wallet it already promoted.
 
 ## Procedure
 
-1. **Deploy an image with the phases.** Prod pins its provision image in
-   `terraform/envs/prod/platform/terraform.tfvars`. Run
-   `make publish STAGE=prod` from a checkout that has the phases, paste the
-   `provision_image_digest` line it prints, and merge.
-
-2. **Mint the replacements.** Type `mint` at the prompt:
+1. **Mint the replacements.** Type `mint` at the prompt:
 
    ```bash
    make mint-next STAGE=prod
@@ -91,32 +87,33 @@ skips a wallet it already promoted.
    done
    ```
 
-3. **Promote them at the cutover**, once the stage's configuration points at
+2. **Promote them at the cutover**, once the stage's configuration points at
    the new chain. Type `promote` at the prompt:
 
    ```bash
    make promote-next STAGE=prod
    ```
 
-   From here until step 4 finishes, the running tasks still sign with the old
-   keys. If a delete fails, the swap itself is complete and the `-next` copies
-   are left behind. Running `promote-next` again deletes them.
+   Once the keys are swapped, the script redeploys `signing-service` and
+   `delegator` and waits for the cluster to settle. ECS reads a secret only
+   when a task starts, and no apply redeploys them, because the secret's ARN
+   is the same. Until the new tasks run, the old ones sign with the old keys.
 
-4. **Redeploy the signing service and the delegator.** ECS reads a secret only
-   when a task starts, and the apply sees no change, because the ARN is the
-   same:
+   If a delete fails, the swap itself is complete and the `-next` copies are
+   left behind. Running `promote-next` again deletes them and redeploys again.
+   If a redeploy fails, the script says so and stops; redeploy by hand:
 
    ```bash
    STAGE=prod
-   aws ecs update-service --region us-east-2 --cluster "fc-$STAGE" \
-     --service "fc-$STAGE-signing-service" --force-new-deployment
-   aws ecs update-service --region us-east-2 --cluster "fc-$STAGE" \
-     --service "fc-$STAGE-delegator" --force-new-deployment
-   scripts/wait-services-stable.sh "fc-$STAGE"
+   for service in signing-service delegator; do
+     aws ecs update-service --region us-east-2 --cluster "fc-$STAGE" \
+       --service "fc-$STAGE-$service" --force-new-deployment
+   done
+   AWS_REGION=us-east-2 scripts/wait-services-stable.sh "fc-$STAGE"
    ```
 
-5. **Check the signing key is the one the payer granted.** The value must equal
-   the address from step 2:
+3. **Check the signing key is the one the payer granted.** The value must equal
+   the address from step 1:
 
    ```bash
    aws ssm get-parameter --region us-east-2 \
@@ -127,12 +124,10 @@ skips a wallet it already promoted.
    Then run the expiry check in
    [signing-key-rotation.md](signing-key-rotation.md#the-grant).
 
-6. **Refresh the platform outputs.** The platform root's `wallet_addresses`
-   output, which `scripts/check-prod-wallet-balances.sh` reads, still lists the
-   old addresses: it comes from the seed phase, which runs only when its input
-   changes. Bump `seed_trigger` in `terraform/envs/<stage>/platform/main.tf`
-   and merge. The seed then derives both addresses from the live keys and
-   changes nothing else.
+The platform root's `wallet_addresses` output keeps the old addresses until the
+seed phase next runs, because Terraform records the seed's result only when its
+input changes. Read the addresses from SSM instead, as
+`scripts/check-prod-wallet-balances.sh` does.
 
 ## Rolling back a promotion
 
@@ -155,7 +150,8 @@ aws secretsmanager update-secret-version-stage --region us-east-2 \
 `AWSPREVIOUS` and `AWSCURRENT`. The new key then becomes `AWSPREVIOUS`, and
 the next write to the secret discards it. Write the old address back to
 `signing-key.address` with `aws ssm put-parameter --overwrite`, and redeploy
-as in step 4. The delegator's `transactor-key` rolls back the same way.
+by hand as step 2 shows. The delegator's `transactor-key` rolls back the same
+way.
 
 ## Clearing a failed mint
 

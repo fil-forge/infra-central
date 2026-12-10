@@ -6,14 +6,15 @@
 #   mint     creates <key>-next beside each live key and publishes only its
 #            address, at <key>-next.address in SSM
 #   promote  writes each <key>-next onto its live key, overwrites the live
-#            <key>.address, and deletes the -next secrets and parameters
+#            <key>.address, and deletes the -next secrets and parameters, then
+#            redeploys signing-service and delegator and waits for them
 #
 # Both run inside the provision Lambda, so no key leaves AWS. This script only
 # invokes it, twice: first without confirmation, which reads the stores and
 # prints the plan, then after you approve it, with confirmation.
 #
-# After promote, redeploy signing-service and delegator: ECS reads a secret
-# when a task starts, and the secret's ARN does not change.
+# promote redeploys the two services itself: ECS reads a secret only when a
+# task starts, and the secret's ARN does not change, so no apply would.
 #
 # Usage:
 #   scripts/next-keys.sh mint|promote [--stage staging] [--yes]
@@ -32,7 +33,7 @@ ASSUME_YES=false
 ACTION="${1:-}"
 case "$ACTION" in
   mint|promote) shift ;;
-  -h|--help)    sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help)    sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   *)            echo "usage: $0 mint|promote [--stage staging] [--yes]" >&2; exit 2 ;;
 esac
 
@@ -48,6 +49,8 @@ command -v aws >/dev/null || { echo "ERROR: aws CLI not found in PATH" >&2; exit
 command -v jq  >/dev/null || { echo "ERROR: jq not found in PATH" >&2; exit 1; }
 
 FUNCTION="fc-${STAGE}-provision"
+CLUSTER="fc-${STAGE}"
+REDEPLOY=(signing-service delegator)
 PHASE="${ACTION}-next"
 
 # invoke <confirm> — call the phase and print its JSON response. A Lambda error
@@ -119,7 +122,7 @@ else
       end)
   ' <<<"$plan"
   word=promote
-  warning="The live keys are overwritten. Each old key stays readable as its secret's AWSPREVIOUS version."
+  warning="The live keys are overwritten, then ${REDEPLOY[*]} redeploy. Each old key stays readable as its secret's AWSPREVIOUS version."
 fi
 echo
 
@@ -144,7 +147,20 @@ else
       "  \(.secret): \(.current_address) -> \(.next_address)")
   ' <<<"$result"
   echo
-  echo "Redeploy the services that read the keys:"
-  echo "  aws ecs update-service --region us-east-2 --cluster fc-${STAGE} --service fc-${STAGE}-signing-service --force-new-deployment"
-  echo "  aws ecs update-service --region us-east-2 --cluster fc-${STAGE} --service fc-${STAGE}-delegator --force-new-deployment"
+
+  # The keys are swapped from here on, so a failed redeploy says what is left
+  # to run rather than leaving the services on the old keys unannounced.
+  for service in "${REDEPLOY[@]}"; do
+    echo "Redeploying ${CLUSTER}-${service}…"
+    if ! aws ecs update-service --region us-east-2 --cluster "$CLUSTER" \
+      --service "${CLUSTER}-${service}" --force-new-deployment >/dev/null; then
+      echo "ERROR: the keys are promoted, but ${CLUSTER}-${service} did not redeploy and still signs with the old key." >&2
+      echo "Redeploy ${REDEPLOY[*]} with aws ecs update-service --force-new-deployment, as docs/next-keys.md shows." >&2
+      exit 1
+    fi
+  done
+
+  echo "Waiting for ${CLUSTER} to settle…"
+  AWS_REGION=us-east-2 "$(dirname "$0")/wait-services-stable.sh" "$CLUSTER"
+  echo "${REDEPLOY[*]} now run on the promoted keys."
 fi

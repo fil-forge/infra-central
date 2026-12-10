@@ -17,10 +17,20 @@ new_tree() {
   mkdir -p "$tree/scripts" "$tree/bin"
   cp "$here/next-keys.sh" "$tree/scripts/"
   printf '%s\n' "$1" >"$tree/bin/response.json"
+  cat >"$tree/scripts/wait-services-stable.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "wait $*" >>"$(dirname "$0")/../bin/aws-calls"
+EOF
+  chmod +x "$tree/scripts/wait-services-stable.sh"
   cat >"$tree/bin/aws" <<'EOF'
 #!/usr/bin/env bash
 bin="$(dirname "$0")"
 echo "$*" >>"$bin/aws-calls"
+if [ "$1" = ecs ]; then
+  [ ! -f "$bin/ecs-error" ] || exit 254
+  echo '{}'
+  exit 0
+fi
 for outfile; do :; done
 cp "$bin/response.json" "$outfile"
 if [ -f "$bin/function-error" ]; then
@@ -31,6 +41,17 @@ fi
 EOF
   chmod +x "$tree/bin/aws"
   echo "$tree"
+}
+
+# called <name> <tree> <want-substring> — whether a recorded aws or wait call
+# contains <want-substring>.
+called() {
+  if grep -qF -- "$3" "$2/bin/aws-calls" 2>/dev/null; then
+    printf 'ok: %s\n' "$1"
+  else
+    printf 'FAIL: %s\n  no call containing %q in:\n%s\n' "$1" "$3" "$(cat "$2/bin/aws-calls" 2>/dev/null)" >&2
+    failures=$((failures + 1))
+  fi
 }
 
 # expect <name> <want-status> <got-status> <output> <want-substring>
@@ -92,8 +113,26 @@ status=0
 out="$(PATH="$tree/bin:$PATH" "$tree/scripts/next-keys.sh" promote --stage prod 2>&1 <<<"promote")" || status=$?
 expect "promote shows the plan's addresses" 0 "$status" "$out" "0xOLD1 -> 0xNEW1"
 expect "promote marks a wallet with nothing to promote" 0 "$status" "$out" "transactor-key-next (none; left alone)"
-expect "promote prints the redeploy commands" 0 "$status" "$out" "--cluster fc-prod --service fc-prod-signing-service --force-new-deployment"
 confirmed "promote confirms after the typed word" "$tree" yes
+called "promote redeploys the signing service" "$tree" "--cluster fc-prod --service fc-prod-signing-service --force-new-deployment"
+called "promote redeploys the delegator" "$tree" "--cluster fc-prod --service fc-prod-delegator --force-new-deployment"
+called "promote waits for the cluster to settle" "$tree" "wait fc-prod"
+
+tree="$(new_tree "$mint_response")"
+status=0
+out="$(PATH="$tree/bin:$PATH" "$tree/scripts/next-keys.sh" mint --stage prod --yes 2>&1)" || status=$?
+if grep -q '^ecs\|^wait' "$tree/bin/aws-calls"; then
+  echo "FAIL: mint redeployed services" >&2
+  failures=$((failures + 1))
+else
+  echo "ok: mint redeploys nothing"
+fi
+
+tree="$(new_tree "$promote_response")"
+touch "$tree/bin/ecs-error"
+status=0
+out="$(PATH="$tree/bin:$PATH" "$tree/scripts/next-keys.sh" promote --stage prod --yes 2>&1)" || status=$?
+expect "a failed redeploy says the keys are promoted" 1 "$status" "$out" "the keys are promoted, but fc-prod-signing-service did not redeploy"
 
 tree="$(new_tree '{"errorMessage":"stage prod has no -next keys to promote; mint them with mint-next first"}')"
 touch "$tree/bin/function-error"
