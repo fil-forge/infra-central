@@ -61,7 +61,7 @@ data "aws_iam_policy_document" "this" {
   }
 
   # The service identities, the two wallets, and OpenBao's root token and
-  # recovery keys. The function never deletes any; rotating a key is an
+  # recovery keys. The function deletes none of them; rotating a key is an
   # operator's act. PutSecretValue writes a derived key, or OpenBao's
   # credentials after an initialisation replaced an old barrier. Seeding or
   # running the vault phase on a stage that predates the move also copies each
@@ -80,6 +80,20 @@ data "aws_iam_policy_document" "this" {
 
     resources = [
       "arn:aws:secretsmanager:${var.region}:${var.account_id}:secret:forge-central/${var.stage}/*",
+    ]
+  }
+
+  # The promote-next phase deletes each wallet's -next key once its value is on
+  # the live secret. Only names ending in -next match: the ARN of a secret ends
+  # in a hyphen and six random characters. Secrets Manager refuses to delete a
+  # secret with a replica, and no -next key has one.
+  statement {
+    sid = "DeleteNextKeys"
+
+    actions = ["secretsmanager:DeleteSecret"]
+
+    resources = [
+      "arn:aws:secretsmanager:${var.region}:${var.account_id}:secret:forge-central/${var.stage}/*-next-??????",
     ]
   }
 
