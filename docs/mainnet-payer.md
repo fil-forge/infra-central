@@ -5,8 +5,8 @@ outside Forge. The payer keeps a balance in FilecoinPay, lets Forge's warm stora
 limits the payer sets, and lets Forge's signing service sign upload requests for it for 90 days at a time.
 
 The setup is one pass of five steps, the last a reply to Forge. Steps 2 to 4 are four contract calls. A Safe signs
-them as one Transaction Builder batch; a single-key wallet sends them with `cast`. Every 90 days the payer repeats step
-4 alone, as [Renewing the session key](#renewing-the-session-key) describes.
+them as one Transaction Builder batch; a single-key wallet sends them with `cast`. Every month the payer tops up
+the deposit and renews the session key, as [Every month](#every-month-top-up-and-renew-the-session-key) describes.
 
 | Item | Value |
 |---|---|
@@ -186,33 +186,36 @@ Reply with:
 
 Forge runs the checks above and confirms.
 
-## Renewing the session key
+## Every month: top up and renew the session key
 
-The grant ends at its expiry, and from then on uploads stop. Forge sends a renewal request two weeks before. The
-payer repeats step 4 alone with a new expiry; nothing else changes and nothing needs revoking.
+Forge sends a request each month, and the payer repeats steps 2 to 4 with that month's values:
 
-- **A Safe** gets a batch with the single `login` transaction, `forge-prod-session-key.json`, and signs it as in steps
-  2 to 4 of [From a Safe](#from-a-safe), with no address to paste.
-- **A single-key wallet** sets `SIGNER`, `REGISTRY`, `PERMISSIONS`, `SIGNING_KEY` and `EXPIRY` as above, then runs the
-  `login` line.
+- **Step 2** deposits the month's axlUSDC: the next month's storage charges and its expected upload charges.
+- **Step 3** raises the caps with FilecoinPay's `increaseOperatorApproval(axlUSDC, FWSS, rate increase, lockup
+  increase)`, which adds to the current caps. The lockup increase covers the upload charges the new axlUSDC pays for,
+  and the rate increase is 0 unless storage will pass the monthly cap.
+- **Step 4** renews the session key with a new expiry, 90 days from the request. `login` overwrites the old expiry, so
+  nothing needs revoking. Renewing monthly keeps the grant at least 60 days ahead of its expiry; once it expires,
+  uploads stop.
 
-Check with the loop in [Checking the result](#checking-the-result): all three values equal the new expiry. Reply with
-the transaction hash.
+**A Safe** gets `forge-prod-monthly.json`, a batch with four transactions: `approve` and `deposit` as in the first
+setup, then `increaseOperatorApproval` and `login`. Sign it as in [From a Safe](#from-a-safe), pasting the Safe's
+address into the deposit the same way.
 
-## Topping up
-
-As storage grows, Forge asks for more axlUSDC and gives two increases: one for the lockup allowance, covering the
-upload charges the new axlUSDC pays for, and one for the rate allowance if storage will pass the monthly cap. The payer
-repeats step 2 with the new amount, then calls FilecoinPay's
-`increaseOperatorApproval(axlUSDC, FWSS, rate increase, lockup increase)`, which adds to the current caps. A Safe gets
-the three transactions as a batch; a single-key wallet runs:
+**A single-key wallet** sets the variables from [From a single-key wallet](#from-a-single-key-wallet), with `DEPOSIT`,
+`RATE_INCREASE` and `LOCKUP_INCREASE` in units and `EXPIRY` as Forge's request gives them, then runs:
 
 ```bash
+cast send "${SIGNER[@]}" "$AXLUSDC" 'approve(address,uint256)' "$FILECOIN_PAY" "$DEPOSIT"
+cast send "${SIGNER[@]}" "$FILECOIN_PAY" 'deposit(address,address,uint256)' "$AXLUSDC" "$PAYER" "$DEPOSIT"
 cast send "${SIGNER[@]}" "$FILECOIN_PAY" 'increaseOperatorApproval(address,address,uint256,uint256)' \
   "$AXLUSDC" "$FWSS" "$RATE_INCREASE" "$LOCKUP_INCREASE"
+cast send "${SIGNER[@]}" "$REGISTRY" 'login(address,uint256,bytes32[],string)' \
+  "$SIGNING_KEY" "$EXPIRY" "$PERMISSIONS" prod
 ```
 
-with `RATE_INCREASE` and `LOCKUP_INCREASE` in units, as Forge's request gives them.
+Check with [Checking the result](#checking-the-result): the account's funds and both caps went up by the month's
+amounts, and all three expiries equal the new one. Reply with the transaction hashes.
 
 ## Preparing the request (Forge)
 
@@ -259,12 +262,16 @@ jq -n --arg axlusdc "$AXLUSDC" --arg pay "$FILECOIN_PAY" --arg registry "$REGIST
 
 The approval and the deposit carry their arguments instead of calldata, and the Transaction Builder encodes them on
 import. The deposit's `to` is the payer's own address, which Forge learns only from the reply, and the payer wallet
-owner may change the amount in both. For a renewal, build the batch again with the new `EXPIRY` and keep the `login`
-transaction:
+owner may change the amount in both.
+
+For the monthly request, set `DEPOSIT` to the month's top-up, `RATE_INCREASE` and `LOCKUP_INCREASE` in units, and
+`EXPIRY` to 90 days from the request, build the batch above again, then swap its operator approval for the increase:
 
 ```bash
-jq '.transactions |= [.[3]] | .meta.name = "Forge prod session key renewal"' forge-prod-payer.json \
-  > forge-prod-session-key.json
+jq --arg increase "$(cast calldata 'increaseOperatorApproval(address,address,uint256,uint256)' \
+    "$AXLUSDC" "$FWSS" "$RATE_INCREASE" "$LOCKUP_INCREASE")" \
+  '.transactions[2].data = $increase | .meta.name = "Forge prod monthly top-up"' forge-prod-payer.json \
+  > forge-prod-monthly.json
 ```
 
 Every value in the request also goes into the request message in words (the deposit, the caps, the expiry date), so

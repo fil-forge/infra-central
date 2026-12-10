@@ -98,7 +98,8 @@ in its `AuthorizationsUpdated` event and checks nothing about it. Run the
 expiry check above afterwards.
 
 Prod's payer is a wallet on mainnet that its owner controls outside Forge. Its
-renewal follows [mainnet-payer.md](mainnet-payer.md#renewing-the-session-key).
+monthly renewal follows
+[mainnet-payer.md](mainnet-payer.md#every-month-top-up-and-renew-the-session-key).
 
 ## Rotating the key
 
