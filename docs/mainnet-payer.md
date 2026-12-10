@@ -1,8 +1,8 @@
 # Setting up the prod payer on Filecoin mainnet
 
 Forge's prod storage runs on Filecoin mainnet and is paid in axlUSDC from the payer wallet, which its owner controls
-outside Forge. The payer keeps a balance in FilecoinPay, lets Forge's warm storage contract (FWSS) charge it within limits
-the payer sets, and lets Forge's signing service sign upload requests for it for 90 days at a time.
+outside Forge. The payer keeps a balance in FilecoinPay, lets Forge's warm storage contract (FWSS) charge it within
+limits the payer sets, and lets Forge's signing service sign upload requests for it for 90 days at a time.
 
 The setup is one pass of six steps, followed by a reply to Forge. Steps 2 to 5 are four contract calls and one FIL
 transfer. A Safe signs them as one Transaction Builder batch; a single-key wallet sends them with `cast`. Every 90 days
@@ -31,10 +31,14 @@ FWSS charges the payer in axlUSDC:
 | Creating a data set | 0.025, once |
 | Each upload batch (AddPieces call) | 0.008 |
 | Each piece | 0.003 |
+| Each piece removal request (SchedulePieceRemovals call) | 0.007 |
 | Lifecycle reserve | 0.5 per data set, locked while the data set lives and returned when it ends |
 
-Prod is set up with one storage node holding one data set. The upload charges depend on how many pieces a TiB is split into, which comes from
-Forge's measurements: **`FILL_OPERATION_FEES_PER_TIB` axlUSDC per TiB uploaded**. Call it *F* below.
+Prod is set up with one storage node holding one data set. The upload charges depend on how many pieces a TiB is
+split into, which follows the size of the stored objects. Forge's 100 TiB load test of large objects produced pieces
+of 233 MiB on average, 4,495 pieces and 466 AddPieces calls per TiB: **17.21 axlUSDC per TiB uploaded**, four times
+the monthly storage price. Call it *F* below. This is the low end. Objects under 8 MiB produce pieces of 8 to 16 MiB,
+and *F* rises to between 249 and 498 axlUSDC per TiB.
 
 FilecoinPay keeps 30 days of storage charges locked ahead at all times. FWSS collects the upload charges when the
 storage node starts its daily proof. If the balance or the lockup allowance below can no longer cover a charge, that
@@ -55,19 +59,21 @@ moves no funds.
 - **Lockup allowance.** The most FWSS may lock or charge in one-off fees. It must cover 30 days at the monthly cap,
   the reserve and creation fee, and every upload charge for as long as the approval stands, because FilecoinPay
   subtracts each upload charge from it for good:
-  `lockup allowance ≥ monthly cap + 0.525 + F × TiB uploaded`. Raise it with each top-up. Forge's proposal includes
-  headroom above the minimum, because running out stops the node's proofs.
+  `lockup allowance ≥ monthly cap + 0.525 + F × TiB uploaded`. Removal requests draw on it too. Add a margin above
+  the minimum, because running out stops the node's proofs, and plan to raise it as uploads grow.
 
 The maximum lockup period is fixed at 86,400 epochs (30 days), the minimum FWSS accepts.
 
-**Worked example: 10 TiB stored and uploaded, 90 days.**
+**Worked example: 90 days, with all data uploaded in the period and *F* = 17.21.** The values are minimums, rounded
+up to whole axlUSDC, before the payer's margin.
 
-| Number | Calculation | Value |
-|---|---|---|
-| Storage per 30 days | 4.250607 × 10 + 0.12 | 42.62607 axlUSDC |
-| Monthly cap | the storage per 30 days | 42.62607 axlUSDC, sent as 494 units per epoch |
-| Deposit | 42.62607 × 3 + 42.62607 + 0.525 + 10 × *F* | 171.03 + 10 × *F*, plus headroom: `FILL_DEPOSIT_AXLUSDC` |
-| Lockup allowance | 494 × 86,400 / 1,000,000 + 0.525 + 10 × *F* | 43.21 + 10 × *F*, plus headroom: `FILL_LOCKUP_ALLOWANCE_AXLUSDC` |
+| Number | Calculation | 10 TiB | 100 TiB |
+|---|---|---|---|
+| Storage per 30 days | 4.250607 × TiB + 0.12 | 42.63 | 425.19 |
+| Monthly cap | the storage per 30 days, in units per epoch | 494 | 4,922 |
+| Upload charges | *F* × TiB | 172.14 | 1,721.37 |
+| Deposit | storage per 30 days × 4 + 0.525 + upload charges | 344 | 3,423 |
+| Lockup allowance | monthly cap × 86,400 / 1,000,000 + 0.525 + upload charges | 216 | 2,148 |
 
 ## Step 1: fund the wallet
 
@@ -134,18 +140,18 @@ FWSS=FILL_FWSS_PROXY_ADDRESS
 SIGNING_KEY=FILL_SIGNING_KEY_ADDRESS
 FORGE_FIL_WALLET=FILL_FORGE_FIL_WALLET
 MONTHLY_CAP=42.62607
-DEPOSIT=$(cast parse-units FILL_DEPOSIT_AXLUSDC 6)
+DEPOSIT=$(cast parse-units 344 6)
 RATE_ALLOWANCE=$(( ($(cast parse-units "$MONTHLY_CAP" 6) + 86399) / 86400 ))
-LOCKUP_ALLOWANCE=$(cast parse-units FILL_LOCKUP_ALLOWANCE_AXLUSDC 6)
+LOCKUP_ALLOWANCE=$(cast parse-units 216 6)
 EXPIRY=$(( $(date +%s) + 90*24*3600 ))
 PAYER=$(cast wallet address "${SIGNER[@]}")
 echo "payer $PAYER, deposit $DEPOSIT, rate $RATE_ALLOWANCE, lockup $LOCKUP_ALLOWANCE, expiry $(date -r "$EXPIRY")"
 ```
 
 `SIGNER=(--ledger)` signs with a Ledger; for a Foundry keystore account, use `SIGNER=(--account payer)`
-with the account's name. `MONTHLY_CAP` is the monthly cap from the worked example in axlUSDC; change it if the budget
-differs. On Linux, `date -d
-"@$EXPIRY"` replaces `date -r "$EXPIRY"`. Check the printed line, then send:
+with the account's name. `MONTHLY_CAP`, `DEPOSIT` and `LOCKUP_ALLOWANCE` hold the 10 TiB minimums from the worked
+example, in axlUSDC; raise them to the budget with its margin. On Linux, `date -d "@$EXPIRY"` replaces
+`date -r "$EXPIRY"`. Check the printed line, then send:
 
 ```bash
 cast send "${SIGNER[@]}" "$AXLUSDC" 'approve(address,uint256)' "$FILECOIN_PAY" "$DEPOSIT"
@@ -218,9 +224,9 @@ with `RATE_INCREASE` and `LOCKUP_INCREASE` in units, as Forge's request gives th
 
 ## Preparing the request (Forge)
 
-Fill the `FILL_…` values above from the FWSS deployment, the signing key minted in AWS and the measured piece sizes,
-and put Forge's FIL wallet in the request only: this repository is public. Check that FWSS uses this registry and this
-FilecoinPay before sending:
+Fill the `FILL_…` values above from the FWSS deployment and the signing key minted in AWS, set the amounts to the agreed
+budget, and put Forge's FIL wallet in the request only: this repository is public. Check that FWSS uses this registry
+and this FilecoinPay before sending:
 
 ```bash
 export ETH_RPC_URL=https://api.node.glif.io/rpc/v1
@@ -260,9 +266,9 @@ jq -n --arg axlusdc "$AXLUSDC" --arg pay "$FILECOIN_PAY" --arg registry "$REGIST
 ```
 
 The approval and the deposit carry their arguments instead of calldata, and the Transaction Builder encodes them on
-import. The deposit's `to` is the payer's own address, which Forge learns only from the reply, and the payer wallet owner
-may change the amount in both. For a renewal, build the batch
-again with the new `EXPIRY` and keep the `login` transaction:
+import. The deposit's `to` is the payer's own address, which Forge learns only from the reply, and the payer wallet
+owner may change the amount in both. For a renewal, build the batch again with the new `EXPIRY` and keep the `login`
+transaction:
 
 ```bash
 jq '.transactions |= [.[3]] | .meta.name = "Forge prod session key renewal"' forge-prod-payer.json \
