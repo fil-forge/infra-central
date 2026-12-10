@@ -23,6 +23,7 @@
 #
 # Prerequisites:
 #   - administrator credentials for the account holding the stage
+#   - an AWS CLI v2 recent enough to send put-object --if-none-match
 #   - the region's writer user, created by the apply from appliances
 set -euo pipefail
 
@@ -160,11 +161,30 @@ printf 'backup check %s\n' "$STAMP" >"$WORK/body"
 # for that reason instead of the one under test.
 put() {
   as_writer s3api put-object --bucket "$BUCKET" --key "$1" --body "$WORK/body" \
-    --checksum-algorithm CRC32 --output json
+    --checksum-algorithm CRC32 --output json "${@:2}"
+}
+
+# expect_not_found <key> <why> — a get of a key that does not exist answers 404.
+# S3 answers 404 only to a caller holding ListBucket and 403 otherwise, and WAL-G
+# treats a 403 as fatal, so this checks that the prefix-conditioned ListBucket
+# is enough. <why> says what would fail on a 403.
+expect_not_found() {
+  local name="get missing $1 returns 404" out
+  if out="$(as_writer s3api get-object --bucket "$BUCKET" --key "$1" "$WORK/missing" 2>&1)"; then
+    fail "$name" "the object exists"
+  elif grep -q 'NoSuchKey' <<<"$out"; then
+    pass "$name"
+  elif grep -q 'AccessDenied' <<<"$out"; then
+    fail "$name" "got 403, so $2; if the get above passed, the s3:prefix condition on ListBucket does not cover this read"
+  else
+    fail "$name" "$(head -1 <<<"$out")"
+  fi
 }
 
 object="$REGION/check/$STAMP"
 history="$REGION/postgres/check/$STAMP.history"
+reservation="$REGION/postgres/check/backup_reservations/basebackups_005/$STAMP.json"
+sentinel="$REGION/postgres/check/basebackups_005/base_${STAMP}_backup_stop_sentinel.json"
 
 # --- 2. What the writer must be able to do ----------------------------------
 
@@ -193,18 +213,25 @@ expect_ok "put $history" put "$history"
 expect_ok "get $history" as_writer s3api get-object --bucket "$BUCKET" --key "$history" "$WORK/history"
 
 # WAL-G reads a history file before uploading one, and treats 404 as "not there
-# yet". Without ListBucket S3 answers 403 instead, which WAL-G treats as fatal,
-# so this is the check that the prefix-conditioned ListBucket is enough.
-missing="$REGION/postgres/check/missing.history"
-if out="$(as_writer s3api get-object --bucket "$BUCKET" --key "$missing" "$WORK/missing" 2>&1)"; then
-  fail "get missing $missing returns 404" "the object exists"
-elif grep -q 'NoSuchKey' <<<"$out"; then
-  pass "get missing $missing returns 404"
-elif grep -q 'AccessDenied' <<<"$out"; then
-  fail "get missing $missing returns 404" "got 403, so WAL-G would fail on its first history upload; the s3:prefix condition on ListBucket does not cover this read"
+# yet".
+expect_not_found "$REGION/postgres/check/missing.history" \
+  "WAL-G would fail on its first history upload"
+
+# Before a base backup, WAL-G reserves the backup's name with a put that only
+# succeeds where nothing is stored yet, and then checks whether the backup's
+# stop sentinel exists.
+expect_ok "put $reservation if absent" put "$reservation" --if-none-match '*'
+if out="$(put "$reservation" --if-none-match '*' 2>&1)"; then
+  fail "put $reservation if absent, again, is refused" "succeeded, so WAL-G could reuse a backup name"
+elif grep -q 'PreconditionFailed' <<<"$out"; then
+  pass "put $reservation if absent, again, is refused"
 else
-  fail "get missing $missing returns 404" "$(head -1 <<<"$out")"
+  fail "put $reservation if absent, again, is refused" "$(head -1 <<<"$out")"
 fi
+expect_ok "put $sentinel" put "$sentinel"
+expect_ok "get $sentinel" as_writer s3api get-object --bucket "$BUCKET" --key "$sentinel" "$WORK/sentinel"
+expect_not_found "$REGION/postgres/check/basebackups_005/base_missing_backup_stop_sentinel.json" \
+  "every base backup would fail"
 
 expect_ok "list $REGION/" as_writer s3api list-objects-v2 --bucket "$BUCKET" --prefix "$REGION/" --max-items 1
 echo
