@@ -104,7 +104,7 @@ skips a wallet it already promoted.
      arn=$(aws secretsmanager describe-secret --region us-east-2 \
        --secret-id "forge-central/$STAGE/$key" --query ARN --output text)
      aws iam simulate-principal-policy \
-       --policy-source-arn "arn:aws:iam::$ACCOUNT:role/fc-$STAGE-provision" \
+       --policy-source-arn "arn:aws:iam::${ACCOUNT}:role/fc-${STAGE}-provision" \
        --action-names secretsmanager:DeleteSecret --resource-arns "$arn" \
        --query 'EvaluationResults[0].EvalDecision' --output text
    done
