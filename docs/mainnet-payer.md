@@ -64,13 +64,13 @@ The maximum lockup period is fixed at 86,400 epochs (30 days), the minimum FWSS 
 **Worked example: 90 days, with all data uploaded in the period and *F* = 17.21.** The values are minimums, rounded
 up to whole axlUSDC, before the payer's margin.
 
-| Number | Calculation | 10 TiB | 100 TiB |
-|---|---|---|---|
-| Storage per 30 days | 4.250607 × TiB + 0.12 | 42.63 | 425.19 |
-| Monthly cap | the storage per 30 days, in units per epoch | 494 | 4,922 |
-| Upload charges | *F* × TiB | 172.14 | 1,721.37 |
-| Deposit | storage per 30 days × 4 + 0.525 + upload charges | 344 | 3,423 |
-| Lockup allowance | monthly cap × 86,400 / 1,000,000 + 0.525 + upload charges | 216 | 2,148 |
+| Number | Calculation | 1 PiB (1,024 TiB) | 10 PiB | 100 PiB |
+|---|---|---|---|---|
+| Storage per 30 days | 4.250607 × TiB + 0.12 | 4,352.74 | 43,526.34 | 435,262.28 |
+| Monthly cap | the storage per 30 days, in units per epoch | 50,379 | 503,778 | 5,037,758 |
+| Upload charges | *F* × TiB | 17,626.83 | 176,268.29 | 1,762,682.88 |
+| Deposit | storage per 30 days × 4 + 0.525 + upload charges | 35,039 | 350,375 | 3,503,733 |
+| Lockup allowance | monthly cap × 86,400 / 1,000,000 + 0.525 + upload charges | 21,981 | 219,796 | 2,197,946 |
 
 ## Step 1: fund the wallet
 
@@ -133,18 +133,18 @@ REGISTRY=0x74FD50525A958aF5d484601E252271f9625231aB
 PERMISSIONS='[0x25ebf20299107c91b4624d5bac3a16d32cabf0db23b450ee09ab7732983b1dc9,0x954bdc254591a7eab1b73f03842464d9283a08352772737094d710a4428fd183,0x5415701e313bb627e755b16924727217bb356574fe20e7061442c200b0822b22]'
 FWSS=0xE1Ee0a4c050db89882Feabffd421085084BbDe4e
 SIGNING_KEY=0xEe6ca2269beD33c6BFb8234E683C9C3abe910CE6
-MONTHLY_CAP=42.62607
-DEPOSIT=$(cast parse-units 344 6)
+MONTHLY_CAP=4352.74157
+DEPOSIT=$(cast parse-units 35039 6)
 RATE_ALLOWANCE=$(( ($(cast parse-units "$MONTHLY_CAP" 6) + 86399) / 86400 ))
-LOCKUP_ALLOWANCE=$(cast parse-units 216 6)
+LOCKUP_ALLOWANCE=$(cast parse-units 21981 6)
 EXPIRY=$(( $(date +%s) + 90*24*3600 ))
 PAYER=$(cast wallet address "${SIGNER[@]}")
 echo "payer $PAYER, deposit $DEPOSIT, rate $RATE_ALLOWANCE, lockup $LOCKUP_ALLOWANCE, expiry $(date -r "$EXPIRY")"
 ```
 
 `SIGNER=(--ledger)` signs with a Ledger; for a Foundry keystore account, use `SIGNER=(--account payer)`
-with the account's name. `MONTHLY_CAP`, `DEPOSIT` and `LOCKUP_ALLOWANCE` hold the 10 TiB minimums from the worked
-example, in axlUSDC; raise them to the budget with its margin. On Linux, `date -d "@$EXPIRY"` replaces
+with the account's name. `MONTHLY_CAP`, `DEPOSIT` and `LOCKUP_ALLOWANCE` hold the 1 PiB minimums from the worked
+example, in axlUSDC; set them to the budget with its margin. On Linux, `date -d "@$EXPIRY"` replaces
 `date -r "$EXPIRY"`. Check the printed line, then send:
 
 ```bash
