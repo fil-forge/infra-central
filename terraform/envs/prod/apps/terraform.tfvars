@@ -19,5 +19,5 @@ image_digests = {
 
   signing_service = "sha256:2766d9932c317442224a76e9cdc16eaf6b998f3d96d1f341142046910a4b01cc"
 
-  plc = "sha256:5adecd74dc3b5ba523ac070bfcda9b05b3be44cc2f3c2df448f89f8401761e4a"
+  plc = "sha256:d8f1d943cd78f989c3c893050fa5703c2cb879267d70d70a9349ccdd2c5c6ac7"
 }
