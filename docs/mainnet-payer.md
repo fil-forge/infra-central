@@ -85,6 +85,36 @@ up to whole axlUSDC, before the payer's margin.
 | Deposit | storage per 30 days × 4 + 0.525 + upload charges | 35,039 | 350,375 | 3,503,733 |
 | Lockup allowance | monthly cap × 86,400 / 1,000,000 + 0.525 + upload charges | 21,981 | 219,796 | 2,197,946 |
 
+### Calculating your own amounts
+
+The payer wallet owner chooses four inputs and the block below computes the three numbers, in axlUSDC and in the
+units the contracts take. Paste it into a terminal (macOS Terminal works) after changing the first four lines:
+
+- `STORED_TIB`: the most data, in whole TiB, the payer will pay to store.
+- `UPLOADED_TIB`: the data, in whole TiB, uploaded during the period.
+- `MONTHS`: how many 30-day periods the deposit pays for.
+- `MARGIN_PERCENT`: the margin added to every amount.
+
+```bash
+STORED_TIB=1024
+UPLOADED_TIB=1024
+MONTHS=3
+MARGIN_PERCENT=20
+STORAGE_PER_MONTH=$(( 4250607 * STORED_TIB + 120000 ))
+UPLOAD_CHARGES=$(( 17213700 * UPLOADED_TIB ))
+RATE_ALLOWANCE=$(( (STORAGE_PER_MONTH * (100 + MARGIN_PERCENT) / 100 + 86399) / 86400 ))
+DEPOSIT=$(( (STORAGE_PER_MONTH * (MONTHS + 1) + 525000 + UPLOAD_CHARGES) * (100 + MARGIN_PERCENT) / 100 ))
+LOCKUP_ALLOWANCE=$(( RATE_ALLOWANCE * 86400 + (525000 + UPLOAD_CHARGES) * (100 + MARGIN_PERCENT) / 100 ))
+axlusdc() { printf '%d.%06d axlUSDC, %d units' $(( $1 / 1000000 )) $(( $1 % 1000000 )) "$1"; }
+echo "deposit:          $(axlusdc "$DEPOSIT")"
+echo "rate allowance:   $RATE_ALLOWANCE units per epoch, at most $(( RATE_ALLOWANCE * 86400 / 1000000 )) axlUSDC per 30 days"
+echo "lockup allowance: $(axlusdc "$LOCKUP_ALLOWANCE")"
+```
+
+The block uses the measured upload charge of 17.2137 axlUSDC per TiB. With `MARGIN_PERCENT=0` it prints the minimums
+in the worked example. A single-key wallet runs it in the same terminal as the commands below, which read
+`DEPOSIT`, `RATE_ALLOWANCE` and `LOCKUP_ALLOWANCE` from it.
+
 ## Step 1: fund the wallet
 
 Send to the payer wallet:
@@ -134,24 +164,28 @@ does not store it. The batch holds four transactions:
 |---|---|---|---|
 | 1 | axlUSDC | `approve` | spender FilecoinPay, amount = the deposit in units |
 | 2 | FilecoinPay | `deposit` | token axlUSDC, to = **your Safe**, amount = the deposit in units |
-| 3 | FilecoinPay | `setOperatorApproval` | token axlUSDC, operator = Forge's FWSS, approved true, the rate allowance, the lockup allowance, 86400 |
+| 3 | FilecoinPay | `setOperatorApproval` | token axlUSDC, operator = Forge's FWSS, approved true, rateAllowance = the rate allowance in units, lockupAllowance = the lockup allowance in units, maxLockupPeriod 86400 |
 | 4 | SessionKeyRegistry | `login` | signer = Forge's signing key, the expiry as a Unix time, the three typehashes, origin `prod` |
 
 1. Open the file in a text editor and replace `PASTE_THE_SAFE_ADDRESS_HERE` with the Safe's address. FilecoinPay
    credits the deposit to the address in that field, so it must be the Safe itself.
+
+   The file carries the amounts in Forge's request. To use other amounts, run the block in [Calculating your own
+   amounts](#calculating-your-own-amounts) and put the units it prints into the file: the deposit into `amount` in
+   transactions 1 and 2, the rate allowance into `rateAllowance` and the lockup allowance into `lockupAllowance` in
+   transaction 3. Tell Forge the new amounts in the reply.
 2. In [safe.filecoin.io](https://safe.filecoin.io), open the Safe on Filecoin mainnet, then Apps, then Transaction
    Builder, and drop the file onto it. The builder warns that the file was modified since it was generated; that is
    expected, because the file carries no checksum.
 3. Compare each transaction with the table above and with the values in Forge's request. Transaction 2 must show
    `deposit` with the Safe's address; anything else means the paste in step 1 went wrong, so start again from the file
-   attached to Forge's request. The batch's description gives the session key's expiry date. For a deposit other than
-   Forge's proposal, change `amount` in both transaction 1 and transaction 2 of the file before step 2, to the same
-   number of units, and tell Forge.
+   attached to Forge's request. The batch's description gives the session key's expiry date.
 4. Create the batch, collect the signatures and execute it. All four land in one transaction.
 
 ### From a single-key wallet
 
-Forge's request fills in the variables. `cast` comes with [Foundry](https://getfoundry.sh). Each `cast send` asks the
+Run the block in [Calculating your own amounts](#calculating-your-own-amounts) first, in the same terminal, with the
+amounts you chose. `cast` comes with [Foundry](https://getfoundry.sh). Each `cast send` asks the
 wallet to sign and prints the transaction hash. Keep the hashes for the reply.
 
 ```bash
@@ -163,10 +197,6 @@ REGISTRY=0x74FD50525A958aF5d484601E252271f9625231aB
 PERMISSIONS='[0x25ebf20299107c91b4624d5bac3a16d32cabf0db23b450ee09ab7732983b1dc9,0x954bdc254591a7eab1b73f03842464d9283a08352772737094d710a4428fd183,0x5415701e313bb627e755b16924727217bb356574fe20e7061442c200b0822b22]'
 FWSS=0xE1Ee0a4c050db89882Feabffd421085084BbDe4e
 SIGNING_KEY=0xEe6ca2269beD33c6BFb8234E683C9C3abe910CE6
-MONTHLY_CAP=4352.74157
-DEPOSIT=$(cast parse-units 35039 6)
-RATE_ALLOWANCE=$(( ($(cast parse-units "$MONTHLY_CAP" 6) + 86399) / 86400 ))
-LOCKUP_ALLOWANCE=$(cast parse-units 21981 6)
 EXPIRY=$(( $(date +%s) + 90*24*3600 ))
 PAYER=$(cast wallet address "${SIGNER[@]}")
 echo "payer $PAYER, deposit $DEPOSIT, rate $RATE_ALLOWANCE, lockup $LOCKUP_ALLOWANCE, expiry $(date -r "$EXPIRY")"
@@ -178,8 +208,7 @@ echo "payer $PAYER, deposit $DEPOSIT, rate $RATE_ALLOWANCE, lockup $LOCKUP_ALLOW
 SIGNER=(--account payer)
 ```
 
-`MONTHLY_CAP`, `DEPOSIT` and `LOCKUP_ALLOWANCE` hold the 1 PiB minimums from the worked example, in axlUSDC; set them
-to the budget with its margin. On Linux, the last line prints the expiry with this instead:
+On Linux, the last line prints the expiry with this instead:
 
 ```bash
 echo "payer $PAYER, deposit $DEPOSIT, rate $RATE_ALLOWANCE, lockup $LOCKUP_ALLOWANCE, expiry $(date -d "@$EXPIRY")"
@@ -247,18 +276,40 @@ Forge sends a request each month, and the payer repeats steps 2 to 4 with that m
   increaseOperatorApproval(axlUSDC, FWSS, rate increase, lockup increase)
   ```
 
-  The lockup increase covers the upload charges the new axlUSDC pays for,
-  and the rate increase is 0 unless storage will pass the monthly cap.
+  The rate increase covers the storage added this month, and the lockup increase covers 30 days of that and the
+  month's upload charges.
 - **Step 4** renews the session key with a new expiry, 90 days from the request. `login` overwrites the old expiry, so
   nothing needs revoking. Renewing monthly keeps the grant at least 60 days ahead of its expiry; once it expires,
   uploads stop.
 
+The block below computes the month's amounts from three inputs:
+
+- `STORED_TIB`: the data, in whole TiB, stored at the end of the coming month.
+- `ADDED_TIB`: the data, in whole TiB, uploaded during the coming month.
+- `MARGIN_PERCENT`: the margin added to every amount.
+
+```bash
+STORED_TIB=1024
+ADDED_TIB=100
+MARGIN_PERCENT=20
+UPLOAD_CHARGES=$(( 17213700 * ADDED_TIB ))
+DEPOSIT=$(( (4250607 * STORED_TIB + 120000 + UPLOAD_CHARGES) * (100 + MARGIN_PERCENT) / 100 ))
+RATE_INCREASE=$(( (4250607 * ADDED_TIB * (100 + MARGIN_PERCENT) / 100 + 86399) / 86400 ))
+LOCKUP_INCREASE=$(( RATE_INCREASE * 86400 + UPLOAD_CHARGES * (100 + MARGIN_PERCENT) / 100 ))
+axlusdc() { printf '%d.%06d axlUSDC, %d units' $(( $1 / 1000000 )) $(( $1 % 1000000 )) "$1"; }
+echo "deposit:          $(axlusdc "$DEPOSIT")"
+echo "rate increase:    $RATE_INCREASE units per epoch"
+echo "lockup increase:  $(axlusdc "$LOCKUP_INCREASE")"
+```
+
 **A Safe** gets `forge-prod-monthly.json`, attached to the month's request, a batch with four transactions: `approve`
 and `deposit` as in the first setup, then `increaseOperatorApproval` and `login`. Sign it as in [From a
-Safe](#from-a-safe), pasting the Safe's address into the deposit the same way.
+Safe](#from-a-safe), pasting the Safe's address into the deposit the same way. To use other amounts, put the units the
+block prints into the file: the deposit into `amount` in transactions 1 and 2, and the two increases into
+`rateAllowanceIncrease` and `lockupAllowanceIncrease` in transaction 3.
 
-**A single-key wallet** sets the variables from [From a single-key wallet](#from-a-single-key-wallet), with `DEPOSIT`,
-`RATE_INCREASE` and `LOCKUP_INCREASE` in units and `EXPIRY` as Forge's request gives them, then runs:
+**A single-key wallet** runs the block above, sets the variables from [From a single-key
+wallet](#from-a-single-key-wallet) in the same terminal, then runs:
 
 ```bash
 cast send "${SIGNER[@]}" "$AXLUSDC" 'approve(address,uint256)' "$FILECOIN_PAY" "$DEPOSIT"
@@ -274,7 +325,7 @@ amounts, and all three expiries equal the new one. Reply with the transaction ha
 
 ## Preparing the request (Forge)
 
-Set the amounts to the agreed budget.
+Compute the proposed amounts with the block in [Calculating your own amounts](#calculating-your-own-amounts).
 [prod-mainnet.md](prod-mainnet.md) records the FWSS proxy and the signing key. Check that the proxy runs FWSS 1.7.0
 with this registry and this FilecoinPay before sending:
 
@@ -285,15 +336,14 @@ cast call "$FWSS" 'sessionKeyRegistry()(address)' # 0x74FD50525A958aF5d484601E25
 cast call "$FWSS" 'paymentsContractAddress()(address)' # 0x23b1e018F08BB982348b15a86ee926eEBf7F4DAa
 ```
 
-Build the Safe batch with the variables from [From a single-key wallet](#from-a-single-key-wallet), except `PAYER`
-and `SIGNER`. Set `EXPIRY` to 90 days from the day the payer wallet owner is expected to sign:
+Build the Safe batch in the same terminal, with the variables from [From a single-key wallet](#from-a-single-key-wallet)
+except `PAYER` and `SIGNER`. Set `EXPIRY` to 90 days from the day the payer wallet owner is expected to sign:
 
 ```bash
 for address in "$FWSS" "$SIGNING_KEY"; do cast to-check-sum-address "$address" >/dev/null; done
 jq -n --arg axlusdc "$AXLUSDC" --arg pay "$FILECOIN_PAY" --arg registry "$REGISTRY" \
-  --arg deposit "$DEPOSIT" --arg expiry "$EXPIRY" \
-  --arg operator "$(cast calldata 'setOperatorApproval(address,address,bool,uint256,uint256,uint256)' \
-    "$AXLUSDC" "$FWSS" true "$RATE_ALLOWANCE" "$LOCKUP_ALLOWANCE" 86400)" \
+  --arg fwss "$FWSS" --arg deposit "$DEPOSIT" --arg expiry "$EXPIRY" \
+  --arg rate "$RATE_ALLOWANCE" --arg lockup "$LOCKUP_ALLOWANCE" \
   --arg login "$(cast calldata 'login(address,uint256,bytes32[],string)' \
     "$SIGNING_KEY" "$EXPIRY" "$PERMISSIONS" prod)" \
   '{version: "1.0", chainId: "314", createdAt: (now * 1000 | floor),
@@ -311,22 +361,38 @@ jq -n --arg axlusdc "$AXLUSDC" --arg pay "$FILECOIN_PAY" --arg registry "$REGIST
           {internalType: "address", name: "to", type: "address"},
           {internalType: "uint256", name: "amount", type: "uint256"}]},
         contractInputsValues: {token: $axlusdc, to: "PASTE_THE_SAFE_ADDRESS_HERE", amount: $deposit}},
-      {to: $pay, value: "0", data: $operator},
+      {to: $pay, value: "0", data: null,
+        contractMethod: {name: "setOperatorApproval", payable: false, inputs: [
+          {internalType: "contract IERC20", name: "token", type: "address"},
+          {internalType: "address", name: "operator", type: "address"},
+          {internalType: "bool", name: "approved", type: "bool"},
+          {internalType: "uint256", name: "rateAllowance", type: "uint256"},
+          {internalType: "uint256", name: "lockupAllowance", type: "uint256"},
+          {internalType: "uint256", name: "maxLockupPeriod", type: "uint256"}]},
+        contractInputsValues: {token: $axlusdc, operator: $fwss, approved: "true",
+          rateAllowance: $rate, lockupAllowance: $lockup, maxLockupPeriod: "86400"}},
       {to: $registry, value: "0", data: $login}]}' > forge-prod-payer.json
 ```
 
-The approval and the deposit carry their arguments instead of calldata, and the Transaction Builder encodes them on
+The first three transactions carry their arguments instead of calldata, and the Transaction Builder encodes them on
 import. The deposit's `to` is the payer's own address, which Forge learns only from the reply, and the payer wallet
-owner may change the amount in both.
+owner may change the amounts.
 
-For the monthly request, set `DEPOSIT` to the month's top-up, `RATE_INCREASE` and `LOCKUP_INCREASE` in units, and
-`EXPIRY` to 90 days from the request, build the batch above again, then swap its operator approval for the increase:
+For the monthly request, run the block in [Every month](#every-month-top-up-and-renew-the-session-key) with the
+expected growth, set `EXPIRY` to 90 days from the request, build the batch above again, then swap its operator
+approval for the increase:
 
 ```bash
-jq --arg increase "$(cast calldata 'increaseOperatorApproval(address,address,uint256,uint256)' \
-    "$AXLUSDC" "$FWSS" "$RATE_INCREASE" "$LOCKUP_INCREASE")" \
-  '.transactions[2].data = $increase | .meta.name = "Forge prod monthly top-up"' forge-prod-payer.json \
-  > forge-prod-monthly.json
+jq --arg rate "$RATE_INCREASE" --arg lockup "$LOCKUP_INCREASE" \
+  '.transactions[2].contractMethod = {name: "increaseOperatorApproval", payable: false, inputs: [
+      {internalType: "contract IERC20", name: "token", type: "address"},
+      {internalType: "address", name: "operator", type: "address"},
+      {internalType: "uint256", name: "rateAllowanceIncrease", type: "uint256"},
+      {internalType: "uint256", name: "lockupAllowanceIncrease", type: "uint256"}]}
+   | .transactions[2].contractInputsValues = {token: .transactions[2].contractInputsValues.token,
+      operator: .transactions[2].contractInputsValues.operator,
+      rateAllowanceIncrease: $rate, lockupAllowanceIncrease: $lockup}
+   | .meta.name = "Forge prod monthly top-up"' forge-prod-payer.json > forge-prod-monthly.json
 ```
 
 Attach the file to the request message. Every value in it also goes into the message in words (the deposit, the caps,
