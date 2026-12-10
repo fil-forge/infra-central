@@ -119,7 +119,7 @@ the same way: its scripts print the Safe transaction when run with `CALLDATA_ONL
 Safe Transaction Builder: the target is `$FWSS_PROXY_ADDRESS`, the value is `0`, the operation is a call and the data is
 `$CALLDATA`. Every signer runs the commands above on their own machine and compares the result with the Safe UI before
 signing, as the checklist's "Reproduce and Decode Safe Calldata" describes. The call runs once the Safe's threshold of
-signers has signed. The Safe UI for Filecoin is [safe.filecoin.io](https://safe.filecoin.io), which serves both
+signers has signed. The Safe UI for Filecoin is [safe.filecoin.io](https://safe.filecoin.io) which serves both
 mainnet and calibration.
 
 **The deployer of a new proxy** signs with Foundry's keystore until it hands the proxy to the Safe. Never pass a
@@ -499,7 +499,7 @@ own FWSS proxy on the same chain, so Forge's proxy shares upstream's FilecoinPay
 |---|---|---|
 | Upstream's FWSS proxy | 0x8408502033C418E1bbC97cE9ac48E5528F371A9f | 0x02925630df557F957f70E112bA06e50965417CA0 |
 | `MAX_PROVING_PERIOD`, `CHALLENGE_WINDOW_SIZE` | 2880 and 60 epochs, the values upstream's mainnet proxy runs. The Piri alerts in `terraform/envs/grafana/alerts.tf` assume a 2880-epoch period on mainnet | 20 and 5 epochs, the values Forge's calibration proxy has run, so dev and staging tests see proofs within minutes |
-| The owner Safe | The mainnet Safe 0xF1520Cb7b4EF6deD9177cF9Fb4f939a2618F3B11, created at [safe.filecoin.io](https://safe.filecoin.io). Its signers are 0xD61dfbFAadD1f7d8feDC9318E8b1fa0AB895d7f7 (miroslav), 0x66ea6779E3a44A3c64a1b9513142AA4c7bF2d683 (miroslav, a Ledger), 0xAA34097727Cf4aF0d74298d7Bc1b92C1794a9Be0 (ash) and 0xDb3b19d1917107A5D2D2fadBa609C9Ac20902D52 (srdjan), and its threshold is 1 | The calibration Safe 0x34eB4bdD6A54c1A921D09A59aac0656b89fC4E8E, created at [safe.filecoin.io](https://safe.filecoin.io). Its signers are 0x66ea6779E3a44A3c64a1b9513142AA4c7bF2d683 (miroslav, a Ledger) and 0xDb3b19d1917107A5D2D2fadBa609C9Ac20902D52 (srdjan), and its threshold is 2 |
+| The owner Safe | The mainnet Safe 0xF1520Cb7b4EF6deD9177cF9Fb4f939a2618F3B11, created at [safe.filecoin.io](https://safe.filecoin.io) | The calibration Safe 0x34eB4bdD6A54c1A921D09A59aac0656b89fC4E8E, created at [safe.filecoin.io](https://safe.filecoin.io) |
 | `ETH_RPC_URL` | A mainnet RPC | `chain.rpc_url` from the dev or staging tfvars |
 
 | Input | Value |
@@ -514,7 +514,7 @@ own FWSS proxy on the same chain, so Forge's proxy shares upstream's FilecoinPay
 | `FILBEAM_CONTROLLER_ADDRESS` | The owner Safe. The controller settles CDN payment rails and can terminate a data set's CDN service. Only the controller can hand the role on (`transferFilBeamController`), which the Safe does with an ordinary Safe transaction; the owner role cannot move it. Read from the environment only. The default in `tools/warm-storage-deploy-all.sh` is a calibration value |
 | `MAX_PROVING_PERIOD`, `CHALLENGE_WINDOW_SIZE` | The chain's values above. The owner can change them later with `configureProvingPeriod` |
 | `SKIP_UPDATE_DEPLOYMENTS=true` | Keeps the checkout clean. Without it the deploy writes the new proxy over upstream's recorded proxy in `deployments.json`, and josuke stops building from a checkout with changes |
-| The owner Safe | Its address, signers and threshold are inputs supplied at deploy. It must already exist on the chain |
+| The owner Safe | Its address, signers and threshold are inputs supplied at deploy. It must already exist on the chain. The Safe UI shows its current signers and threshold, and so do `cast call "$SAFE" 'getOwners()(address[])'` and `cast call "$SAFE" 'getThreshold()(uint256)'` |
 | The deployer account | A keystore account or a hardware wallet that pays the gas. `FWSSDeploy` makes the broadcaster the owner, so the deployer owns the proxy until step 3 hands it to the Safe |
 | `ETH_RPC_URL` | The chain's RPC above. `josuke audit`, which is optional, needs one that serves the proxy's logs from its deploy block |
 
