@@ -8,7 +8,7 @@ The setup is one pass of six steps, followed by a reply to Forge. Steps 2 to 5 a
 transfer. A Safe signs them as one Transaction Builder batch; a single-key wallet sends them with `cast`. Every 90 days
 the payer repeats step 4 alone, as [Renewing the session key](#renewing-the-session-key) describes.
 
-Values that read `FILL_…` are filled in by Forge before the request goes out.
+Forge's FIL wallet is given only in Forge's request; the commands name it `FILL_FORGE_FIL_WALLET`.
 
 | Item | Value |
 |---|---|
@@ -16,8 +16,8 @@ Values that read `FILL_…` are filled in by Forge before the request goes out.
 | axlUSDC (6 decimals) | `0xEB466342C4d449BC9f53A865D5Cb90586f405215` |
 | FilecoinPay | `0x23b1e018F08BB982348b15a86ee926eEBf7F4DAa` |
 | SessionKeyRegistry | `0x74FD50525A958aF5d484601E252271f9625231aB` |
-| Forge's FWSS | `FILL_FWSS_PROXY_ADDRESS` |
-| Forge's signing key | `FILL_SIGNING_KEY_ADDRESS` |
+| Forge's FWSS | `0xE1Ee0a4c050db89882Feabffd421085084BbDe4e` |
+| Forge's signing key | `0xEe6ca2269beD33c6BFb8234E683C9C3abe910CE6` |
 | Forge's FIL wallet | in Forge's request |
 
 ## What storage costs
@@ -136,8 +136,8 @@ AXLUSDC=0xEB466342C4d449BC9f53A865D5Cb90586f405215
 FILECOIN_PAY=0x23b1e018F08BB982348b15a86ee926eEBf7F4DAa
 REGISTRY=0x74FD50525A958aF5d484601E252271f9625231aB
 PERMISSIONS='[0x25ebf20299107c91b4624d5bac3a16d32cabf0db23b450ee09ab7732983b1dc9,0x954bdc254591a7eab1b73f03842464d9283a08352772737094d710a4428fd183,0x5415701e313bb627e755b16924727217bb356574fe20e7061442c200b0822b22]'
-FWSS=FILL_FWSS_PROXY_ADDRESS
-SIGNING_KEY=FILL_SIGNING_KEY_ADDRESS
+FWSS=0xE1Ee0a4c050db89882Feabffd421085084BbDe4e
+SIGNING_KEY=0xEe6ca2269beD33c6BFb8234E683C9C3abe910CE6
 FORGE_FIL_WALLET=FILL_FORGE_FIL_WALLET
 MONTHLY_CAP=42.62607
 DEPOSIT=$(cast parse-units 344 6)
@@ -224,12 +224,13 @@ with `RATE_INCREASE` and `LOCKUP_INCREASE` in units, as Forge's request gives th
 
 ## Preparing the request (Forge)
 
-Fill the `FILL_…` values above from the FWSS deployment and the signing key minted in AWS, set the amounts to the agreed
-budget, and put Forge's FIL wallet in the request only: this repository is public. Check that FWSS uses this registry
-and this FilecoinPay before sending:
+Set the amounts to the agreed budget and put Forge's FIL wallet in the request only: this repository is public.
+[prod-mainnet.md](prod-mainnet.md) records the FWSS proxy and the signing key. Check that the proxy runs FWSS 1.7.0
+with this registry and this FilecoinPay before sending:
 
 ```bash
 export ETH_RPC_URL=https://api.node.glif.io/rpc/v1
+cast call "$FWSS" 'VERSION()(string)' # "1.7.0"
 cast call "$FWSS" 'sessionKeyRegistry()(address)' # 0x74FD50525A958aF5d484601E252271f9625231aB
 cast call "$FWSS" 'paymentsContractAddress()(address)' # 0x23b1e018F08BB982348b15a86ee926eEBf7F4DAa
 ```
