@@ -28,9 +28,7 @@ chain = {
   chain_id = 314
 
   contracts = {
-    # PLACEHOLDER: the zero address stands in for Forge's mainnet FWSS proxy
-    # until it is deployed. Do not merge with it.
-    fwss                      = "0x0000000000000000000000000000000000000000"
+    fwss                      = "0xE1Ee0a4c050db89882Feabffd421085084BbDe4e"
     filecoin_pay              = "0x23b1e018F08BB982348b15a86ee926eEBf7F4DAa"
     service_provider_registry = "0xf55dDbf63F1b55c3F1D4FA7e339a68AB7b64A5eB"
     usdfc_token               = "0x80B98d3aa09ffff255c3ba4A241111Ff1262F045"
