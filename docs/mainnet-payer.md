@@ -4,11 +4,9 @@ Forge's prod storage runs on Filecoin mainnet and is paid in axlUSDC from the pa
 outside Forge. The payer keeps a balance in FilecoinPay, lets Forge's warm storage contract (FWSS) charge it within
 limits the payer sets, and lets Forge's signing service sign upload requests for it for 90 days at a time.
 
-The setup is one pass of six steps, followed by a reply to Forge. Steps 2 to 5 are four contract calls and one FIL
-transfer. A Safe signs them as one Transaction Builder batch; a single-key wallet sends them with `cast`. Every 90 days
-the payer repeats step 4 alone, as [Renewing the session key](#renewing-the-session-key) describes.
-
-Forge's FIL wallet is given only in Forge's request; the commands name it `FILL_FORGE_FIL_WALLET`.
+The setup is one pass of five steps, the last a reply to Forge. Steps 2 to 4 are four contract calls. A Safe signs
+them as one Transaction Builder batch; a single-key wallet sends them with `cast`. Every 90 days the payer repeats step
+4 alone, as [Renewing the session key](#renewing-the-session-key) describes.
 
 | Item | Value |
 |---|---|
@@ -18,7 +16,6 @@ Forge's FIL wallet is given only in Forge's request; the commands name it `FILL_
 | SessionKeyRegistry | `0x74FD50525A958aF5d484601E252271f9625231aB` |
 | Forge's FWSS | `0xE1Ee0a4c050db89882Feabffd421085084BbDe4e` |
 | Forge's signing key | `0xEe6ca2269beD33c6BFb8234E683C9C3abe910CE6` |
-| Forge's FIL wallet | in Forge's request |
 
 ## What storage costs
 
@@ -80,14 +77,14 @@ up to whole axlUSDC, before the payer's margin.
 Send to the payer wallet:
 
 - **axlUSDC:** the deposit.
-- **FIL:** 7 FIL for step 5. A single-key wallet also needs about 1 FIL for gas. A Safe pays no gas itself; the signer
+- **FIL:** a single-key wallet needs about 1 FIL for gas. A Safe pays no gas itself; the signer
   who executes the batch needs about 1 FIL in their own wallet.
 
 **Check:** the Safe's Assets page, or for a single-key wallet `cast balance "$PAYER" --ether` and
 `cast call "$AXLUSDC" 'balanceOf(address)(uint256)' "$PAYER"` with the variables from
 [From a single-key wallet](#from-a-single-key-wallet). The axlUSDC balance is in units of 0.000001.
 
-## Steps 2 to 5
+## Steps 2 to 4
 
 - **Step 2, approve and deposit.** axlUSDC's `approve` lets FilecoinPay take the deposit, and FilecoinPay's `deposit`
   moves it into the payer's account.
@@ -98,11 +95,10 @@ Send to the payer wallet:
   CreateDataSet, AddPieces and SchedulePieceRemovals, named by their typehashes in
   [signing-key-rotation.md](signing-key-rotation.md#the-grant). The key cannot withdraw or transfer the payer's
   funds, but the uploads it signs are charged to the payer up to the caps and the deposit.
-- **Step 5, send 7 FIL** to Forge's FIL wallet. It pays the storage node's registration and its first week of fees.
 
 ### From a Safe
 
-Forge's request includes `forge-prod-payer.json`, a Transaction Builder batch with the five transactions:
+Forge's request includes `forge-prod-payer.json`, a Transaction Builder batch with the four transactions:
 
 | # | Contract | Call | What the Safe shows |
 |---|---|---|---|
@@ -110,7 +106,6 @@ Forge's request includes `forge-prod-payer.json`, a Transaction Builder batch wi
 | 2 | FilecoinPay | `deposit` | token axlUSDC, to = **your Safe**, amount = the deposit in units |
 | 3 | FilecoinPay | `setOperatorApproval` | token axlUSDC, operator = Forge's FWSS, approved true, the rate allowance, the lockup allowance, 86400 |
 | 4 | SessionKeyRegistry | `login` | signer = Forge's signing key, the expiry as a Unix time, the three typehashes, origin `prod` |
-| 5 | Forge's FIL wallet | none | value 7 FIL |
 
 1. Open the file in a text editor and replace `PASTE_THE_SAFE_ADDRESS_HERE` with the Safe's address. FilecoinPay
    credits the deposit to the address in that field, so it must be the Safe itself.
@@ -122,7 +117,7 @@ Forge's request includes `forge-prod-payer.json`, a Transaction Builder batch wi
    file in Forge's request. The batch's description
    gives the session key's expiry date. For a deposit other than Forge's proposal, change `amount` in both
    transaction 1 and transaction 2 of the file before step 2, to the same number of units, and tell Forge.
-4. Create the batch, collect the signatures and execute it. All five land in one transaction.
+4. Create the batch, collect the signatures and execute it. All four land in one transaction.
 
 ### From a single-key wallet
 
@@ -138,7 +133,6 @@ REGISTRY=0x74FD50525A958aF5d484601E252271f9625231aB
 PERMISSIONS='[0x25ebf20299107c91b4624d5bac3a16d32cabf0db23b450ee09ab7732983b1dc9,0x954bdc254591a7eab1b73f03842464d9283a08352772737094d710a4428fd183,0x5415701e313bb627e755b16924727217bb356574fe20e7061442c200b0822b22]'
 FWSS=0xE1Ee0a4c050db89882Feabffd421085084BbDe4e
 SIGNING_KEY=0xEe6ca2269beD33c6BFb8234E683C9C3abe910CE6
-FORGE_FIL_WALLET=FILL_FORGE_FIL_WALLET
 MONTHLY_CAP=42.62607
 DEPOSIT=$(cast parse-units 344 6)
 RATE_ALLOWANCE=$(( ($(cast parse-units "$MONTHLY_CAP" 6) + 86399) / 86400 ))
@@ -160,7 +154,6 @@ cast send "${SIGNER[@]}" "$FILECOIN_PAY" 'setOperatorApproval(address,address,bo
   "$AXLUSDC" "$FWSS" true "$RATE_ALLOWANCE" "$LOCKUP_ALLOWANCE" 86400
 cast send "${SIGNER[@]}" "$REGISTRY" 'login(address,uint256,bytes32[],string)' \
   "$SIGNING_KEY" "$EXPIRY" "$PERMISSIONS" prod
-cast send "${SIGNER[@]}" "$FORGE_FIL_WALLET" --value 7ether
 ```
 
 Send them in this order: the deposit fails without the approval before it.
@@ -175,7 +168,6 @@ Safe's address for a Safe:
 | 2 | `cast call "$FILECOIN_PAY" 'accounts(address,address)(uint256,uint256,uint256,uint256)' "$AXLUSDC" "$PAYER"` | first number = the deposit in units |
 | 3 | `cast call "$FILECOIN_PAY" 'operatorApprovals(address,address,address)(bool,uint256,uint256,uint256,uint256,uint256)' "$AXLUSDC" "$PAYER" "$FWSS"` | `true`, the rate allowance, the lockup allowance, 0, 0, 86400 |
 | 4 | the loop below | the expiry, three times |
-| 5 | `cast balance "$FORGE_FIL_WALLET" --ether` | at least 7 |
 
 ```bash
 for permission in $(tr -d '[]' <<<"$PERMISSIONS" | tr ',' ' '); do
@@ -184,12 +176,12 @@ for permission in $(tr -d '[]' <<<"$PERMISSIONS" | tr ',' ' '); do
 done
 ```
 
-## Step 6: reply to Forge
+## Step 5: reply to Forge
 
 Reply with:
 
 - the payer address;
-- the transaction hash of the Safe batch, or of each of the five `cast send` calls;
+- the transaction hash of the Safe batch, or of each of the four `cast send` calls;
 - the deposit, rate allowance and lockup allowance actually sent, if they differ from Forge's proposal.
 
 Forge runs the checks above and confirms.
@@ -224,7 +216,7 @@ with `RATE_INCREASE` and `LOCKUP_INCREASE` in units, as Forge's request gives th
 
 ## Preparing the request (Forge)
 
-Set the amounts to the agreed budget and put Forge's FIL wallet in the request only: this repository is public.
+Set the amounts to the agreed budget.
 [prod-mainnet.md](prod-mainnet.md) records the FWSS proxy and the signing key. Check that the proxy runs FWSS 1.7.0
 with this registry and this FilecoinPay before sending:
 
@@ -239,9 +231,9 @@ Build the Safe batch with the variables from [From a single-key wallet](#from-a-
 and `SIGNER`. Set `EXPIRY` to 90 days from the day the payer wallet owner is expected to sign:
 
 ```bash
-for address in "$FWSS" "$SIGNING_KEY" "$FORGE_FIL_WALLET"; do cast to-check-sum-address "$address" >/dev/null; done
+for address in "$FWSS" "$SIGNING_KEY"; do cast to-check-sum-address "$address" >/dev/null; done
 jq -n --arg axlusdc "$AXLUSDC" --arg pay "$FILECOIN_PAY" --arg registry "$REGISTRY" \
-  --arg wallet "$FORGE_FIL_WALLET" --arg deposit "$DEPOSIT" --arg expiry "$EXPIRY" \
+  --arg deposit "$DEPOSIT" --arg expiry "$EXPIRY" \
   --arg operator "$(cast calldata 'setOperatorApproval(address,address,bool,uint256,uint256,uint256)' \
     "$AXLUSDC" "$FWSS" true "$RATE_ALLOWANCE" "$LOCKUP_ALLOWANCE" 86400)" \
   --arg login "$(cast calldata 'login(address,uint256,bytes32[],string)' \
@@ -262,8 +254,7 @@ jq -n --arg axlusdc "$AXLUSDC" --arg pay "$FILECOIN_PAY" --arg registry "$REGIST
           {internalType: "uint256", name: "amount", type: "uint256"}]},
         contractInputsValues: {token: $axlusdc, to: "PASTE_THE_SAFE_ADDRESS_HERE", amount: $deposit}},
       {to: $pay, value: "0", data: $operator},
-      {to: $registry, value: "0", data: $login},
-      {to: $wallet, value: "7000000000000000000", data: "0x"}]}' > forge-prod-payer.json
+      {to: $registry, value: "0", data: $login}]}' > forge-prod-payer.json
 ```
 
 The approval and the deposit carry their arguments instead of calldata, and the Transaction Builder encodes them on
