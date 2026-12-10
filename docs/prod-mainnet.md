@@ -28,8 +28,8 @@ It proves every 2,880 epochs with a 60-epoch challenge window.
 | Deployer (`fwss-mainnet-deployer`) | 0xF63a18037fC783f61978E3a6230dE491a8446104 |
 | Payer | _pending_ |
 | Payee | 0xB28216B189c41dc5d95657Dd43ff93171f5ecbCD |
-| Signing-service session key | _pending_ |
-| Delegator transactor | _pending_ |
+| Signing-service session key | 0xEe6ca2269beD33c6BFb8234E683C9C3abe910CE6, held as `signing-key-next` until the cutover ([next-keys.md](next-keys.md)) |
+| Delegator transactor | 0xb4A130B9756fd8d2b6b3A548aAA00cd07D6eeaE3, held as `transactor-key-next` until the cutover |
 | piri-0 owner wallet | _pending_ |
 
 ## Storage terms

@@ -126,6 +126,19 @@ DEPOSIT   ?= 3
 fund-payer:
 	AWS_REGION=$(AWS_REGION) scripts/fund-payer.sh --stage $(STAGE) --deposit $(DEPOSIT) $(FUND_ARGS)
 
+# Replace the signing key and the delegator's transactor with keys minted in
+# advance, inside the provision Lambda. mint-next creates the replacements and
+# prints their addresses; promote-next swaps them in and redeploys the services
+# that read them. docs/next-keys.md has the procedure.
+#
+#   make mint-next STAGE=prod
+#   make promote-next STAGE=prod
+.PHONY: mint-next promote-next
+mint-next:
+	AWS_REGION=$(AWS_REGION) scripts/next-keys.sh mint --stage $(STAGE)
+promote-next:
+	AWS_REGION=$(AWS_REGION) scripts/next-keys.sh promote --stage $(STAGE)
+
 # Mint one machine's unseal credential and, in stages that take backups, its
 # region's backup key. Each credential already held is skipped, so re-running
 # is safe. The region's transit key and backup writer must already exist, which

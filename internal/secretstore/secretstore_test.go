@@ -36,6 +36,7 @@ type fakeSecrets struct {
 	puts       []*secretsmanager.PutSecretValueInput
 	describes  int
 	replicates []*secretsmanager.ReplicateSecretToRegionsInput
+	deletes    []*secretsmanager.DeleteSecretInput
 }
 
 func newFakeSecrets() *fakeSecrets {
@@ -91,6 +92,16 @@ func (f *fakeSecrets) DescribeSecret(ctx context.Context, in *secretsmanager.Des
 		out.PrimaryRegion = aws.String(f.primaryRegion)
 	}
 	return out, nil
+}
+
+func (f *fakeSecrets) DeleteSecret(ctx context.Context, in *secretsmanager.DeleteSecretInput, optFns ...func(*secretsmanager.Options)) (*secretsmanager.DeleteSecretOutput, error) {
+	f.deletes = append(f.deletes, in)
+	name := aws.ToString(in.SecretId)
+	if _, exists := f.values[name]; !exists {
+		return nil, &types.ResourceNotFoundException{}
+	}
+	delete(f.values, name)
+	return &secretsmanager.DeleteSecretOutput{ARN: aws.String(fakeARN(name))}, nil
 }
 
 func (f *fakeSecrets) ReplicateSecretToRegions(ctx context.Context, in *secretsmanager.ReplicateSecretToRegionsInput, optFns ...func(*secretsmanager.Options)) (*secretsmanager.ReplicateSecretToRegionsOutput, error) {
@@ -239,6 +250,31 @@ func TestGetFailsForAnAbsentSecret(t *testing.T) {
 
 	if _, err := store.Get(context.Background(), "svc", "missing"); err == nil {
 		t.Error("Get() succeeded for a secret that does not exist")
+	}
+}
+
+func TestDeleteNowRemovesTheSecretWithoutARecoveryWindow(t *testing.T) {
+	fake := newFakeSecrets()
+	store := newTestStore(fake)
+	fake.values[store.Name("svc", "key-next")] = "value"
+
+	if err := store.DeleteNow(context.Background(), "svc", "key-next"); err != nil {
+		t.Fatalf("DeleteNow() error = %v", err)
+	}
+	want := []*secretsmanager.DeleteSecretInput{{
+		SecretId:                   aws.String("forge-central/test/svc/key-next"),
+		ForceDeleteWithoutRecovery: aws.Bool(true),
+	}}
+	if !reflect.DeepEqual(fake.deletes, want) {
+		t.Errorf("DeleteSecret calls = %+v, want %+v", fake.deletes, want)
+	}
+}
+
+func TestDeleteNowIgnoresAnAbsentSecret(t *testing.T) {
+	store := newTestStore(newFakeSecrets())
+
+	if err := store.DeleteNow(context.Background(), "svc", "missing"); err != nil {
+		t.Errorf("DeleteNow() error = %v, want nil for an absent secret", err)
 	}
 }
 

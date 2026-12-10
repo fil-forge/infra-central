@@ -10,6 +10,11 @@ only while the payer's grant to the key is in force.
 In a stage where `signing-service/signing-key` is the payer itself, rotating the
 key means changing the payer, which this runbook does not cover.
 
+To replace the key as part of a move to another chain, mint the new key ahead
+of the cutover with `make mint-next` instead, as [next-keys.md](next-keys.md)
+describes. The payer grants it before it goes live, so the signing service
+never runs without a grant.
+
 ## The grant
 
 The payer grants the key three permissions, named by their EIP-712 typehashes.

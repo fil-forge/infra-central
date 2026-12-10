@@ -154,6 +154,7 @@ scripts/fwss-record-deploy.sh  adds a freshly deployed FWSS proxy to the ledger
 scripts/fwss-verify.sh        runs josuke verify and check on the FWSS ledger against a stage's chain
 scripts/mint-appliance-credentials.sh  issues an appliance's unseal token and backup key, wrapped
 scripts/onboard-appliance.sh  registers an appliance and returns its S3 proof
+scripts/next-keys.sh          mints the wallets' replacements and swaps them in, with a confirmation prompt
 scripts/promote.sh            opens or refreshes the pull request promoting staging into prod
 scripts/retire-region.sh      removes a region's Ingot identity from hilt and SSM
 scripts/store-appliance-root-credentials.sh  keeps a second copy of an appliance's root token and recovery key
@@ -169,6 +170,7 @@ docs/appliance-onboarding.md  the runbook for admitting a regional appliance
 docs/fwss-upgrade.md          deploying and upgrading Forge's FWSS proxies, and registering storage terms
 docs/jump-host.md             the static-IP SSH jump host, and how to connect through it
 docs/mainnet-payer.md         the runbook for prod's mainnet payer wallet owner: deposit, approvals, session key
+docs/next-keys.md             replacing both wallets with keys minted ahead of a chain move
 docs/observability.md         what a stage ships to Grafana and the queries that find it
 docs/reset-apps.md            the runbook for wiping staging's app state
 docs/region-loss.md           restoring prod in the DR region: KMS replicas, SSM, appliances, key admin role
@@ -1153,6 +1155,9 @@ delegation would no longer verify against a key that does not exist.
 Where a hardware wallet is the payer and `signing-service/signing-key` holds only
 a session key, rotating that key also needs the payer's grant moved to the new
 key: see [docs/signing-key-rotation.md](docs/signing-key-rotation.md).
+
+Replacing both wallets ahead of a move to another chain, with keys minted
+before the cutover, is in [docs/next-keys.md](docs/next-keys.md).
 
 #### Why proofs are not rewritten every apply
 
