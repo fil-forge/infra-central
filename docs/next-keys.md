@@ -75,6 +75,22 @@ skips a wallet it already promoted.
    done
    ```
 
+   Check that the Lambda may delete the `-next` keys and nothing else. The
+   first time that grant is used is the cutover. The first line must read
+   `allowed` and the second `implicitDeny`:
+
+   ```bash
+   ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+   for key in signing-service/signing-key-next signing-service/signing-key; do
+     arn=$(aws secretsmanager describe-secret --region us-east-2 \
+       --secret-id "forge-central/$STAGE/$key" --query ARN --output text)
+     aws iam simulate-principal-policy \
+       --policy-source-arn "arn:aws:iam::$ACCOUNT:role/fc-$STAGE-provision" \
+       --action-names secretsmanager:DeleteSecret --resource-arns "$arn" \
+       --query 'EvaluationResults[0].EvalDecision' --output text
+   done
+   ```
+
 3. **Promote them at the cutover**, once the stage's configuration points at
    the new chain. Type `promote` at the prompt:
 
@@ -83,7 +99,8 @@ skips a wallet it already promoted.
    ```
 
    From here until step 4 finishes, the running tasks still sign with the old
-   keys.
+   keys. If a delete fails, the swap itself is complete and the `-next` copies
+   are left behind. Running `promote-next` again deletes them.
 
 4. **Redeploy the signing service and the delegator.** ECS reads a secret only
    when a task starts, and the apply sees no change, because the ARN is the
@@ -158,5 +175,8 @@ aws ssm delete-parameters --region us-east-2 --names \
 ```
 
 The forced delete cannot be undone. Check `$STAGE` before running it. A secret
-that does not exist makes `delete-secret` fail with `ResourceNotFoundException`,
-which is harmless here.
+that is already gone is harmless here.
+
+Secrets Manager finishes a forced delete in the background. For a few seconds
+afterwards the name reads as marked for deletion, and a `mint-next` or
+`promote-next` run fails on it. Wait and run it again.
