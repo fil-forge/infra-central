@@ -182,8 +182,8 @@ Start them with `provision-apps.sh`, not `deploy-apps.sh`. It is the only script
 that lets a Piri create a proof set: it marks each Piri whose data directory
 holds no config, and only a marked Piri's first `piri init` may create one. A
 plain `deploy-apps.sh` leaves every Piri refusing to start. `provision-apps.sh`
-ends with `=== node provisioned ===` when every Piri is healthy and its
-acceptance checks pass. A Piri that is not onboarded yet restarts in a loop,
+prints `=== node provisioned ===` when every Piri is healthy and its acceptance
+checks pass. A Piri that is not onboarded yet restarts in a loop,
 because the registrar refuses its `piri init` with a 403, and
 `provision-apps.sh` stops with `deploy-apps.sh failed`, after a health wait of
 up to seven minutes for each Piri. The Piri keeps its mark, so onboard it and
