@@ -569,7 +569,7 @@ describes.
 
 ### The zero piece-fee build
 
-Record `zero-piece-fees-v1.7.0` is the fork's `forge/zero-fees-v1.7.0` branch, under review in
+Record `zero-piece-fees-v1.7.0` is the fork's tag of the same name, from
 [fil-forge/filecoin-services#12](https://github.com/fil-forge/filecoin-services/pull/12). It is upstream v1.7.0 with
 three constants in `service_contracts/src/lib/PriceListUSDFC.sol` set to zero: `ADD_PIECES_BASE_FEE`,
 `ADD_PIECES_PER_PIECE_FEE` and `SCHEDULE_PIECE_REMOVALS_FEE`. The data set fee, the creation and termination fees, the
