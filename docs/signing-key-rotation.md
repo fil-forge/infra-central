@@ -60,6 +60,8 @@ FWSS=$(jq -r .contracts.fwss <<<"$CHAIN")
 REGISTRY=$(cast call "$FWSS" 'sessionKeyRegistry()(address)' --rpc-url "$RPC_URL")
 # The payer is the wallet every node names as PAYER_ADDRESS in
 # infra-nodes, checked out beside this repository. It must be one address.
+# Pull first: a stale checkout can name a wallet that is no longer the payer.
+git -C ../infra-nodes pull --ff-only
 PAYER=$(sed -n 's/^PAYER_ADDRESS=//p' ../infra-nodes/nodes/"$STAGE"/*/node.env | sort -u)
 KEY=$(aws ssm get-parameter --region us-east-2 \
   --name "/forge-central/$STAGE/signing-service/signing-key.address" \
@@ -161,3 +163,71 @@ expiry check above afterwards.
    ```
 
    Run the expiry check against the old address. All three values must be 0.
+
+## Checking that a revoke takes effect
+
+A revoke works only if FWSS then rejects the signing service's signatures. To
+check that on a stage, revoke the live key's grant, watch a Piri fail to add
+pieces, and grant it again. Every Piri of the stage stops adding pieces until
+the new grant lands, so keep the window short.
+
+1. **Record the current expiry.** Run the expiry check above and save the
+   value. Step 5 grants it again, so the key keeps the expiry it had.
+
+2. **Queue a batch.** Upload a file through the stage and note which Piri
+   stores it. A Piri with no waiting uploads has nothing to add and shows
+   nothing in step 4. Piri waits `pdp.aggregation.commp.delay`, an hour by
+   default, before it adds a batch on chain.
+
+3. **Revoke the grant.** The payer calls `revoke` for `$KEY` with all three
+   permissions, as in step 6 of [Rotating the key](#rotating-the-key). Run the
+   expiry check: all three values must be 0.
+
+4. **Make the Piris add their batches now.** Open the node host as
+   "Before you start" in infra-nodes' runbook describes, in `bash`, and set
+   the delay to 0 on every Piri. The new delay applies to blobs already
+   waiting, and it lasts until the Piri restarts:
+
+   ```sh
+   for n in 0 1 2; do
+     docker exec -w /data/piri "filone-piri-$n" \
+       piri client admin config set pdp.aggregation.commp.delay 0s
+   done
+   ```
+
+   Without `-w /data/piri`, the command stops with `identity.key_file is
+   required`. Within a few minutes, the Piri from step 2 logs a failed gas
+   estimate:
+
+   ```sh
+   docker logs --since 15m "filone-piri-${n:?}" 2>&1 | grep 42d750dc
+   ```
+
+   `0x42d750dc` is FWSS's `InvalidSignature(expected, actual)`. The revert
+   data that follows it carries `$PAYER` and `$KEY`. Piri fails while
+   estimating gas, so it sends nothing on chain. Once this line appears, the
+   revoke has taken effect.
+
+5. **Grant the key again.** The payer calls `login` for `$KEY` with the
+   expiry recorded in step 1, building the calldata as in
+   [The grant](#the-grant) with `EXPIRY` set to that value. Run the expiry
+   check: all three values must match step 1.
+
+6. **Check the Piri recovers.** Piri retries the failed batch, and AddRoots
+   confirms within a few minutes of the grant:
+
+   ```sh
+   docker logs --since 15m "filone-piri-${n:?}" 2>&1 | grep 'AddRoots transaction confirmed successfully'
+   ```
+
+   Then count stranded batches on every Piri, as "Free stranded batches" in
+   infra-nodes' runbook describes. Each count must be 0.
+
+7. **Restore the delay** on every Piri:
+
+   ```sh
+   for n in 0 1 2; do
+     docker exec -w /data/piri "filone-piri-$n" \
+       piri client admin config set pdp.aggregation.commp.delay 1h
+   done
+   ```
