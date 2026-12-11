@@ -65,7 +65,7 @@ old image applies the old rules in step 5.
 On the appliance host, as the node operator:
 
 ```bash
-scripts/host/reset-apps.sh
+sudo scripts/host/reset-apps.sh
 ```
 
 It disables `filone-reconcile.timer`, stops the apps, drops the Ingot and Piri
@@ -110,66 +110,72 @@ Leaving the old versions in place costs only storage.
 
 ### 3. Bring the node back
 
-On the appliance host, run keygen, start the apps with `provision-apps.sh` and
-turn reconcile back on:
+On the appliance host, as the node operator:
 
 ```bash
-scripts/host/keygen.sh
-scripts/host/provision-apps.sh
-systemctl enable --now filone-reconcile.timer
+sudo scripts/host/keygen.sh
+sudo scripts/host/onboarding-request.sh
 ```
 
-`provision-apps.sh` is the only script that lets a Piri create a proof set. It
-marks each Piri whose data directory holds no config, and only a marked Piri's
-first `piri init` may create one. A plain `deploy-apps.sh` here leaves every
-Piri refusing to start. The script skips the secrets OpenBao already holds and
-is safe to rerun.
+keygen keeps every key and wallet. It reissues a Piri's delegation to sprue
+only when the Piri's DID, sprue's DID or the delegated commands differ from the
+stored delegation's, and the request carries whichever one the node holds.
 
-keygen reissues a Piri's delegation to sprue when the Piri's DID, sprue's DID or
-the delegated commands differ from the stored delegation's, and leaves
-everything else alone. The deploy does not do this, and step 5 hands sprue the
-stored delegation.
+The request prints numbered steps: a block for central to run, a check of the
+Piri wallets, whether there is a hilt delegation to store, and
+`provision-apps.sh`. Steps 4 and 5 below go through them. After a reset there is
+no delegation to store: hilt's delegation to Ingot survives it, and the node
+already holds it. Leave `filone-reconcile.timer` off until step 5 turns it back
+on.
 
-Each Piri runs `piri init`, which the registrar refuses with a 403 until its DID
-is onboarded; the container restarts until then, and `provision-apps.sh` stops
-with `deploy-apps.sh failed`, reporting every Piri as not healthy. Each Piri
-keeps its mark while its first init fails, so it creates its proof set on a
-restart after step 5. Rerun `provision-apps.sh` once every Piri is healthy, for
-its acceptance checks.
+### 4. Check the Piri wallets
 
-### 4. Fund the Piri wallets
+keygen keeps each Piri's wallet, so after a reset the wallets are usually still
+funded. The request's wallet report lists any that needs funds under "To fund".
+When it lists none, there is nothing to send. Otherwise fund each address as
+the report says (on Calibration it gives the faucet's steps), then check again
+with `sudo scripts/host/piri-wallets.sh`.
 
-A new Piri needs its owner wallet funded before it can register on chain. A Piri
-that kept its key and wallet is registered already, but its wallet still pays
-for the new proof set: Piri sends every PDP transaction from it, from creating
-the proof set (a 0.1 FIL fee, tFIL on Calibration) to the proofs, and pays their
-gas and proof fees. Check every wallet's balance on a block explorer and top up
-any that runs low. infra-nodes' RUNBOOK says how much to send.
+The report asks for 6 FIL (tFIL on Calibration) for a Piri that is not
+registered yet, since registering sends 5 and the gas comes from the same
+wallet. It asks for a top-up when a registered wallet runs low: each Piri pays a
+0.1 FIL fee for its new proof set, and the gas of every proof after it, from
+its own wallet.
 
-### 5. Onboard every Piri
+### 5. Onboard every Piri, then start the apps
 
-Once per Piri, with the proof the node produced. sprue is empty, so the proof is
-required:
+Paste the request's block for central into a shell in this repository, and type
+`onboard` at each prompt. It writes each Piri's proof to `piri-<n>-proof.txt`
+and runs `make onboard-appliance` once per Piri. sprue is empty, so each Piri
+needs its proof.
+[appliance-onboarding.md](appliance-onboarding.md#registering-the-node) covers
+refusals and the proof.
+
+Then, on the appliance host, start the apps, the request's last step, and turn
+reconcile back on:
 
 ```bash
-make onboard-appliance STAGE=staging REGION=eu-central-3 \
-  PIRI_DID=<from the node> \
-  PIRI_URL=<from the node> \
-  PIRI_PROOF=piri-proof.txt
+sudo scripts/host/provision-apps.sh
+sudo systemctl enable --now filone-reconcile.timer
 ```
 
-The log says "returning the delegation issued earlier", because the stored
-delegation survived. The node already holds it, so there is nothing to hand
-over. [appliance-onboarding.md](appliance-onboarding.md#registering-the-node)
-covers refusals and the proof.
+Start them with `provision-apps.sh`, not `deploy-apps.sh`. It is the only script
+that lets a Piri create a proof set: it marks each Piri whose data directory
+holds no config, and only a marked Piri's first `piri init` may create one. A
+plain `deploy-apps.sh` leaves every Piri refusing to start. A Piri that is not
+onboarded yet restarts in a loop, because the registrar refuses its `piri init`
+with a 403, and `provision-apps.sh` stops with `deploy-apps.sh failed` once each
+Piri's health wait runs out. The Piri keeps its mark, so onboard it and run
+`provision-apps.sh` again. It skips the secrets OpenBao already holds and is
+safe to rerun.
 
-Each Piri registers on its next restart, within about a minute. One that then
-fails to create its proof set with `InsufficientLockupAllowance` has reached the
-payer's lockup allowance. Raise it, and the Piri gets through on a later
-restart. Staging's payer is a Safe: its signers raise the allowance with a Safe
-transaction, as infra-nodes' RUNBOOK describes under "Piri is not adding
-aggregates on chain". A payer whose key is `signing-service/signing-key`
-raises it from here:
+Each Piri registers, or finds its registration, and creates its proof set as it
+starts. One that fails to create its proof set with
+`InsufficientLockupAllowance` has reached the payer's lockup allowance. Raise
+it, and the Piri gets through on a later restart. Staging's payer is a Safe: its
+signers raise the allowance with a Safe transaction, as infra-nodes' RUNBOOK
+describes under "Piri is not adding aggregates on chain". A payer whose key is
+`signing-service/signing-key` raises it from here:
 
 ```bash
 make fund-payer STAGE=prod FUND_ARGS="--lockup-allowance 10"
