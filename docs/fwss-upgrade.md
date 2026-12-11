@@ -369,10 +369,10 @@ in between. Keep the window short all the same.
 ### 6. Onboard and verify
 
 Continue from step 5 of [reset-apps.md](reset-apps.md): onboard each Piri with the block
-`scripts/host/onboarding-request.sh` prints, start the apps with `provision-apps.sh`, reset FilOne's tenants for the
-region with `bin/reset-region-provisioning.ts`, and run `make smoke STAGE=<stage>`. Each Piri keeps its keys and wallet. Its
-provider registration is reused unless step 5 removed it for a new payee. Check that each new proof set has the new FWSS as its
-listener, then that it gains pieces and records a proof, as in path A step 7.
+`scripts/host/onboarding-request.sh` prints, start the apps with `provision-apps.sh` and turn reconcile back on, reset
+FilOne's tenants for the region with `bin/reset-region-provisioning.ts`, and run `make smoke STAGE=<stage>`. Each Piri
+keeps its keys and wallet. Its provider registration is reused unless step 5 removed it for a new payee. Check that each
+new proof set has the new FWSS as its listener, then that it gains pieces and records a proof, as in path A step 7.
 
 ## Storage terms
 

@@ -110,69 +110,85 @@ Leaving the old versions in place costs only storage.
 
 ### 3. Bring the node back
 
-On the appliance host, as the node operator:
+On the appliance host, as the node operator, in the node's infra-nodes checkout:
 
 ```bash
 sudo scripts/host/keygen.sh
 sudo scripts/host/onboarding-request.sh
 ```
 
-keygen keeps every key and wallet. It reissues a Piri's delegation to sprue
-only when the Piri's DID, sprue's DID or the delegated commands differ from the
+keygen keeps every key and wallet. It reissues a Piri's delegation to sprue only
+when the Piri's DID, sprue's DID or the delegated commands differ from the
 stored delegation's, and the request carries whichever one the node holds.
 
-The request prints numbered steps: a block for central to run, a check of the
-Piri wallets, whether there is a hilt delegation to store, and
-`provision-apps.sh`. Steps 4 and 5 below go through them. After a reset there is
-no delegation to store: hilt's delegation to Ingot survives it, and the node
-already holds it. Leave `filone-reconcile.timer` off until step 5 turns it back
-on.
+The request prints four numbered steps. Its step 2, the wallet check, is step 4
+here. Its steps 1, 3 and 4, onboarding, storing hilt's delegation and starting
+the apps, are step 5. Leave `filone-reconcile.timer` off until step 5 turns it
+back on.
 
 ### 4. Check the Piri wallets
 
 keygen keeps each Piri's wallet, so after a reset the wallets are usually still
-funded. The request's wallet report lists any that needs funds under "To fund".
-When it lists none, there is nothing to send. Otherwise fund each address as
-the report says (on Calibration it gives the faucet's steps), then check again
-with `sudo scripts/host/piri-wallets.sh`.
+funded. Read the end of the request's wallet report:
+
+- **"Every wallet holds enough: nothing to fund"**: there is nothing to send.
+- **Addresses under "To fund"**: fund each as the report says (on Calibration
+  it gives the faucet's steps), then check again with
+  `sudo scripts/host/piri-wallets.sh`.
+- **"Could not check the wallets"**: it says why. Fix that and run
+  `sudo scripts/host/piri-wallets.sh`.
 
 The report asks for 6 FIL (tFIL on Calibration) for a Piri that is not
 registered yet, since registering sends 5 and the gas comes from the same
 wallet. It asks for a top-up when a registered wallet runs low: each Piri pays a
-0.1 FIL fee for its new proof set, and the gas of every proof after it, from
-its own wallet.
+0.1 FIL fee for its new proof set, and the gas of every proof after it, from its
+own wallet.
 
 ### 5. Onboard every Piri, then start the apps
 
-Paste the request's block for central into a shell in this repository, and type
-`onboard` at each prompt. It writes each Piri's proof to `piri-<n>-proof.txt`
-and runs `make onboard-appliance` once per Piri. sprue is empty, so each Piri
-needs its proof.
+Paste the request's block for central into a shell in this repository. Before
+typing `onboard` at each prompt, check that every Ingot DID the output shows is
+the one the request names, and stop if one is not. The block writes each Piri's
+proof to `piri-<n>-proof.txt` and runs `make onboard-appliance` once per Piri;
+sprue is empty, so each Piri needs its proof. Send the `ingot-proof.txt` it
+writes back to the node operator.
 [appliance-onboarding.md](appliance-onboarding.md#registering-the-node) covers
 refusals and the proof.
 
-Then, on the appliance host, start the apps, the request's last step, and turn
-reconcile back on:
+On the appliance host, store that delegation as the request's step 3 says,
+although the node already holds one. Central usually returns the same
+delegation, and storing it again changes nothing, but it issues a new one when
+hilt's key was rotated or Ingot invokes a command the stored one lacks, and
+neither side is told:
 
 ```bash
-sudo scripts/host/provision-apps.sh
-sudo systemctl enable --now filone-reconcile.timer
+sudo scripts/host/store-hilt-proof.sh -
+```
+
+Then start the apps, the request's last step, and turn reconcile back on only
+once that succeeds:
+
+```bash
+sudo scripts/host/provision-apps.sh &&
+  sudo systemctl enable --now filone-reconcile.timer
 ```
 
 Start them with `provision-apps.sh`, not `deploy-apps.sh`. It is the only script
 that lets a Piri create a proof set: it marks each Piri whose data directory
 holds no config, and only a marked Piri's first `piri init` may create one. A
-plain `deploy-apps.sh` leaves every Piri refusing to start. A Piri that is not
-onboarded yet restarts in a loop, because the registrar refuses its `piri init`
-with a 403, and `provision-apps.sh` stops with `deploy-apps.sh failed` once each
-Piri's health wait runs out. The Piri keeps its mark, so onboard it and run
-`provision-apps.sh` again. It skips the secrets OpenBao already holds and is
-safe to rerun.
+plain `deploy-apps.sh` leaves every Piri refusing to start. `provision-apps.sh`
+ends with `=== node provisioned ===` when every Piri is healthy and its
+acceptance checks pass. A Piri that is not onboarded yet restarts in a loop,
+because the registrar refuses its `piri init` with a 403, and
+`provision-apps.sh` stops with `deploy-apps.sh failed`, after a health wait of
+up to seven minutes for each Piri. The Piri keeps its mark, so onboard it and
+run the two commands again. `provision-apps.sh` skips the secrets OpenBao
+already holds and is safe to rerun.
 
 Each Piri registers, or finds its registration, and creates its proof set as it
 starts. One that fails to create its proof set with
 `InsufficientLockupAllowance` has reached the payer's lockup allowance. Raise
-it, and the Piri gets through on a later restart. Staging's payer is a Safe: its
+it, then run the two commands above again. Staging's payer is a Safe: its
 signers raise the allowance with a Safe transaction, as infra-nodes' RUNBOOK
 describes under "Piri is not adding aggregates on chain". A payer whose key is
 `signing-service/signing-key` raises it from here:
@@ -219,9 +235,10 @@ Only for a production stage that holds nothing worth keeping: no customer
 tenants, and no data on its appliances that anyone needs. The order is the one
 above, with these differences.
 
-- **The node.** Run `scripts/host/reset-apps.sh --production` on the appliance.
-  infra-nodes' runbook says what that leaves alone on a node that keeps Ingot's
-  catalog log on a dataset of its own and Piri's blobs in object storage.
+- **The node.** Run `sudo scripts/host/reset-apps.sh --production` on the
+  appliance. infra-nodes' runbook says what that leaves alone on a node that
+  keeps Ingot's catalog log on a dataset of its own and Piri's blobs in object
+  storage.
 - **Central.** `make reset-apps STAGE=prod RESET_ARGS=--production`. The script
   refuses `prod` without the flag, and passes `allow_production` to the
   provision Lambda, which refuses `prod` without it too. The prompt asks for
