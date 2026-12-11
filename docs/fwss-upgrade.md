@@ -13,15 +13,22 @@ cast call "$FWSS_PROXY_ADDRESS" 'owner()(address)'
 
 Every command below that names `<owner>` means that address. Forge's proxies are owned by a Safe on each chain, whose
 address, signers and threshold are inputs supplied at deploy, so calibration runs the owner calls the way mainnet does.
-On calibration that is the proxy 0x2f4748eD901Cc9Ba95208a8aA078994f957B0651. [Owner sends](#owner-sends) describes
-how a call is sent.
+On calibration that is the proxy 0x2f4748eD901Cc9Ba95208a8aA078994f957B0651, which staging uses, owned by the Safe
+0x34eB4bdD6A54c1A921D09A59aac0656b89fC4E8E. On mainnet it is the proxy 0xE1Ee0a4c050db89882Feabffd421085084BbDe4e,
+owned by the Safe 0xF1520Cb7b4EF6deD9177cF9Fb4f939a2618F3B11. Each Safe has four signers and a threshold of one, which
+`cast call <safe> 'getThreshold()(uint256)'` reads.
+[Owner sends](#owner-sends) describes how a call is sent.
 
 Prod still runs on the legacy calibration proxy 0x55325AB46CDAB0FbDef559c810cd6bc95cBFEfFd, owned by a keystore wallet,
-until it moves to the Safe-owned proxy. The legacy proxy then stays dormant on chain, and its entries leave
-`fwss/josuke.json` and `fwss/storage-terms.json`.
+until it moves to the mainnet proxy ([prod-mainnet.md](prod-mainnet.md)). The legacy proxy then stays dormant on chain,
+and its entries leave `fwss/josuke.json` and `fwss/storage-terms.json`.
 
 Forge runs FWSS from FilOzone's filecoin-services releases, checked out at the tag `fwss/upstream.env` pins, and
-records its own proxies in `fwss/josuke.json`. [Decision record](decisions/2026-12-fwss-operations-from-upstream.md).
+records its own proxies in `fwss/josuke.json`. For a limited time it can run a Forge build of a release instead,
+recorded in `fwss/forge-builds.json`, as [Running a Forge build](#running-a-forge-build) describes. The pin selects the
+[zero piece-fee build](#the-zero-piece-fee-build) of v1.7.0. Decision records:
+[upstream releases](decisions/2026-12-fwss-operations-from-upstream.md),
+[Forge builds](decisions/2026-12-fwss-forge-builds.md).
 
 A new FWSS release reaches the stages one of two ways:
 
@@ -43,17 +50,24 @@ has no use for its Path A, which moves a proxy off the v1.4.0 monolith once.
 ## Ledger and release pin
 
 [`fwss/josuke.json`](../fwss/josuke.json) is Forge's josuke ledger. It records each Forge proxy, its modules and the
-upstream commit each module was built from, and holds Forge's proxies only.
-[`fwss/upstream.env`](../fwss/upstream.env) pins the FilOzone filecoin-services release Forge runs (tag and commit)
-and the Foundry version that builds it. `make check` validates the ledger against josuke's schema, copied to
+commit each module was built from, the release or a recorded Forge build, and holds Forge's proxies only.
+[`fwss/upstream.env`](../fwss/upstream.env) pins the FilOzone filecoin-services release Forge runs or builds on (tag and
+commit) and the Foundry version that builds it. `make check` validates the ledger against josuke's schema, copied to
 `fwss/josuke.schema.json` from the josuke revision the pinned release's `Makefile` names.
 
+`FWSS_FORGE_BUILD` in the same file selects a [Forge build](#running-a-forge-build) of that release by its id in
+`fwss/forge-builds.json`, or is empty for the release itself.
+
 `scripts/fwss-checkout.sh <dir>` clones upstream into `<dir>`, or updates a clone already there, and checks out the
-pinned tag with its submodules and full history. josuke rebuilds every commit the ledger records in a worktree of that
-clone, so a shallow clone cannot serve. The script stops if the tag has moved, if the ledger names a commit upstream
-lacks, if the release pins another josuke than the schema came from, or if `forge` is another version. It prints the
-lines that move the shell into `service_contracts/` and set `JOSUKE_LEDGER`, which upstream's helper scripts read
-and josuke takes with `-f`:
+selected build with its submodules and full history: the pinned tag, or the Forge build. It also fetches every Forge
+build the ledger names, history included, from the fork ref its record gives, and keeps each under
+`refs/forge-builds/<id>/commit`. josuke rebuilds every commit the ledger records in a worktree of that clone, so a
+shallow clone cannot serve. The script stops if the tag has moved, if the ledger names a commit that is neither in
+upstream's history nor a recorded Forge build, if the checkout pins another josuke than the schema came from, or if
+`forge` is another version. For a Forge build it also stops when the record is retired or past its `reviewBy` date,
+when the build is not on the pinned release, when the fork ref names another commit than the record, or when it
+changes build inputs its record does not list. It prints the lines that move the shell into `service_contracts/` and
+set `JOSUKE_LEDGER`, which upstream's helper scripts read and josuke takes with `-f`:
 
 ```bash
 out=$(scripts/fwss-checkout.sh ~/src/filecoin-services-upstream) && eval "$out"
@@ -159,7 +173,8 @@ Read the release notes for two things before going further:
 In a pull request here, move `FWSS_UPSTREAM_TAG` and `FWSS_UPSTREAM_COMMIT` in `fwss/upstream.env` to the release,
 with `FOUNDRY_VERSION` if upstream's CI builds it with another Foundry, and copy `josuke.schema.json` from the josuke
 revision the release pins when that changed. Then prepare the checkout with `scripts/fwss-checkout.sh`. The `proposed`
-entry from step 3 goes in the same pull request.
+entry from step 3 goes in the same pull request. While `FWSS_FORGE_BUILD` selects a Forge build, the upstream pin
+moves only with it, as [While on a Forge build](#while-on-a-forge-build) describes; `make check` fails otherwise.
 
 smelt still takes its chain image from the [fil-forge/filecoin-services](https://github.com/fil-forge/filecoin-services)
 fork. Merge the release tag into the fork's `main` in a pull request there. Its `smoke-test` jobs build the localdev
@@ -251,7 +266,8 @@ chain that every proposed selector routes to its module, and moves `proposed` to
 with the proxy's full history is at hand. Commit the ledger here. The
 checklist's step that records `fwss_version` in `deployments.json` is upstream's own record and does not apply.
 The new `VERSION()` fires "FWSS proxy VERSION changed" for each stage on the proxy, and the announcement and the
-migration fire "FWSS proxy announced or ran a migration"; silence both on `stage` for a day.
+migration fire "FWSS proxy announced or ran a migration"; silence both on `stage` for a day. A Forge build that keeps
+the release's `VERSION()` fires the migration alerts alone.
 
 ### 7. Check the stages
 
@@ -373,6 +389,328 @@ Continue from step 5 of [reset-apps.md](reset-apps.md): onboard each Piri with t
 provider registration is reused unless step 5 removed it for a new payee. Check that each new proof set has the new FWSS as its
 listener, then that it gains pieces and records a proof, as in path A step 7.
 
+## Running a Forge build
+
+A Forge build is a commit in the [fil-forge/filecoin-services](https://github.com/fil-forge/filecoin-services) fork
+that descends from an upstream release and changes named contract sources. Forge runs one for a limited time while a
+change it needs waits on upstream ([decision record](decisions/2026-12-fwss-forge-builds.md)). Each has a record in
+[`fwss/forge-builds.json`](../fwss/forge-builds.json), and `FWSS_FORGE_BUILD` in `fwss/upstream.env` selects one by
+id, or is empty for the release itself.
+
+| Field | Meaning |
+|---|---|
+| `id` | The name `FWSS_FORGE_BUILD` selects it by. The checkout keeps its commit under `refs/forge-builds/<id>/commit` |
+| `status` | `active` while a proxy runs it or is about to; `retired`, with `retiredOn`, once none does |
+| `base` | The upstream release it is built on: repository, tag and commit. While the build is selected, this is the upstream pin |
+| `forge` | The fork repository, the full ref that holds the build, its commit, and optionally its review pull request. The ref must name exactly that commit: the checkout stops when it names another, such as a branch with a later commit on top. The ref is a tag once any proxy runs or proposes the build |
+| `sources` | The build inputs it changes. Everything outside `service_contracts/test/`, `docs/`, `.github/` and Markdown files outside `service_contracts/src/` is a build input, and the lines the build adds to these files may import only `.sol` files outside `test/` |
+| `modules` | The josuke sources, `src/modules/<file>.sol:<contract>`, whose bytecode differs from the release's. `josuke deploy` redeploys exactly these and reuses the rest. `make check` compares the list with a ledger proposal from the build's base onto the build; with no such proposal in the ledger, only step 2's `josuke check` holds it to the build |
+| `reason`, `upstream`, `exit` | Why Forge runs it, the upstream issues or pull requests that would end it, and how Forge comes off it |
+| `reviewBy` | The date by which it is reviewed. The checkout refuses the selected build after it |
+| `instances` | The proxies it applies to, by `chain` and `proxy`, or by `chain` alone for a chain with no Forge proxy yet. While the build is selected, every proxy's next upgrade uses it, so a proxy left out cannot upgrade until the record lists it or the build is retired |
+| `decision` | The decision record that approved it |
+
+`make check` fails when the pin selects a build with no record, a retired one, or one on another release than the
+upstream pin; when a proxy's `current` or `proposed` state is a build whose record is retired, does not list that
+proxy, or names the build by a branch; when a proposal from the build's base onto the build redeploys other modules
+than `modules`; when a `proposed` state was built from another commit than the pin selects; when an active record is
+neither selected nor run or proposed by any proxy; and when a record names a chain alone that already has a proxy in
+the ledger. The checkout script holds the build to its record, as [Ledger and release pin](#ledger-and-release-pin)
+describes.
+
+### How josuke records a Forge build
+
+- **A deployment state records one commit.** `josuke deploy` stamps the checkout's `HEAD`, and only warns on a dirty
+  tree. It reuses every module whose initcode hash is unchanged, so a proxy on a Forge build records the build's commit
+  for all its modules, the release modules it reused included. They rebuild byte for byte from that commit, because the
+  build compiles with `bytecode_hash = "none"` and `cbor_metadata = false`.
+- **`josuke check` builds `HEAD`.** Run from the release tag while a proxy runs a Forge build, it lists the build's
+  modules as changed, and `josuke deploy` from there would propose moving them back to the release's code. Run every
+  step from the checkout the pin selects.
+- **`josuke deploy` proposes for every proxy on the chain.** It has no option to pick one. Every proxy the ledger
+  records on the connected chain gets a `proposed` state built from the checkout, so each must be in the record's
+  `instances`, or `make check` fails on the ledger change. To upgrade one proxy on a chain that holds others, run
+  `josuke deploy` against a copy of the ledger that holds only that proxy on the chain, and copy its entry back, as
+  [Going on a Forge build](#going-on-a-forge-build) step 5 shows. `josuke accept` skips a proxy with no `proposed`
+  state, and `josuke verify` checks such a proxy's `current` state alone.
+
+### Going on a Forge build
+
+1. **Build it in the fork.** Branch from the release tag, change only what the build needs, and run upstream's full
+   test suite. Review it in a pull request in the fork; the build stays on its own branch and does not merge into the
+   fork's `main`. Build the release and the branch, compare their artifacts, and list the modules whose bytecode
+   changes. The ABI should not change.
+2. **Record it.** In a pull request here, add the record with status `active`, its review-by date and the proxies it
+   applies to in `instances`, set `FWSS_FORGE_BUILD`, and add a decision record. The upstream pin does not move.
+   Prepare the checkout and run `josuke check -f "$JOSUKE_LEDGER"`: it lists exactly the record's modules as changed
+   and every other module as unchanged. Stop on any other list.
+3. **Rehearse on a local fork of calibration.** smelt's localdev image runs the release, so the rehearsal uses anvil
+   with a scratch copy of the ledger that holds only the proxy under test on calibration:
+
+   ```bash
+   anvil --fork-url <calibration RPC> --fork-block-number <recent block> --port 8546
+   # in a second shell, with ETH_KEYSTORE and ETH_PASSWORD unset:
+   out=$(scripts/fwss-checkout.sh ~/src/filecoin-services-upstream) && eval "$out"
+   export ETH_RPC_URL=http://127.0.0.1:8546
+   export FWSS_PROXY_ADDRESS=0x2f4748eD901Cc9Ba95208a8aA078994f957B0651   # the Safe-owned calibration proxy
+   export CHAIN=$(cast chain-id)
+   REHEARSAL=$(mktemp -d)                              # outside the checkout, which must stay clean
+   export SCRATCH=$REHEARSAL/josuke.json
+   jq --indent 4 --arg chain "$CHAIN" --arg p "$FWSS_PROXY_ADDRESS" \
+     'map(select(.deployments[$chain] == null or (.address | ascii_downcase) == ($p | ascii_downcase)))' \
+     "$JOSUKE_LEDGER" > "$SCRATCH"
+   # anvil's first dev account deploys the modules; its key is public and holds nothing on a real chain
+   printf 'rehearsal\n' > "$REHEARSAL/password"
+   cast wallet import rehearsal --keystore-dir "$REHEARSAL" --unsafe-password rehearsal \
+     --private-key 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80
+   # VERIFIER_URL points josuke's Sourcify step at nothing, so fork-only addresses stay off the public Sourcify
+   ETH_KEYSTORE=$REHEARSAL/rehearsal ETH_PASSWORD=$REHEARSAL/password VERIFIER_URL=http://127.0.0.1:9/ \
+     josuke deploy -f "$SCRATCH"
+   export MIGRATION=$(JOSUKE_LEDGER=$SCRATCH; source tools/josuke.sh; josuke_proposed_migration "$FWSS_PROXY_ADDRESS")
+   OWNER=$(cast call "$FWSS_PROXY_ADDRESS" 'owner()(address)')   # the calibration Safe
+   cast rpc anvil_impersonateAccount "$OWNER"
+   cast rpc anvil_setBalance "$OWNER" 0x8ac7230489e80000         # 10 FIL for gas; the Safe holds none
+   ```
+
+   Announce and run the migration as the Safe with `cast send --unlocked --from "$OWNER"`, mining past the delay with
+   `cast rpc anvil_mine <blocks>`, then run `josuke accept -f "$SCRATCH"`, `josuke verify -f "$SCRATCH"`,
+   `josuke check -f "$SCRATCH"` and the build's own checks. The last two confirm josuke passes on a ledger whose
+   current state is the build. `JOSUKE_LEDGER` keeps naming the real ledger, so every `-f` in the rehearsal names
+   `$SCRATCH`. The fork shows routing and state. Its gas is EVM gas, which differs from FEVM gas, and PDP verifier
+   calls that reach Filecoin precompiles do not run there. Keep the log, and link it in the pull request that adds the
+   `proposed` entry. Repeat the rehearsal on a fork of mainnet before step 6, with a mainnet RPC and
+   `FWSS_PROXY_ADDRESS=0xE1Ee0a4c050db89882Feabffd421085084BbDe4e`; the same commands then select chain 314 and the
+   mainnet Safe.
+4. **Tag the reviewed commit.** Tag it in the fork, protect the tag with a tag ruleset, and point the record's
+   `forge.ref` at the tag. A branch can be force-pushed or deleted, and josuke must rebuild the commit for as long as
+   the ledger names it, so `make check` fails once a ledger state names a build whose ref is a branch. With the tag in
+   place the review pull request can close; a squash or rebase merge would make a different commit. The `proposed`
+   entry from step 5 goes in this pull request or a later one, never in step 2's.
+5. **Calibration first.** Follow path A steps 3 to 7 from the selected checkout, for the Safe-owned calibration
+   proxy. The ledger also records the legacy calibration proxy, which is not in `instances` and stays on v1.7.0, so
+   path A step 3 runs `josuke deploy` against a copy of the ledger that holds only the Safe-owned proxy on the chain,
+   built with the `REHEARSAL`, `SCRATCH` and `jq` lines of step 3 above, and copies that proxy's entry back into
+   `fwss/josuke.json`:
+
+   ```bash
+   jq --indent 4 --arg p "$FWSS_PROXY_ADDRESS" --slurpfile s "$SCRATCH" \
+     'map(if (.address | ascii_downcase) == ($p | ascii_downcase)
+          then $s[0][] | select((.address | ascii_downcase) == ($p | ascii_downcase)) else . end)' \
+     "$JOSUKE_LEDGER" > "$REHEARSAL/ledger.json" && mv "$REHEARSAL/ledger.json" "$JOSUKE_LEDGER"
+   ```
+
+   Here `ETH_RPC_URL` is the calibration RPC, the deploy signs with the deployer's keystore as path A step 3
+   describes, and `$MIGRATION` comes from the real ledger. `make check`, `josuke verify` and `josuke accept` then run on
+   the real ledger: accept skips the legacy proxy, which has no `proposed` state.
+   - Path A step 3 deploys the modules from any funded account. The summary `josuke verify` prints shows the record's
+     modules changed and no selector added or removed; for the zero piece-fee build, the migration "installs 38
+     selector routes, clears 0" and `selectors()` returns 81.
+   - Run the build's own pre-checks, then path A step 4: a signer proposes `announceMigration` in the calibration
+     Safe, and each signer rebuilds the calldata and checks it before signing, as [Owner sends](#owner-sends) shows.
+   - During the delay, path A step 5's second person runs `josuke verify` against the committed `proposed` entry and
+     records the result in the pull request that carries it. With a threshold of one, any single signer can execute
+     `migrate` once `afterEpoch` passes, so nobody proposes `migrate` in the Safe before that record exists.
+   - After `afterEpoch`, path A step 6: the Safe sends `migrate` the same way. Then run path A's post-upgrade checks
+     and the build's post-checks, `josuke accept`, `josuke verify` and `josuke check`, and commit the ledger.
+   - Path A step 7 checks every stage on the proxy, which today is staging.
+
+   A build that leaves `FWSSMetadataModule` unchanged keeps `VERSION()`, so "FWSS proxy VERSION changed" stays quiet,
+   and "FWSS proxy has a pending migration plan" and "FWSS proxy announced or ran a migration" fire.
+6. **Then mainnet**, once the calibration proxy has accepted the build and staging has run on it. The mainnet proxy
+   0xE1Ee0a4c050db89882Feabffd421085084BbDe4e takes the same path A steps through the mainnet Safe
+   0xF1520Cb7b4EF6deD9177cF9Fb4f939a2618F3B11, with `ETH_RPC_URL` set to a mainnet RPC. It is the only proxy the ledger
+   records on mainnet, so `josuke deploy` runs on the real ledger. Choose the announcement's delay as path A step 4
+   describes, and keep the review rule from step 5.
+
+   The upgrade does not wait for prod's move to the mainnet proxy. Before the move the proxy has no data sets and no
+   stage's FWSS watch reads it, because the watch follows each stage's tfvars. During the delay the operator reads
+   `owner()`, the pending plan and, after `migrate`, the routes by hand, as path A steps 4 and 6 show, and
+   `make smoke STAGE=prod` waits for prod's move. If prod moves first, data sets it creates before the upgrade pay
+   v1.7.0's piece fees until the migration runs, and follow
+   [Data sets created before the upgrade](#data-sets-created-before-the-upgrade). In the pull request that commits the
+   accepted ledger, change [prod-mainnet.md](prod-mainnet.md) to say the proxy runs the zero piece-fee build of v1.7.0.
+
+   A proxy deployed by path B while the build is selected runs the build from its first deploy, and its record entry
+   goes in the same pull request as its ledger entry ([First deploy, step 4](#4-record-the-proxy-in-the-ledger)).
+
+### While on a Forge build
+
+- **The review-by date.** The checkout refuses the selected build after `reviewBy`, and warns about any other active
+  record past its date. Nothing else runs on the date, so a build that needs no contract step is checked only when
+  someone next runs the checkout. Before the date, read the upstream issue, then either extend `reviewBy` in a pull
+  request that says why the build is still needed, or come off it.
+- **Other proxies.** The pin selects one build for every proxy. Each proxy's next upgrade or first deploy uses it, and
+  a proxy outside the record's `instances` fails `make check` on its next ledger change.
+- **An upstream release.** Moving `FWSS_UPSTREAM_TAG` alone fails `make check`, because the selected build is on the
+  old release. Either hold the release, or replay the build's change on the new tag as a new branch and a new record
+  whose base is the new release, move the upstream pin and `FWSS_FORGE_BUILD` together in one pull request, and
+  upgrade by path A. The old record stays active until every proxy has accepted the new build, then retires. A release
+  that ships the change the build waits on is the exit.
+- **A new commit of the build**, such as a fix during its review. The checkout stops as soon as the record's ref
+  names a commit other than `forge.commit`. Before any ledger state names the build, update `forge.commit`, and
+  `sources` and `modules` when the change set moves. Once a ledger state names it, the new commit is a new record
+  with a new id and its own tag, such as `zero-piece-fees-v1.7.0-2`, selected in the same pull request and deployed
+  by path A. The old record keeps its commit and stays active until every proxy has accepted the new one, then retires.
+  Changing a deployed record's commit leaves the ledger naming a commit no record holds, and the next checkout stops.
+- **Reviewing a path A pull request.** `josuke verify`'s summary must not show the build's modules returning to the
+  release's code unless the pull request comes off the build.
+- **Keep the commit fetchable.** Never delete or move a tag a record names while the ledger names its commit.
+
+### Coming off a Forge build
+
+1. In a pull request, set `FWSS_FORGE_BUILD` empty, and move the upstream pin to the release that ships the change.
+   Run `josuke deploy` from that checkout; the proposed state names the release's commit.
+2. Upgrade each proxy by path A through its Safe, calibration before mainnet, with any migration the exit needs.
+3. Once every proxy has accepted, set the record's status to `retired` with `retiredOn`, and add a closing line to its
+   decision record that names the release and the migrations. Keep the record while the ledger's history names its
+   commit: `josuke accept` archives every module the migration replaces under the build's commit, which includes the
+   build's own modules, and the checkout fetches the build to rebuild them. A module the new release keeps at the same
+   address moves to the release's commit in `current`.
+
+### The zero piece-fee build
+
+Record `zero-piece-fees-v1.7.0` is the fork's `forge/zero-fees-v1.7.0` branch, under review in
+[fil-forge/filecoin-services#12](https://github.com/fil-forge/filecoin-services/pull/12). It is upstream v1.7.0 with
+three constants in `service_contracts/src/lib/PriceListUSDFC.sol` set to zero: `ADD_PIECES_BASE_FEE`,
+`ADD_PIECES_PER_PIECE_FEE` and `SCHEDULE_PIECE_REMOVALS_FEE`. The data set fee, the creation and termination fees, the
+storage price, the lifecycle reserve target and its replenish threshold keep upstream's values.
+`FWSSAuthorizationModule` and `FWSSViewModule` change bytecode; the ABI does not change. The migration moves 38 of the
+proxy's 81 routes, 7 to the new authorization module and 31 to the new view module.
+
+It applies to the Safe-owned calibration proxy 0x2f4748eD901Cc9Ba95208a8aA078994f957B0651 and the mainnet proxy
+0xE1Ee0a4c050db89882Feabffd421085084BbDe4e, both on upstream v1.7.0 until they upgrade, calibration first. The fees are
+compiled in and read at each call, so the upgrade changes them for every data set on the proxy, old and new. The legacy
+calibration proxy 0x55325AB46CDAB0FbDef559c810cd6bc95cBFEfFd stays on v1.7.0 and leaves the ledger once prod has moved
+to mainnet.
+
+#### Telling the build apart
+
+`VERSION()` returns `1.7.0`, as upstream's does. `getPriceList()` shows the build. Its fees tuple holds, in order, the
+creation fee, the add-pieces base fee, the add-pieces fee per piece, the removal fee and the termination fee, as
+18-decimal USDFC amounts:
+
+| Build | Create | Add, base | Add, per piece | Removal | Termination |
+|---|---|---|---|---|---|
+| Zero piece-fee build | 0.025 | 0 | 0 | 0 | 0.006 |
+| Upstream v1.7.0 | 0.025 | 0.008 | 0.003 | 0.007 | 0.006 |
+
+Every other field is the same in both, the data set fee of 0.12 USDFC a month included. `getCurrentPricingRates()`
+returns 2.5 and 0.12 USDFC on both, so it cannot tell them apart. A data set pays each fee, the reserve and its
+threshold in its storage-terms record's token, scaled to that token's decimals: a data set on Forge's mainnet axlUSDC
+record pays a 0.025 axlUSDC creation fee.
+
+```bash
+cast call "$FWSS_PROXY_ADDRESS" 'getPriceList()((address,(uint256,uint256,uint256,uint256),(uint256,uint256,uint256,uint256,uint256),(uint256,uint256,uint256,uint256,uint256,uint256)))'
+```
+
+#### Data sets created before the upgrade
+
+These are every data set on the proxy at the migration. On calibration they are staging's. The mainnet proxy has
+none until prod moves to it, so it has some only if prod moves before the upgrade; each add and removal on those pays
+v1.7.0's piece fees until the migration runs.
+
+- **Piece fees stop at the upgrade.** An add or a removal after the migration charges nothing. Fees already paid stay
+  paid.
+- **Rates do not change.** The storage price and the data set fee are upstream's, so each data set's rail rate is
+  already the rate the build computes for it.
+- **Fees already pending pay out once.** `pendingOneTimePayments` accrued under v1.7.0 goes to the payee at the data
+  set's next add, proving period or termination. After that only the termination fee is left to accrue.
+- **A low reserve still tops up, and can block the call.** A data set whose `lifecycleReserveBalance` is below its
+  pending fees plus the replenish threshold (0.025 of its record's token) has its fixed lockup raised back to the
+  reserve target (0.5 of the token) plus pending on its next add, its next removal, its next proving period while fees
+  are pending or a removal is scheduled, or a termination without the payer's signature while fees are pending. Each
+  of those calls reverts when the payer cannot fund the top-up, the provider's `nextProvingPeriod` included. The
+  first of those calls after the upgrade leaves nothing pending and the reserve at or above the threshold, and with no
+  piece fees the reserve never tops up again.
+
+#### Data sets created on the build
+
+Creation works as on v1.7.0. The payer needs available funds and lockup allowance for the reserve plus one month of
+data set fee, 0.5 and 0.12 of the record's token, and rate allowance for its current usage plus the data set fee per
+epoch. The 0.025 creation fee waits as pending until the first add pays it from the reserve, which leaves 0.475. After
+that only the termination fee is left to pay, so the reserve never drops below the top-up threshold and the data set
+never tops up. The 0.475 stays locked until the data set terminates.
+
+#### Checks for the zero piece-fee build
+
+Before path A step 4 (announce) on each proxy, read `getPriceList()` and keep the output. List the data sets with
+pending fees and those whose reserve is below pending plus the threshold. For each of the latter, confirm the payer's
+available funds and lockup allowance in the record's token cover the reserve target plus pending minus the reserve,
+since the data set's next add, removal, proving period or termination draws it. `getDataSetV2` returns
+`pendingOneTimePayments` and `lifecycleReserveBalance` as its twelfth and thirteenth fields. The payers are in the
+proxy's `DataSetCreated` events; the public calibration RPC serves only recent logs, so read them from the explorer's
+API as [Read registered terms](#read-registered-terms) does, or start from Forge's own payer: the wallet `make
+fund-payer` funds on calibration, and the Payer in [prod-mainnet.md](prod-mainnet.md) on mainnet.
+
+```bash
+for id in $(cast call --json "$FWSS_PROXY_ADDRESS" 'clientDataSets(address)(uint256[])' <payer> | jq -r '.[0][]'); do
+  echo "data set $id"
+  cast call "$FWSS_PROXY_ADDRESS" \
+    'getDataSetV2(uint256)((uint256,uint256,uint256,uint256,address,address,address,uint256,uint256,uint256,uint256,uint96,uint96,bytes32))' "$id"
+done
+```
+
+`cast call --json` prints the ids as plain integers; the default output adds a rounded form, such as `5.729e4`, that a
+loop would read as another id. The loop needs cast at `FOUNDRY_VERSION`: older releases print the array as one string,
+and `jq` stops with "Cannot iterate over string".
+
+After path A step 6, check:
+
+- `getPriceList()` shows the add-pieces base fee, the fee per piece and the removal fee at zero, and every other field
+  as it read before the announcement.
+- On a data set created before the upgrade, one add from path A step 7's smoke run leaves `pendingOneTimePayments`
+  at zero and its rail rate at (size in TiB × the record's price per TiB per month + 0.12 of the record's token) /
+  86,400 per epoch, the formula v1.7.0 uses.
+- A data set created after the upgrade has the 0.025 creation fee pending and a 0.5 reserve until its first add, which
+  leaves nothing pending and a 0.475 reserve.
+
+#### Recovery
+
+Recovery is a path A migration back to v1.7.0's modules, through the proxy's Safe and under the same delay, which moves
+the same two modules back. Its pull request sets `FWSS_FORGE_BUILD` empty and keeps the upstream pin at v1.7.0, and
+`josuke deploy` runs from that checkout. The record stays active while any proxy's `current` names the build, and
+retires once every proxy it lists has accepted the migration back, as [Coming off a Forge
+build](#coming-off-a-forge-build) step 3 describes. The build writes no storage that v1.7.0 reads differently, and the
+add-pieces and removal fees apply again from each data set's next add or removal.
+
+#### Coming off the zero piece-fee build
+
+The exit is an upstream release that adds fees to storage-terms records
+([#701](https://github.com/FilOzone/filecoin-services/issues/701), draft
+[#702](https://github.com/FilOzone/filecoin-services/pull/702)). One migration per proxy, announced and run through its
+Safe, installs that release's modules and, for each storage-terms record that data sets are on, registers a record with
+the same token, decimals and price and the same fees as this build: the add-pieces and removal fees at zero, and the
+data set, creation and termination fees at upstream's values. It moves that record's data sets to the new record.
+Confirm the release's records can hold those fees before planning the migration.
+
+Each new record's id follows from its fields, so the signing service and the node software can ship with the new ids
+before the migration and switch to them once it has run. A data set created between the migration and the switch lands
+on an old record under the release's fees. Disabling the old records in the same migration closes that window; record
+zero can be disabled only by a migration.
+
+The pattern is upstream's own `src/FWSSStorageTermsMigration.sol`: a wrapper the owner announces, which delegatecalls
+the release's josuke migration to install its routes, then writes storage. The wrapper inherits `FWSSStorage` and
+declares no state of its own, so its writes follow the release's layout. It sets each data set's `storageTermsId` to
+the new record and emits `DataSetStorageTermsSelected`, as data set creation does. `fwss/josuke.json` records the
+release's own migration, since its schema has no field for a wrapper; the pull request names the wrapper and how to
+rebuild it.
+
+At v1.7.0, where the wrapper writes; re-read each at the target release:
+
+| Item | Where |
+|---|---|
+| `dataSetInfo` | Storage slot 7; a data set's struct starts at `keccak256(abi.encode(dataSetId, 7))` |
+| `storageTermsId` | Word 11 of that struct. Words 0 to 10 hold the rails, the parties, the end epoch and the packed `pendingOneTimePayments` and `lifecycleReserveBalance`, and must not change |
+| `clientDataSets` | Storage slot 9, each payer's data set ids |
+| Storage-terms records | ERC-7201 namespace `filecoin.FWSS.StorageTerms` at `0xffe2107a587f9a58b0aaa87110a43c1dc6de9e3d39b63f9be37b80538b60ff00` |
+
+`josuke check` at the target release compares its storage layout with the ledger's `current` and fails on any moved
+field. Rehearse on an anvil fork of each network: every moved data set keeps words 0 to 10 and gains the new id in
+word 11, data sets that stay are unchanged, the new record reads back with the fees above, `josuke accept` passes on a
+scratch copy of the ledger, and the migration's gas fits well under the block limit for the number of data sets it
+moves. Then add the new record to `fwss/storage-terms.json`, set `FWSS_FORGE_BUILD` empty and retire the record, as
+[Coming off a Forge build](#coming-off-a-forge-build) describes.
+
 ## Storage terms
 
 A storage-terms record sets the token a data set pays in and its storage price. The client picks a record when it
@@ -415,7 +753,8 @@ other record is written by `registerStorageTerms`.
   Only a migration can write its enabled flag.
 - **Everything else in the price list is compiled in.** The data set fee, the per-operation fees, CDN and cache-miss
   egress prices, lockup periods and the service commission (zero) are constants in the release's
-  `src/lib/PriceListUSDFC.sol`. Changing them takes other module code.
+  `src/lib/PriceListUSDFC.sol`. Changing them takes other module code. The
+  [zero piece-fee build](#the-zero-piece-fee-build) sets the add-pieces and removal fees to zero for every record.
 
 ### Register terms
 
@@ -489,6 +828,12 @@ controller to change; the tables below give Forge's values. The proxy ends up ow
 its FilBeam controller and FilBeam beneficiary. Moving a stage onto the proxy is a separate change: prod's tfvars on
 mainnet, and [path B](#path-b-deploy-a-fresh-proxy-and-reset-a-stage-onto-it) on calibration.
 
+`FWSSDeploy` deploys the build the pin selects. While `FWSS_FORGE_BUILD` selects a [Forge
+build](#running-a-forge-build), the new proxy runs that build from its first deploy, and its record lists the new
+proxy in the pull request from step 4. `scripts/fwss-record-deploy.sh` in step 4 takes the legacy calibration proxy,
+which stays on the release, as its template. It stops while a build is selected, and once that proxy has left the
+ledger, and the entry is then built by hand.
+
 ### 1. Inputs
 
 `FWSSDeploy` reads each dependency from the environment, else from the checkout's `deployments.json`. An unset
@@ -498,9 +843,9 @@ own FWSS proxy on the same chain, so Forge's proxy shares upstream's FilecoinPay
 | Chain value | Mainnet (314) | Calibration (314159) |
 |---|---|---|
 | Upstream's FWSS proxy | 0x8408502033C418E1bbC97cE9ac48E5528F371A9f | 0x02925630df557F957f70E112bA06e50965417CA0 |
-| `MAX_PROVING_PERIOD`, `CHALLENGE_WINDOW_SIZE` | 2880 and 60 epochs, the values upstream's mainnet proxy runs. The Piri alerts in `terraform/envs/grafana/alerts.tf` assume a 2880-epoch period on mainnet | 20 and 5 epochs, the values Forge's calibration proxy has run, so dev and staging tests see proofs within minutes |
+| `MAX_PROVING_PERIOD`, `CHALLENGE_WINDOW_SIZE` | 2880 and 60 epochs, the values upstream's mainnet proxy runs. The Piri alerts in `terraform/envs/grafana/alerts.tf` assume a 2880-epoch period on mainnet | 20 and 5 epochs, the values Forge's calibration proxy has run, so staging tests see proofs within minutes |
 | The owner Safe ([safe.filecoin.io](https://safe.filecoin.io))| The mainnet Safe 0xF1520Cb7b4EF6deD9177cF9Fb4f939a2618F3B11 | The calibration Safe 0x34eB4bdD6A54c1A921D09A59aac0656b89fC4E8E |
-| `ETH_RPC_URL` | A mainnet RPC | `chain.rpc_url` from the dev or staging tfvars |
+| `ETH_RPC_URL` | A mainnet RPC | `chain.rpc_url` from the staging tfvars |
 
 | Input | Value |
 |---|---|
@@ -561,7 +906,9 @@ Check the proxy with read-only calls: `VERSION()` is the release, `owner()` is t
 is `$FWSS_DISPATCHER_ADDRESS`, `viewContractAddress()` is the proxy, `getPDPConfig()` returns the proving period and
 challenge window from step 1, `filBeamControllerAddress()` and `filBeamBeneficiaryAddress()` are `$SAFE`, every
 dependency getter in step 1 returns its input, and `getStorageTerms` of id zero returns `$USDFC_TOKEN_ADDRESS`, 18, a
-zero salt, 2.5 USDFC and `true`.
+zero salt, 2.5 USDFC and `true`. On a Forge build, run the build's own reads too. For the zero piece-fee build,
+`getPriceList()` shows the three piece fees at zero, creation 0.025 USDFC, termination 0.006 USDFC and a data set fee
+of 0.12 USDFC a month, as [Telling the build apart](#telling-the-build-apart) shows.
 
 ### 3. Hand the proxy to the Safe
 
@@ -582,9 +929,10 @@ proxy directly as above. Every owner call after this goes through the Safe, as [
 
 `FWSSDeploy` writes no ledger entry. `scripts/fwss-record-deploy.sh` builds the entry from forge's record of the
 deploy, `broadcast/FWSSDeploy.s.sol/<chain id>/run-latest.json` in the checkout, and adds it to `fwss/josuke.json`
-beside the calibration entry. The calibration entry serves as the template when its `current` deployment was built
-from the checked-out commit: its modules, in order, are the first contracts the deploy created, and it says which
-modules take which constructor arguments and which record the deployer's address and nonce. Run it from
+beside the legacy calibration proxy's entry, 0x55325AB46CDAB0FbDef559c810cd6bc95cBFEfFd. That entry serves as the
+template when its `current` deployment was built from the checked-out commit: its modules, in order, are the first
+contracts the deploy created, and it says which modules take which constructor arguments and which record the
+deployer's address and nonce. Run it from
 `service_contracts/` in the same shell as the deploy, which holds the inputs from step 1:
 
 ```bash
@@ -609,17 +957,21 @@ josuke audit -f "$JOSUKE_LEDGER"                 # optional
 The entry is accepted when `josuke verify` and `josuke check` pass. `josuke audit` reads every delegate the proxy has
 installed from its logs and checks each is recorded. It is optional, and runs when an RPC that serves the proxy's logs
 and state from its deploy block is at hand; on calibration the public Glif RPC keeps about 14 days. Add record zero to
-`fwss/storage-terms.json` with the proxy's creation transaction and block, and commit both files in one pull request.
+`fwss/storage-terms.json` with the proxy's creation transaction and block. While `FWSS_FORGE_BUILD` selects a build,
+add `{"chain": <chain id>, "proxy": "<the proxy>"}` to its record's `instances` in `fwss/forge-builds.json`; `make
+check` fails on the new ledger entry until it does. Commit the files in one pull request.
 Register Forge's axlUSDC terms as [Register terms](#register-terms) shows, one record per deal; on calibration the
 token is FFTT, the 6-decimal test token Forge deploys from
 [fil-forge/testnet-token](https://github.com/fil-forge/testnet-token).
 
 ### 5. Before a stage uses it
 
-On calibration, path B moves dev and staging onto the proxy from its step 2. On mainnet, pointing prod at the proxy is
+On calibration, path B moves staging onto the proxy from its step 2. On mainnet, pointing prod at the proxy is
 separate work: the `chain` block in `terraform/envs/prod/platform/terraform.tfvars`,
 the payer's funding and operator approval, and each node's `node.env` in infra-nodes. The payer's deposit and operator
-approval are in axlUSDC.
+approval are in axlUSDC. On the zero piece-fee build, as on v1.7.0, each new data set needs available funds and
+lockup allowance for its reserve and one month of data set fee, 0.5 and 0.12 of the record's token, and rate allowance
+for the payer's current usage plus the data set fee per epoch.
 
 A stage's data sets pay under the deal's record once each Piri sets `pdp.storage_terms_id` to the record's id and the
 payer has a deposit and an operator approval in the record's token. A Piri without the setting creates its data sets

@@ -18,8 +18,8 @@ provision_image_digest = "sha256:3b3e88505bd9e2f88001584f29a9eb0b6e39b6fb8a97318
 # Public on-chain addresses, and a contract redeployment should arrive as a
 # reviewable diff. Sources:
 #   fwss: Forge's proxy, recorded in fwss/josuke.json and run from the
-#   FilOzone/filecoin-services release fwss/upstream.env pins
-#   (docs/fwss-upgrade.md).
+#   FilOzone/filecoin-services release fwss/upstream.env pins, or a Forge
+#   build of it that fwss/forge-builds.json records (docs/fwss-upgrade.md).
 #   filecoin_pay, service_provider_registry, usdfc_token: the shared contracts
 #   that proxy was deployed against, which its paymentsContractAddress(),
 #   serviceProviderRegistry() and usdfcTokenAddress() return.

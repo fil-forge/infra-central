@@ -144,11 +144,11 @@ internal/fund/                the three FilecoinPay transactions
 internal/onboard/             the appliance registration writes and their verification
 internal/fwsswatch/           the FWSS proxy reads the watch logs for Grafana
 build/                        Lambda container image
-fwss/                         FWSS deployment ledger, the upstream release it pins, josuke's ledger schema,
-                              the storage terms registered on each proxy
+fwss/                         FWSS deployment ledger, the upstream release it pins, the Forge builds of a
+                              release it may run, josuke's ledger schema, the storage terms on each proxy
 scripts/compose-bump-title.sh  titles an image bump pull request after its service commit
 scripts/fund-payer.sh         invokes the fund phase, with a confirmation prompt
-scripts/fwss-checkout.sh      checks out the pinned FWSS release for josuke and the deploy scripts
+scripts/fwss-checkout.sh      checks out the FWSS build the pin selects for josuke and the deploy scripts
 scripts/fwss-deploy-env.sh    reads a new FWSS proxy's deploy inputs from upstream's proxy on the chain
 scripts/fwss-record-deploy.sh  adds a freshly deployed FWSS proxy to the ledger
 scripts/fwss-verify.sh        runs josuke verify and check on the FWSS ledger against a stage's chain

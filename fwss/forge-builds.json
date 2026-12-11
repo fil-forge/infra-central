@@ -1,0 +1,42 @@
+[
+    {
+        "id": "zero-piece-fees-v1.7.0",
+        "status": "active",
+        "reason": "Forge's proxies charge no fee for adding or removing pieces. Upstream v1.7.0 compiles in an add-pieces fee, in a base and a per-piece part, and a piece-removal fee, and its storage-terms records cannot set fees, so this build sets those three constants to zero. The data set fee, the creation fee and the termination fee keep upstream's values.",
+        "base": {
+            "repo": "https://github.com/FilOzone/filecoin-services.git",
+            "tag": "v1.7.0",
+            "commit": "121d4ce2234230992b72f4b8a8b8f29ffe9b9faf"
+        },
+        "forge": {
+            "repo": "https://github.com/fil-forge/filecoin-services.git",
+            "ref": "refs/heads/forge/zero-fees-v1.7.0",
+            "commit": "38f609dc4e36ce4623ea46e3e99f7d663ff0c5db",
+            "review": "https://github.com/fil-forge/filecoin-services/pull/12"
+        },
+        "sources": [
+            "service_contracts/src/lib/PriceListUSDFC.sol"
+        ],
+        "modules": [
+            "src/modules/FWSSAuthorizationModule.sol:FWSSAuthorizationModule",
+            "src/modules/FWSSViewModule.sol:FWSSViewModule"
+        ],
+        "upstream": [
+            "https://github.com/FilOzone/filecoin-services/issues/701",
+            "https://github.com/FilOzone/filecoin-services/pull/702"
+        ],
+        "exit": "An upstream release whose storage-terms records carry their own fees. One migration per proxy installs that release's modules and, for each storage-terms record that data sets are on, registers a record with the same token, decimals and price, the add-pieces and piece-removal fees at zero and the data set, creation and termination fees at upstream's values, and moves those data sets onto it. Forge's services ship with the new records' ids, which follow from their fields, and switch to them once it has run.",
+        "reviewBy": "2027-03-31",
+        "instances": [
+            {
+                "chain": 314159,
+                "proxy": "0x2f4748eD901Cc9Ba95208a8aA078994f957B0651"
+            },
+            {
+                "chain": 314,
+                "proxy": "0xE1Ee0a4c050db89882Feabffd421085084BbDe4e"
+            }
+        ],
+        "decision": "docs/decisions/2026-12-fwss-forge-builds.md"
+    }
+]
