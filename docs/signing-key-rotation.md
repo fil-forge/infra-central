@@ -97,6 +97,10 @@ SessionKeyRegistry.login(KEY, NEW_EXPIRY, [CreateDataSet, AddPieces, SchedulePie
 in its `AuthorizationsUpdated` event and checks nothing about it. Run the
 expiry check above afterwards.
 
+Prod's payer is a Safe on mainnet that its owner controls outside Forge. Every
+weekly or monthly top-up batch renews its grant, as
+[mainnet-payer.md](mainnet-payer.md#what-a-batch-does) describes.
+
 ## Rotating the key
 
 1. **Record the old key's address.** The rotation destroys the key, and step 6
