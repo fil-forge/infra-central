@@ -328,13 +328,90 @@ func TestForgeBuildsAgreeWithPinAndLedger(t *testing.T) {
 	}
 }
 
-// The transition docs/fwss-upgrade.md's "Going on a Forge build" step 5 makes
-// on the committed ledger passes: a proxy the selected build's record lists
-// proposes the build, with only the record's modules at new addresses, while
-// every other proxy on its chain stays as it is. A proposal for a proxy on that
-// chain the record does not list fails. The record's ref is a tag here, as
-// step 4 makes it before any proposal.
-func TestForgeBuildProposalOnCommittedLedger(t *testing.T) {
+// proposeForgeBuild gives the proxy at address on chain in ledger a proposed
+// state on build b, moving the record's modules, as josuke deploy records it.
+// It reports false, with the ledger unchanged, when the proxy already runs the
+// build: it has accepted it, and there is nothing left to propose. A proxy on
+// neither the build nor its base is an error.
+func proposeForgeBuild(ledger []ledgerProxy, b forgeBuild, chain, address string) (bool, error) {
+	for _, p := range ledger {
+		d, ok := p.Deployments[chain]
+		if !ok || !strings.EqualFold(p.Address, address) {
+			continue
+		}
+		switch {
+		case d.Current == nil:
+			return false, fmt.Errorf("%s on chain %s has no current state", address, chain)
+		case d.Current.GitCommit == b.Forge.Commit:
+			return false, nil
+		case d.Current.GitCommit != b.Base.Commit:
+			return false, fmt.Errorf("%s on chain %s runs %s, which is neither %s nor its base %s",
+				address, chain, d.Current.GitCommit, b.ID, b.Base.Commit)
+		}
+		proposed := &ledgerState{GitCommit: b.Forge.Commit, Facets: maps.Clone(d.Current.Facets)}
+		for n, m := range b.Modules {
+			f, ok := proposed.Facets[m]
+			if !ok {
+				return false, fmt.Errorf("%s on chain %s records no module %s", address, chain, m)
+			}
+			f.Address = fmt.Sprintf("0x%040x", n+1)
+			proposed.Facets[m] = f
+		}
+		d.Proposed = proposed
+		p.Deployments[chain] = d
+		return true, nil
+	}
+	return false, fmt.Errorf("the ledger records no %s on chain %s", address, chain)
+}
+
+// checkForgeBuildProposals runs docs/fwss-upgrade.md's "Going on a Forge
+// build" step 5 for build b on the ledgers load returns, a fresh one for each
+// proposal, and reports what goes wrong. Each proxy the record lists that is
+// on b's base proposes b, and the result passes the checks; a proxy that
+// already runs b has nothing to propose, and its ledger passes as it stands.
+// A proposal of b by a proxy on that chain that the record does not list fails
+// the checks with "does not list this proxy".
+func checkForgeBuildProposals(pin map[string]string, builds []forgeBuild, b forgeBuild, load func() []ledgerProxy) []error {
+	var errs []error
+	for _, in := range b.Instances {
+		if in.Proxy == "" {
+			continue
+		}
+		chain := strconv.FormatUint(in.Chain, 10)
+		ledger := load()
+		if _, err := proposeForgeBuild(ledger, b, chain, in.Proxy); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if failed := checkForgeBuilds(pin, builds, ledger); len(failed) != 0 {
+			errs = append(errs, fmt.Errorf("%s on chain %s on %s fails the checks: %v", in.Proxy, chain, b.ID, failed))
+		}
+
+		for _, p := range load() {
+			if _, ok := p.Deployments[chain]; !ok || b.covers(in.Chain, p.Address) {
+				continue
+			}
+			ledger := load()
+			if _, err := proposeForgeBuild(ledger, b, chain, p.Address); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			failed := checkForgeBuilds(pin, builds, ledger)
+			if !slices.ContainsFunc(failed, func(err error) bool {
+				return strings.Contains(err.Error(), "does not list this proxy")
+			}) {
+				errs = append(errs, fmt.Errorf("%s on chain %s, outside %s's record, proposes it: want \"does not list this proxy\", got %v",
+					p.Address, chain, b.ID, failed))
+			}
+		}
+	}
+	return errs
+}
+
+// selectedForgeBuild loads the build records and the build upstream.env
+// selects, with its ref a tag, as step 4 makes it before any proposal.
+func selectedForgeBuild(t *testing.T) (map[string]string, []forgeBuild, forgeBuild) {
+	t.Helper()
 	pin := readPin(t, "upstream.env")
 	var builds []forgeBuild
 	readJSON(t, "forge-builds.json", &builds)
@@ -343,61 +420,108 @@ func TestForgeBuildProposalOnCommittedLedger(t *testing.T) {
 		t.Skip("upstream.env selects no Forge build")
 	}
 	builds[i].Forge.Ref = "refs/tags/" + builds[i].ID
-	b := builds[i]
+	return pin, builds, builds[i]
+}
 
-	// propose loads the committed ledger and gives the proxy at address on
-	// chain a proposed state on the build, moving the record's modules.
-	propose := func(chain, address string) []ledgerProxy {
+// The transition step 5 makes on the committed ledger passes: a proxy the
+// selected build's record lists proposes the build, with only the record's
+// modules at new addresses, unless it already runs the build, while every
+// other proxy on its chain stays as it is. A proposal for a proxy on that chain
+// the record does not list fails.
+func TestForgeBuildProposalOnCommittedLedger(t *testing.T) {
+	pin, builds, b := selectedForgeBuild(t)
+	load := func() []ledgerProxy {
 		var ledger []ledgerProxy
 		readJSON(t, "josuke.json", &ledger)
-		for _, p := range ledger {
-			d, ok := p.Deployments[chain]
-			if !ok || !strings.EqualFold(p.Address, address) {
-				continue
-			}
-			if d.Current == nil || d.Current.GitCommit != b.Base.Commit {
-				t.Fatalf("%s on chain %s is not on %s's base", address, chain, b.ID)
-			}
-			proposed := &ledgerState{GitCommit: b.Forge.Commit, Facets: maps.Clone(d.Current.Facets)}
-			for n, m := range b.Modules {
-				f, ok := proposed.Facets[m]
-				if !ok {
-					t.Fatalf("%s on chain %s records no module %s", address, chain, m)
-				}
-				f.Address = fmt.Sprintf("0x%040x", n+1)
-				proposed.Facets[m] = f
-			}
-			d.Proposed = proposed
-			p.Deployments[chain] = d
-			return ledger
+		return ledger
+	}
+	for _, err := range checkForgeBuildProposals(pin, builds, b, load) {
+		t.Error(err)
+	}
+}
+
+// Step 5 passes at every point of a rollout, from the committed ledger with the
+// selected build's listed proxies set to the build's base and then some or all
+// of them accepting it, and fails for a listed proxy on a commit that is
+// neither.
+func TestForgeBuildProposalThroughRollout(t *testing.T) {
+	pin, builds, b := selectedForgeBuild(t)
+	var listed []instance
+	for _, in := range b.Instances {
+		if in.Proxy != "" {
+			listed = append(listed, in)
 		}
-		t.Fatalf("the ledger records no %s on chain %s", address, chain)
+	}
+	if len(listed) < 2 {
+		t.Skipf("%s lists %d proxies; a rollout needs two", b.ID, len(listed))
+	}
+	// state finds the current state of the listed proxy in on ledger.
+	state := func(t *testing.T, ledger []ledgerProxy, in instance) *ledgerState {
+		t.Helper()
+		chain := strconv.FormatUint(in.Chain, 10)
+		for _, p := range ledger {
+			if d, ok := p.Deployments[chain]; ok && strings.EqualFold(p.Address, in.Proxy) && d.Current != nil {
+				return d.Current
+			}
+		}
+		t.Fatalf("the ledger records no current state for %s on chain %s", in.Proxy, chain)
 		return nil
 	}
-
-	for _, in := range b.Instances {
-		if in.Proxy == "" {
-			continue
-		}
+	// accept moves the listed proxy in from the base onto the build, as josuke
+	// accept does once its migration has run.
+	accept := func(t *testing.T, ledger []ledgerProxy, in instance) {
+		t.Helper()
 		chain := strconv.FormatUint(in.Chain, 10)
-		if errs := checkForgeBuilds(pin, builds, propose(chain, in.Proxy)); len(errs) != 0 {
-			t.Errorf("%s on chain %s proposing %s fails the checks: %v", in.Proxy, chain, b.ID, errs)
+		if ok, err := proposeForgeBuild(ledger, b, chain, in.Proxy); err != nil || !ok {
+			t.Fatalf("%s on chain %s cannot propose %s: %v", in.Proxy, chain, b.ID, err)
 		}
-
-		var ledger []ledgerProxy
-		readJSON(t, "josuke.json", &ledger)
 		for _, p := range ledger {
-			if _, ok := p.Deployments[chain]; !ok || b.covers(in.Chain, p.Address) {
-				continue
-			}
-			errs := checkForgeBuilds(pin, builds, propose(chain, p.Address))
-			if !slices.ContainsFunc(errs, func(err error) bool {
-				return strings.Contains(err.Error(), "does not list this proxy")
-			}) {
-				t.Errorf("%s on chain %s, outside %s's record, proposes it: want \"does not list this proxy\", got %v",
-					p.Address, chain, b.ID, errs)
+			if d, ok := p.Deployments[chain]; ok && strings.EqualFold(p.Address, in.Proxy) {
+				d.Current, d.Proposed = d.Proposed, nil
+				p.Deployments[chain] = d
 			}
 		}
+	}
+
+	for _, c := range []struct {
+		name    string
+		edit    func(t *testing.T, ledger []ledgerProxy)
+		wantErr string
+	}{
+		{"every listed proxy on the base", func(*testing.T, []ledgerProxy) {}, ""},
+		{"one proxy accepted and one on the base", func(t *testing.T, ledger []ledgerProxy) {
+			accept(t, ledger, listed[0])
+		}, ""},
+		{"every listed proxy accepted", func(t *testing.T, ledger []ledgerProxy) {
+			for _, in := range listed {
+				accept(t, ledger, in)
+			}
+		}, ""},
+		{"a listed proxy on a stray commit", func(t *testing.T, ledger []ledgerProxy) {
+			state(t, ledger, listed[0]).GitCommit = "5555555555555555555555555555555555555555"
+		}, "which is neither"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			load := func() []ledgerProxy {
+				var ledger []ledgerProxy
+				readJSON(t, "josuke.json", &ledger)
+				for _, in := range listed {
+					state(t, ledger, in).GitCommit = b.Base.Commit
+				}
+				c.edit(t, ledger)
+				return ledger
+			}
+			errs := checkForgeBuildProposals(pin, builds, b, load)
+			if c.wantErr == "" {
+				for _, err := range errs {
+					t.Error(err)
+				}
+				return
+			}
+			if !slices.ContainsFunc(errs, func(err error) bool { return strings.Contains(err.Error(), c.wantErr) }) {
+				t.Errorf("want an error containing %q, got %v", c.wantErr, errs)
+			}
+		})
 	}
 }
 

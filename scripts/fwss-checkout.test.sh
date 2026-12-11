@@ -37,7 +37,8 @@ later="$(git -C "$upstream" rev-parse HEAD)"
 # Branch ahead is zero with one more commit on top.
 # Branch renamed moves the module onto the listed source. Branches mdimport and
 # testimport make the listed source import a Markdown file under src/ and a test
-# file.
+# file, and branch plainimport imports test files with a plain import and an
+# indented import *.
 fork="$WORK/fork"
 gitq clone --quiet "file://$upstream" "$fork"
 gitq -C "$fork" checkout --quiet -b zero "$release"
@@ -82,6 +83,14 @@ printf 'import {T} from "../../test/Helper.sol";\nuint256 constant FEE = T;\n' >
 gitq -C "$fork" add -A
 gitq -C "$fork" commit --quiet -m testimport
 fork_testimport="$(git -C "$fork" rev-parse HEAD)"
+gitq -C "$fork" checkout --quiet -b plainimport "$fork_good"
+echo 'uint256 constant T = 1;' >"$fork/service_contracts/test/Plain.sol"
+echo 'uint256 constant S = 1;' >"$fork/service_contracts/test/Star.sol"
+printf 'import "../../test/Plain.sol";\n    import * as Star from "../../test/Star.sol";\nuint256 constant FEE = T;\n' \
+  >"$fork/service_contracts/src/lib/PriceListUSDFC.sol"
+gitq -C "$fork" add -A
+gitq -C "$fork" commit --quiet -m plainimport
+fork_plainimport="$(git -C "$fork" rev-parse HEAD)"
 gitq -C "$fork" tag forge-zero "$fork_good"
 
 # record <id> <status> <ref> <commit> [reviewBy] [base commit]: one record of
@@ -311,6 +320,12 @@ tree="$(new_tree "$release" r1 "$release" fb "$(record fb active refs/heads/test
 status=0
 out="$("$tree/scripts/fwss-checkout.sh" "$WORK/clone-testimport" 2>&1)" || status=$?
 expect "a build that imports a test file fails" 1 "$status" "$out" "../../test/Helper.sol"
+
+tree="$(new_tree "$release" r1 "$release" fb "$(record fb active refs/heads/plainimport "$fork_plainimport")")"
+status=0
+out="$("$tree/scripts/fwss-checkout.sh" "$WORK/clone-plainimport" 2>&1)" || status=$?
+expect "a build with a plain import of a test file fails" 1 "$status" "$out" "../../test/Plain.sol"
+expect "a build with an indented import * of a test file fails" 1 "$status" "$out" "../../test/Star.sol"
 
 # A build the ledger names must be on a release upstream tags as the record says.
 tree="$(new_tree "$release" r1 "$release $fork_good" "" "$(record fb retired refs/heads/zero "$fork_good" "" "$later")")"

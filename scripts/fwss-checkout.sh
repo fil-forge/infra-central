@@ -178,9 +178,12 @@ while IFS=$'\t' read -r id repo ref commit base base_tag; do
     echo "$unlisted" >&2
     bad=1
   }
-  # The excluded files must not reach the build through an import the build adds.
+  # The excluded files must not reach the build through an import the build adds:
+  # import "f";, import {X} from "f";, import * as X from "f"; and indented forms.
+  # The first expression drops the diff's +++ file headers.
   imports="$(git -C "$DIR" diff --no-renames -U0 "$base" "$commit" -- "${sources[@]}" \
-    | sed -nE "s/^\+[^+].*(import|from)[[:space:]]*[\"']([^\"']+)[\"'].*/\2/p" \
+    | sed -nE -e '/^\+\+\+ /d' \
+      -e "s/^\+(.*[^[:alnum:]_])?(import|from)[[:space:]]*[\"']([^\"']+)[\"'].*/\3/p" \
     | awk '/(^|\/)test\// || !/\.sol$/' || true)"
   [ -z "$imports" ] || {
     echo "ERROR: Forge build $id adds imports of files that are not build inputs:" >&2
