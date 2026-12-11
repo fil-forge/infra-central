@@ -10,10 +10,10 @@
 # the payer wallet owner can change an amount in the file.
 #
 # Usage:
-#   scripts/payer-safe-batch.sh setup --deposit 35039 --monthly-cap 4352.75 \
-#     --lockup-allowance 21981 [--safe 0x...] [options]
-#   scripts/payer-safe-batch.sh topup --safe 0x... --deposit 4500 \
-#     --rate-increase 0 --lockup-increase 1800 [options]
+#   scripts/payer-safe-batch.sh setup --deposit 17412 --monthly-cap 4353 \
+#     --lockup-allowance 4354 [--safe 0x...] [options]
+#   scripts/payer-safe-batch.sh topup --safe 0x... --deposit 1100 \
+#     --rate-increase 0 --lockup-increase 0 [options]
 #
 # Amounts are in axlUSDC, with up to 6 decimals. --monthly-cap and
 # --rate-increase are axlUSDC per 30 days; the batch carries them as units per
@@ -22,7 +22,7 @@
 # setup, the first run, sets the operator approval with setOperatorApproval:
 #   --deposit           axlUSDC to deposit
 #   --monthly-cap       the most FWSS may charge per 30 days (rate allowance)
-#   --lockup-allowance  the most FWSS may lock up, plus every upload fee
+#   --lockup-allowance  the most FWSS may lock up or charge in one-off fees
 #   --safe              the payer Safe's address; without it the deposit holds
 #                       PASTE_THE_SAFE_ADDRESS_HERE and the chain is not read
 #

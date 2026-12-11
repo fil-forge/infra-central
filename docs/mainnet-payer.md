@@ -45,8 +45,9 @@ axlUSDC; the request message gives each one in axlUSDC too.
 
 The same steps apply to the setup and to every top-up.
 
-1. Fund the Safe with the deposit in axlUSDC. The signer who executes the batch pays the gas from their own wallet and
-   needs about 1 FIL there.
+1. Fund the Safe with the deposit in axlUSDC. The signer who executes the batch pays the gas from their own wallet.
+   The same calls cost about 0.00005 tFIL on Calibration, where gas costs about what it does on mainnet, and the Safe
+   adds its own overhead; 0.01 FIL in that wallet covers many batches.
 2. Save the JSON file attached to the request. If it contains `PASTE_THE_SAFE_ADDRESS_HERE`, open it in a text editor
    and replace that text with the Safe's address. Only the setup's first batch can carry it, when the Forge Eng Team
    does not know the address yet.
@@ -73,65 +74,55 @@ FWSS charges the payer in axlUSDC:
 |---|---|
 | Storage | 4.250607 per TiB per 30 days |
 | Data-set fee | 0.12 per data set per 30 days |
-| Creating a data set | 0.025, once |
-| Each upload batch (AddPieces call) | 0.008 |
-| Each piece | 0.003 |
-| Each piece removal request (SchedulePieceRemovals call) | 0.007 |
+| Creating a data set | 0.025, once, paid from the lifecycle reserve |
+| Terminating a data set | 0.006, once |
 | Lifecycle reserve | 0.5 per data set, locked while the data set lives and returned when it ends |
 
-Prod is set up with one storage node holding one data set. The upload charges depend on how many pieces a TiB is
-split into, which follows the size of the stored objects. Forge's 100 TiB load test of large objects produced pieces
-of 233 MiB on average, 4,495 pieces and 466 AddPieces calls per TiB: **17.21 axlUSDC per TiB uploaded**, four times
-the monthly storage price. Call it *F* below. This is the low end. Objects under 8 MiB produce pieces of 8 to 16 MiB,
-and *F* rises to between 249 and 498 axlUSDC per TiB.
+Adding pieces and scheduling piece removals cost nothing, so the charges follow the data stored, not the number or
+size of uploads. Prod is set up with one storage node holding one data set.
 
-FilecoinPay keeps 30 days of storage charges locked ahead at all times. FWSS collects the upload charges when the
-storage node starts its daily proof. If the balance or the lockup allowance can no longer cover a charge, that call
-fails: the node stops proving its data, and FWSS deletes a data set that goes 30 days without a proof. The Forge Eng
-Team watches both and sends a top-up well before either runs out.
+FilecoinPay keeps 30 days of storage charges locked ahead at all times. If the balance or the caps below can no longer
+cover a charge, the storage node's daily proof fails, and FWSS deletes a data set that goes 30 days without a proof.
+The Forge Eng Team watches both and sends a top-up well before either runs out.
 
 ## Choosing the amounts (Forge Eng Team)
 
 The setup sets three numbers. The deposit is money; the two caps limit what FWSS may charge and move no funds.
 
-- **Deposit.** It must cover the storage charges for the period, one more 30 days of storage held locked, the reserve
-  and the upload charges:
+- **Deposit.** It must cover the storage charges for the period, one more 30 days of storage held locked, and the
+  data set's one-off amounts (the 0.5 reserve and the 0.006 termination fee; the 0.025 creation fee comes out of the
+  reserve):
 
   ```text
-  deposit ≥ (4.250607 × TiB stored + 0.12) × months + (4.250607 × TiB stored + 0.12) + 0.525 + F × TiB uploaded
+  deposit ≥ (4.250607 × TiB stored + 0.12) × (months + 1) + 0.531
   ```
 
 - **Monthly cap (rate allowance).** The most FWSS may charge per 30 days in storage and data-set fees. Uploads stop
   once storage would exceed it.
-- **Lockup allowance.** It must cover 30 days at the monthly cap, the reserve and creation fee, and every upload charge
-  for as long as the approval stands, because FilecoinPay subtracts each upload charge from it for good. Removal
-  requests draw on it too.
+- **Lockup allowance.** It must cover 30 days at the monthly cap and the data set's one-off amounts:
 
   ```text
-  lockup allowance ≥ monthly cap + 0.525 + F × TiB uploaded
+  lockup allowance ≥ monthly cap + 0.531
   ```
 
 Add a margin above each minimum, because running out stops the node's proofs.
 
-**Worked example: 90 days, with all data uploaded in the period and *F* = 17.21.** The values are minimums, rounded
-up to whole axlUSDC, before the margin.
+**Worked example: 90 days.** The values are minimums, rounded up to whole axlUSDC, before the margin.
 
 | Number | Calculation | 1 PiB (1,024 TiB) | 10 PiB | 100 PiB |
 |---|---|---|---|---|
 | Storage per 30 days | 4.250607 × TiB + 0.12 | 4,352.74 | 43,526.34 | 435,262.28 |
-| Upload charges | *F* × TiB | 17,626.83 | 176,268.29 | 1,762,682.88 |
-| Deposit | storage per 30 days × 4 + 0.525 + upload charges | 35,039 | 350,375 | 3,503,733 |
+| Deposit | storage per 30 days × 4 + 0.531 | 17,412 | 174,106 | 1,741,050 |
 | Monthly cap | storage per 30 days | 4,353 | 43,527 | 435,263 |
-| Lockup allowance | storage per 30 days + 0.525 + upload charges | 21,981 | 219,796 | 2,197,946 |
+| Lockup allowance | monthly cap + 0.531 | 4,354 | 43,527 | 435,263 |
 
 A top-up covers the next week or month:
 
-- **Deposit:** the storage charges for the period (a week is 7/30 of the monthly figure) and the upload charges
-  expected in it.
+- **Deposit:** the storage charges for the period, at the size storage will reach by its end. A week is 7/30 of the
+  monthly figure.
 - **Rate increase:** 4.250607 axlUSDC per 30 days for each TiB that storage will grow past the current monthly cap;
   0 when it will not.
-- **Lockup increase:** the rate increase, for the 30 days FilecoinPay keeps locked, plus the upload charges expected in
-  the period.
+- **Lockup increase:** the same amount as the rate increase, for the 30 days FilecoinPay keeps locked.
 
 ## Preparing a batch (Forge Eng Team)
 
@@ -156,7 +147,7 @@ owner is expected to sign. The script prints a summary of every value for the re
 The setup, before the Safe's address is known:
 
 ```bash
-scripts/payer-safe-batch.sh setup --deposit 42050 --monthly-cap 5225 --lockup-allowance 26380 \
+scripts/payer-safe-batch.sh setup --deposit 20900 --monthly-cap 5225 --lockup-allowance 5226 \
   --from 2027-01-04 -o forge-prod-setup.json
 ```
 
@@ -168,14 +159,14 @@ leave it out.
 ```bash
 printf "The payer's Safe address: "
 read -r SAFE
-scripts/payer-safe-batch.sh setup --safe "$SAFE" --deposit 42050 --monthly-cap 5225 --lockup-allowance 26380 \
+scripts/payer-safe-batch.sh setup --safe "$SAFE" --deposit 20900 --monthly-cap 5225 --lockup-allowance 5226 \
   --from 2027-01-04 -o forge-prod-setup.json
 ```
 
 A top-up always needs the Safe's address:
 
 ```bash
-scripts/payer-safe-batch.sh topup --safe "$SAFE" --deposit 1100 --rate-increase 0 --lockup-increase 420 \
+scripts/payer-safe-batch.sh topup --safe "$SAFE" --deposit 1100 --rate-increase 0 --lockup-increase 0 \
   --from 2027-02-01 -o forge-prod-topup.json
 ```
 
