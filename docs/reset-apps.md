@@ -146,16 +146,21 @@ own wallet.
 
 ### 5. Onboard every Piri, then start the apps
 
-Paste the request's block for central into a shell in this repository. Before
-typing `onboard` at each prompt, check that every Ingot DID the output shows is
-the one the request names, and stop if one is not. The block writes each Piri's
-proof to `piri-<n>-proof.txt` and runs `make onboard-appliance` once per Piri;
-sprue is empty, so each Piri needs its proof. Send the `ingot-proof.txt` it
-writes back to the node operator.
+The node operator sends central the indented block from the request's step 1,
+and the Ingot DID it names.
+
+**At central**, paste the block into a shell in this repository. It writes each
+Piri's proof to `piri-<n>-proof.txt` and runs `make onboard-appliance` once per
+Piri; sprue is empty, so each Piri needs its proof. Before typing `onboard` at
+each prompt, check that every Ingot DID the output shows is the one the node
+operator sent. If one is not, answer anything but `onboard`, which stops the run
+and every run after it, and tell the node operator: their `node.env` names the
+wrong one ([Changing an appliance's Ingot DID](appliance-onboarding.md#changing-an-appliances-ingot-did)).
+Send the `ingot-proof.txt` the block writes back to the node operator.
 [appliance-onboarding.md](appliance-onboarding.md#registering-the-node) covers
 refusals and the proof.
 
-On the appliance host, store that delegation as the request's step 3 says,
+**On the appliance host**, store that delegation as the request's step 3 says,
 although the node already holds one. Central usually returns the same
 delegation, and storing it again changes nothing, but it issues a new one when
 hilt's key was rotated or Ingot invokes a command the stored one lacks, and
@@ -183,7 +188,9 @@ because the registrar refuses its `piri init` with a 403, and
 `provision-apps.sh` stops with `deploy-apps.sh failed`, after a health wait of
 up to seven minutes for each Piri. The Piri keeps its mark, so onboard it and
 run the two commands again. `provision-apps.sh` skips the secrets OpenBao
-already holds and is safe to rerun.
+already holds and is safe to rerun. It ends by listing the timers to enable;
+the reset turned off only `filone-reconcile.timer`, so the others are still on
+and need nothing.
 
 Each Piri registers, or finds its registration, and creates its proof set as it
 starts. One that fails to create its proof set with
