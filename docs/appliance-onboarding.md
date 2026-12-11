@@ -407,9 +407,12 @@ deregistration. [FIL-1130](https://linear.app/filecoin-foundation/issue/FIL-1130
 tracks replacing it with a proper registry of Piri nodes by region.
 
 The script reads all three services first and prints what it found before writing anything. A second
-run is safe: it performs only what is missing and returns the delegation issued the first time,
+run is safe: it performs only what is missing and returns the delegation stored the first time,
 byte for byte, because a delegation carries a random nonce and re-issuing one would produce
-something central no longer recognises.
+something central no longer recognises. It issues a new one only when hilt's identity was rotated
+or the stored one lacks a command Ingot now invokes
+([Granting Ingot a new hilt command](#granting-ingot-a-new-hilt-command)), and only the provision
+Lambda's log says so, so the node stores whatever a run returns.
 
 The sprue weights are the exception. They are written on every confirmed run, from the request or
 from the 100/100 default, so a rerun of a provider whose weights were tuned afterwards has to carry

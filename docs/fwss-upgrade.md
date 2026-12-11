@@ -304,7 +304,7 @@ the Transaction Builder as [Owner sends](#owner-sends) describes:
 - **The session key:** the signing service signs each data set request as the payer, and a Safe cannot sign them
   itself, so the Safe grants `signing-service/signing-key` a session key in the new FWSS's `sessionKeyRegistry()`.
   [signing-key-rotation.md](signing-key-rotation.md) gives the grant and the check that it is in force. The grant
-  must be in force before step 5, when `piri init` creates the proof sets.
+  must be in force before step 6, when `piri init` creates the proof sets.
 
 **A payer whose key is `signing-service/signing-key`** approves from infra-central, which signs with that key in AWS:
 
@@ -353,25 +353,26 @@ registers its provider, and the reset keeps the registration, so each provider i
 ServiceProviderRegistry first and registers again under a new provider id. infra-nodes' RUNBOOK covers it under
 "Change the payee of a node's Piris". Each owner wallet needs at least 6 tFIL for it, since registering again costs 5.
 
-Then, on the appliance host, bring the checkout to that commit and follow [reset-apps.md](reset-apps.md) step 3:
+Then, on the appliance host, bring the checkout to that commit and follow [reset-apps.md](reset-apps.md) steps 3 and 4:
 
 ```bash
 . /etc/fil-one/node.conf
 git -C "$FILONE_CHECKOUT" fetch origin && git -C "$FILONE_CHECKOUT" reset --hard origin/main
 ```
 
-`provision-apps.sh` starts each Piri against the new FWSS and lets its `piri init` create the proof set there. A
-reconcile pass cannot: every other start runs init with `--require-existing-proof-set`, so on the reset node's empty
-data directories each Piri would refuse to start. Reconcile stays off from step 4 until step 3 of reset-apps.md turns
-it back on, so nothing starts Piri on the old FWSS in between. Keep the window short all the same.
+The `provision-apps.sh` that reset-apps.md runs in its step 5 starts each Piri against the new FWSS and lets its
+`piri init` create the proof set there. A reconcile pass cannot: every other start runs init with
+`--require-existing-proof-set`, so on the reset node's empty data directories each Piri would refuse to start.
+Reconcile stays off from step 4 until step 5 of reset-apps.md turns it back on, so nothing starts Piri on the old FWSS
+in between. Keep the window short all the same.
 
 ### 6. Onboard and verify
 
-Continue from step 5 of [reset-apps.md](reset-apps.md): onboard each Piri with the command
-`scripts/host/onboarding-request.sh` prints, reset FilOne's tenants for the region with
-`bin/reset-region-provisioning.ts`, and run `make smoke STAGE=<stage>`. Each Piri keeps its keys and wallet. Its
-provider registration is reused unless step 5 removed it for a new payee. Check that each new proof set has the new FWSS as its
-listener, then that it gains pieces and records a proof, as in path A step 7.
+Continue from step 5 of [reset-apps.md](reset-apps.md): onboard each Piri with the block
+`scripts/host/onboarding-request.sh` prints, store the Ingot delegation central sends back, start the apps with
+`provision-apps.sh` and turn reconcile back on, reset FilOne's tenants for the region with
+`bin/reset-region-provisioning.ts`, and run `make smoke STAGE=<stage>`. Each Piri keeps its keys and wallet. Its provider registration is reused unless step 5 removed it for a new payee. Check that each
+new proof set has the new FWSS as its listener, then that it gains pieces and records a proof, as in path A step 7.
 
 ## Storage terms
 

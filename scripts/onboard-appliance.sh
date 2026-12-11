@@ -207,5 +207,6 @@ else
 fi
 
 echo "Give it to the appliance as the proof its Ingot presents to hilt. It is not"
-echo "a secret: a delegation is useless without the audience's own key. It is also"
-echo "issued once and stored, so re-running this returns the same bytes."
+echo "a secret: a delegation is useless without the audience's own key. A rerun"
+echo "returns the stored one unless hilt's key was rotated or Ingot invokes a"
+echo "command it lacks, when it issues a new one, so store whatever comes back."
