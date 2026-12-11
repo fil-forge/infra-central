@@ -118,7 +118,15 @@ up yet. The snapshot rule further keeps to the
 stages in `appliance_backup_stages`, the alert stages whose platform root sets
 `appliance_backups`. `scripts/check-appliance-regions.sh` and
 `scripts/check-backup-stages.sh` fail `make check` when either list disagrees
-with the platform roots.
+with the platform roots. The three Postgres archive rules keep to
+`appliance_postgres_archive_appliances`, the appliances whose infra-nodes
+`platform/versions.env` turns WAL archiving on, and "Appliance Postgres base
+backup is stale" reads absence over that list. An appliance joins it once its
+first base backup has reported, since the base backup rule fires for a listed
+appliance without one, and leaves it before archiving is turned off. While the
+list is empty their group, Forge Regions Postgres archive, is left out, and a
+validation refuses an appliance that is not in `live_appliances` or not in a
+backup stage.
 
 "Service has no healthy hosts" reads absence too, without a list. A Central
 service with no tasks has no registered targets, and CloudWatch then stops
@@ -178,6 +186,9 @@ which "Provision Lambda errors" reports.
 | Ingot catalog shipping has stalled                   | Forge Regions            | Ingot's metrics               | FIL-1596 |
 | Ingot is not reporting usage                         | Forge Regions            | Ingot's metrics               |          |
 | Appliance OpenBao snapshot is stale                  | Forge Regions            | snapshot stamp                | FIL-1745 |
+| Appliance Postgres base backup is stale              | Forge Regions Postgres archive | base backup stamp       | FIL-1599 |
+| Appliance Postgres WAL archive is failing            | Forge Regions Postgres archive | archiver stamp          | FIL-1599 |
+| Appliance Postgres WAL archive is switched off       | Forge Regions Postgres archive | off-switch stamp        | FIL-1599 |
 | Appliance container is not running                   | Forge Regions containers | cAdvisor, staging             | FIL-1163 |
 | OpenBao cannot unseal                                | Forge Regions outages    | OpenBao's logs, Loki          | FIL-1164 |
 | Appliance site is failing most requests              | Forge Regions outages    | Caddy                         | FIL-1164 |
@@ -219,9 +230,20 @@ The pull request that deploys the fix removes its `is_paused = true` in
 backup bucket is over 26 hours old. It reads `openbao_snapshot_last_success_timestamp`, which
 infra-nodes' snapshot job stamps after each upload. Every live appliance in a backup stage owes a
 snapshot, so the rule also fires for one that reconciles but reports no stamp at all, and alerts on
-no data when none of them reports anything. The Postgres backups get a freshness rule with the job
-that uploads them,
-[FIL-1599](https://linear.app/filecoin-foundation/issue/FIL-1599). Whether the backup bucket and a region's writer are set up correctly is
+no data when none of them reports anything.
+
+"Appliance Postgres base backup is stale" has the same shape, on
+`postgres_basebackup_last_success_timestamp`, which infra-nodes' `backup-postgres.sh` stamps after
+each daily base backup, and also fires for a listed appliance that reports no stamp at all.
+"Appliance Postgres WAL archive is failing" fires when a WAL segment has waited over 15 minutes to
+be archived, and still has ten minutes later, so about 25 to 30 minutes after it became ready. It
+reads `postgres_wal_archive_oldest_pending_timestamp`, which each reconcile pass writes;
+infra-nodes' `docs/observability.md` says why it reads that and not the failure count.
+"Appliance Postgres WAL archive is switched off" fires as soon as the node's off switch has been
+set for over 15 minutes, so 15 to 20 minutes after it was set, from
+`postgres_wal_archive_discarding_since_timestamp`. While it is set, Postgres
+reports every segment archived and uploads none, so the other two rules stay quiet and the archive
+has a gap. All three are [FIL-1599](https://linear.app/filecoin-foundation/issue/FIL-1599)'s. Whether the backup bucket and a region's writer are set up correctly is
 checked by `scripts/check-appliance-backup-access.sh <stage> <region>`, described in
 [appliance-onboarding.md](appliance-onboarding.md#what-the-node-does-with-the-backup-key).
 
@@ -282,9 +304,10 @@ rest) export their own telemetry, which fil-forge/infra-nodes ships; their alert
 live here.
 
 - **Alerts** go in the rule group whose evaluation interval and no-data handling fit; the
-  appliance has three. The groups are in `terraform/envs/grafana/`: most in `alerts.tf`, the
-  capacity, database and FWSS proxy groups in `alerts_capacity.tf`, `alerts_database.tf` and
-  `alerts_fwss.tf`. Each rule needs:
+  appliance has four, one of them, Forge Regions Postgres archive, only for the WAL archive's rules
+  and only while an appliance archives. The groups are in `terraform/envs/grafana/`: most in
+  `alerts.tf`, the capacity, database and FWSS proxy groups in `alerts_capacity.tf`,
+  `alerts_database.tf` and `alerts_fwss.tf`. Each rule needs:
   - `team_name = "forge"` and a `component` (`central`, `appliance` or `usage`);
   - a `severity` chosen by the severity definitions above;
   - `stage` when it watches a stage. A Central rule gets it from its query's labels, from a label

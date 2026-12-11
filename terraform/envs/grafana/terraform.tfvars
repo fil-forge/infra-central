@@ -60,6 +60,15 @@ live_appliances = ["staging-eu-central-3", "prod-us-east-2"]
 # that takes backups or page for one that takes none.
 appliance_backup_stages = ["staging", "prod"]
 
+# The live appliances whose Postgres archives its WAL: those whose infra-nodes
+# platform/versions.env sets POSTGRES_ARCHIVE_MODE=on. None does yet, so the
+# Postgres archive rule group is left out. Add an appliance once its archiving
+# is on and its first base backup has reported
+# (postgres_basebackup_last_success_timestamp), since the base backup rule fires
+# for a listed appliance without one. prod-us-east-2 is the first; infra-nodes'
+# docs/decisions/2026-12-postgres-wal-archive.md says what comes before.
+appliance_postgres_archive_appliances = []
+
 # The contact point for the IRM integration Forge shares with FilOne, which
 # routing.tf's tree delivers every alert to. Alerting -> Contact points; it was
 # made in the UI, and its uid (RmlsT25l, in its edit page's address) is only its
