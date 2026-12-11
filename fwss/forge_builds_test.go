@@ -331,9 +331,10 @@ func TestForgeBuildsAgreeWithPinAndLedger(t *testing.T) {
 // proposeForgeBuild gives the proxy at address on chain in ledger a proposed
 // state on build b, moving the record's modules, as josuke deploy records it.
 // It reports false, with the ledger unchanged, when the proxy already runs the
-// build: it has accepted it, and there is nothing left to propose. A proxy on
-// neither the build nor its base is an error.
-func proposeForgeBuild(ledger []ledgerProxy, b forgeBuild, chain, address string) (bool, error) {
+// build: it has accepted it, and there is nothing left to propose. A proxy
+// starts from the build's base or from another build in builds, as it does when
+// a new record replaces a deployed one; any other commit is an error.
+func proposeForgeBuild(ledger []ledgerProxy, builds []forgeBuild, b forgeBuild, chain, address string) (bool, error) {
 	for _, p := range ledger {
 		d, ok := p.Deployments[chain]
 		if !ok || !strings.EqualFold(p.Address, address) {
@@ -344,8 +345,10 @@ func proposeForgeBuild(ledger []ledgerProxy, b forgeBuild, chain, address string
 			return false, fmt.Errorf("%s on chain %s has no current state", address, chain)
 		case d.Current.GitCommit == b.Forge.Commit:
 			return false, nil
-		case d.Current.GitCommit != b.Base.Commit:
-			return false, fmt.Errorf("%s on chain %s runs %s, which is neither %s nor its base %s",
+		case d.Current.GitCommit != b.Base.Commit && !slices.ContainsFunc(builds, func(o forgeBuild) bool {
+			return o.Forge.Commit == d.Current.GitCommit
+		}):
+			return false, fmt.Errorf("%s on chain %s runs %s, which is neither %s, its base %s nor another recorded build",
 				address, chain, d.Current.GitCommit, b.ID, b.Base.Commit)
 		}
 		proposed := &ledgerState{GitCommit: b.Forge.Commit, Facets: maps.Clone(d.Current.Facets)}
@@ -379,7 +382,7 @@ func checkForgeBuildProposals(pin map[string]string, builds []forgeBuild, b forg
 		}
 		chain := strconv.FormatUint(in.Chain, 10)
 		ledger := load()
-		if _, err := proposeForgeBuild(ledger, b, chain, in.Proxy); err != nil {
+		if _, err := proposeForgeBuild(ledger, builds, b, chain, in.Proxy); err != nil {
 			errs = append(errs, err)
 			continue
 		}
@@ -392,7 +395,7 @@ func checkForgeBuildProposals(pin map[string]string, builds []forgeBuild, b forg
 				continue
 			}
 			ledger := load()
-			if _, err := proposeForgeBuild(ledger, b, chain, p.Address); err != nil {
+			if _, err := proposeForgeBuild(ledger, builds, b, chain, p.Address); err != nil {
 				errs = append(errs, err)
 				continue
 			}
@@ -472,7 +475,7 @@ func TestForgeBuildProposalThroughRollout(t *testing.T) {
 	accept := func(t *testing.T, ledger []ledgerProxy, in instance) {
 		t.Helper()
 		chain := strconv.FormatUint(in.Chain, 10)
-		if ok, err := proposeForgeBuild(ledger, b, chain, in.Proxy); err != nil || !ok {
+		if ok, err := proposeForgeBuild(ledger, builds, b, chain, in.Proxy); err != nil || !ok {
 			t.Fatalf("%s on chain %s cannot propose %s: %v", in.Proxy, chain, b.ID, err)
 		}
 		for _, p := range ledger {
@@ -522,6 +525,31 @@ func TestForgeBuildProposalThroughRollout(t *testing.T) {
 				t.Errorf("want an error containing %q, got %v", c.wantErr, errs)
 			}
 		})
+	}
+}
+
+// Step 5 passes when the listed proxies run an earlier recorded build, as they
+// do when a new record replaces a deployed one.
+func TestForgeBuildProposalFromPreviousBuild(t *testing.T) {
+	pin, builds, b := selectedForgeBuild(t)
+	prev := b
+	prev.ID, prev.Forge.Ref, prev.Forge.Commit = b.ID+"-prev", "refs/tags/"+b.ID+"-prev", "6666666666666666666666666666666666666666"
+	builds = append(slices.Clone(builds), prev)
+	load := func() []ledgerProxy {
+		var ledger []ledgerProxy
+		readJSON(t, "josuke.json", &ledger)
+		for _, p := range ledger {
+			for chain, d := range p.Deployments {
+				n, _ := strconv.ParseUint(chain, 10, 64)
+				if d.Current != nil && b.covers(n, p.Address) {
+					d.Current.GitCommit = prev.Forge.Commit
+				}
+			}
+		}
+		return ledger
+	}
+	for _, err := range checkForgeBuildProposals(pin, builds, b, load) {
+		t.Error(err)
 	}
 }
 
