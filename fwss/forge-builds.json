@@ -10,7 +10,7 @@
         },
         "forge": {
             "repo": "https://github.com/fil-forge/filecoin-services.git",
-            "ref": "refs/heads/forge/zero-fees-v1.7.0",
+            "ref": "refs/tags/zero-piece-fees-v1.7.0",
             "commit": "38f609dc4e36ce4623ea46e3e99f7d663ff0c5db",
             "review": "https://github.com/fil-forge/filecoin-services/pull/12"
         },
