@@ -20,8 +20,8 @@
 #     from its base, and it changes no build input beyond the record's
 #     sources; everything outside service_contracts/test/, docs/, .github/ and
 #     Markdown files outside service_contracts/src/ is a build input
-#   - the lines a Forge build adds to its sources import only .sol files
-#     outside any test/ directory
+#   - each listed source imports the same paths at the build as at its base;
+#     a new one imports only .sol files outside test/, docs/ and .github/
 #   - every commit the ledger records is in the clone, since josuke rebuilds
 #     each one in a worktree of the repository it runs in, and is in upstream's
 #     history or is a recorded Forge build. Upstream's history is what this run
@@ -135,6 +135,43 @@ tagged="$(git -C "$DIR" rev-parse --verify --quiet "refs/fwss-upstream/tags/$FWS
 # rebuilds every commit the ledger records. The ref is fetched without tags, so
 # the fork's copies of upstream tags stay out of the clone.
 bad=0
+
+# solidity_imports: the path of every import statement in the Solidity source
+# on stdin, one per line, sorted and unique. It reads tokens, not lines, so
+# layout does not matter: comments are skipped, string literals are read
+# whole, and the path is the first string literal between the import keyword
+# and its semicolon, which covers import "f";, import "f" as X;,
+# import * as X from "f"; and import {X} from "f";. Escapes stay as written.
+solidity_imports() {
+  awk '
+    function word() { if (w == "import") { imp = 1; path = "" } w = "" }
+    {
+      line = $0; n = length(line)
+      for (i = 1; i <= n; i++) {
+        c = substr(line, i, 1); d = substr(line, i + 1, 1)
+        if (st == 1) { if (c == "*" && d == "/") { st = 0; i++ } continue }
+        if (st == 2) {
+          if (c == "\\") { lit = lit c d; i++ }
+          else if (c == q) { st = 0; if (imp && path == "") path = lit }
+          else lit = lit c
+          continue
+        }
+        if (c ~ /[A-Za-z0-9_$]/) { w = w c; continue }
+        word()
+        if (c == "/" && d == "/") break
+        if (c == "/" && d == "*") { st = 1; i++ }
+        else if (c == "\"" || c == "\047") { st = 2; q = c; lit = "" }
+        else if (c == ";" && imp) { if (path != "") print path; imp = 0 }
+      }
+      if (st == 0) word()
+    }' | LC_ALL=C sort -u
+}
+
+# file_imports <commit> <path>: the imports of path at commit, or nothing
+# when commit has no such file.
+file_imports() {
+  git -C "$DIR" show "$1:$2" 2>/dev/null | solidity_imports
+}
 while IFS=$'\t' read -r id repo ref commit base base_tag; do
   echo "Fetching Forge build $id from $repo $ref" >&2
   git -C "$DIR" fetch --quiet --no-tags "$repo" "+$ref:refs/forge-builds/$id/ref" >&2 || {
@@ -178,18 +215,32 @@ while IFS=$'\t' read -r id repo ref commit base base_tag; do
     echo "$unlisted" >&2
     bad=1
   }
-  # The excluded files must not reach the build through an import the build adds:
-  # import "f";, import {X} from "f";, import * as X from "f"; and indented forms.
-  # The first expression drops the diff's +++ file headers.
-  imports="$(git -C "$DIR" diff --no-renames -U0 "$base" "$commit" -- "${sources[@]}" \
-    | sed -nE -e '/^\+\+\+ /d' \
-      -e "s/^\+(.*[^[:alnum:]_])?(import|from)[[:space:]]*[\"']([^\"']+)[\"'].*/\3/p" \
-    | awk '/(^|\/)test\// || !/\.sol$/' || true)"
-  [ -z "$imports" ] || {
-    echo "ERROR: Forge build $id adds imports of files that are not build inputs:" >&2
-    echo "$imports" >&2
-    bad=1
-  }
+  # The excluded files must not reach the build through an import. A listed
+  # source the base has may change its body but must import exactly what it
+  # imports at the base. One the build adds has no base to match, so each of
+  # its imports must be a .sol path with no escape and no test, docs or
+  # .github directory in it, which any relative path into those trees has.
+  for source in "${sources[@]}"; do
+    if git -C "$DIR" cat-file -e "$base:$source" 2>/dev/null; then
+      changed="$(LC_ALL=C comm -3 <(file_imports "$base" "$source") <(file_imports "$commit" "$source") \
+        | awk -F '\t' '{ print ($1 != "" ? "- " $1 : "+ " $2) }')"
+      [ -z "$changed" ] || {
+        echo "ERROR: Forge build $id changes what $source imports (- base only, + build only):" >&2
+        echo "$changed" >&2
+        bad=1
+      }
+    else
+      unsafe="$(file_imports "$commit" "$source" | awk -F / '
+        { ok = /\.sol$/ && index($0, "\\") == 0
+          for (i = 1; i <= NF; i++) if ($i == "test" || $i == "docs" || $i == ".github") ok = 0
+          if (!ok) print }' || true)"
+      [ -z "$unsafe" ] || {
+        echo "ERROR: Forge build $id adds $source, which imports files that are not build inputs:" >&2
+        echo "$unsafe" >&2
+        bad=1
+      }
+    fi
+  done
 done < <(jq -r --slurpfile ledger "$LEDGER" --arg sel "$FWSS_FORGE_BUILD" '
   ([$ledger[0] | .. | .gitCommit? // empty] | unique) as $named
   | .[] | select(.id == $sel or (.forge.commit | IN($named[])))

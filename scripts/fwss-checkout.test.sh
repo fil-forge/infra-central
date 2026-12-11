@@ -15,7 +15,7 @@ failures=0
 gitq() { git -c user.name=test -c user.email=test@example.com -c init.defaultBranch=main -c commit.gpgsign=false -c tag.gpgsign=false "$@" >/dev/null; }
 
 # The stand-in upstream: a release commit tagged v9.9.9 whose Makefile pins josuke
-# at r1 and which holds a module, and a later commit on main. The script reaches it by file:// URL, since git
+# at r1 and which holds a module and a library that imports it, and a later commit on main. The script reaches it by file:// URL, since git
 # ignores --depth on a plain path and a shallow clone would then go unnoticed.
 upstream="$WORK/upstream"
 mkdir -p "$upstream/service_contracts"
@@ -23,6 +23,8 @@ gitq init --quiet "$upstream"
 printf 'JOSUKE_REVISION := %s\n' r1 >"$upstream/service_contracts/Makefile"
 mkdir -p "$upstream/service_contracts/src/modules"
 echo 'contract X {}' >"$upstream/service_contracts/src/modules/X.sol"
+mkdir -p "$upstream/service_contracts/src/lib"
+printf 'import {X} from "../modules/X.sol";\nuint256 constant I = 1;\n' >"$upstream/service_contracts/src/lib/Imports.sol"
 gitq -C "$upstream" add -A
 gitq -C "$upstream" commit --quiet -m release
 gitq -C "$upstream" tag v9.9.9
@@ -38,7 +40,10 @@ later="$(git -C "$upstream" rev-parse HEAD)"
 # Branch renamed moves the module onto the listed source. Branches mdimport and
 # testimport make the listed source import a Markdown file under src/ and a test
 # file, and branch plainimport imports test files with a plain import and an
-# indented import *.
+# indented import *. Those import from a source the build adds. Branch multiimport
+# makes Imports.sol, which the release has, also import a test file through an
+# import split across lines, and branch bodyonly changes its body alone, with
+# comments and a string that mention a test file.
 fork="$WORK/fork"
 gitq clone --quiet "file://$upstream" "$fork"
 gitq -C "$fork" checkout --quiet -b zero "$release"
@@ -91,16 +96,29 @@ printf 'import "../../test/Plain.sol";\n    import * as Star from "../../test/St
 gitq -C "$fork" add -A
 gitq -C "$fork" commit --quiet -m plainimport
 fork_plainimport="$(git -C "$fork" rev-parse HEAD)"
+gitq -C "$fork" checkout --quiet -b multiimport "$release"
+printf 'import {X} from "../modules/X.sol";\nimport {T} from\n  "../../test/Helper.sol";\nuint256 constant I = T;\n' \
+  >"$fork/service_contracts/src/lib/Imports.sol"
+gitq -C "$fork" commit --quiet -am multiimport
+fork_multiimport="$(git -C "$fork" rev-parse HEAD)"
+gitq -C "$fork" checkout --quiet -b bodyonly "$release"
+printf '%s\n' '// import "../../test/Helper.sol";' 'import {X}' '  from "../modules/X.sol"; /* import "./Notes.md"; */' \
+  'string constant S = "import \"../../test/Helper.sol\";";' 'uint256 constant I = 2;' \
+  >"$fork/service_contracts/src/lib/Imports.sol"
+gitq -C "$fork" commit --quiet -am bodyonly
+fork_bodyonly="$(git -C "$fork" rev-parse HEAD)"
 gitq -C "$fork" tag forge-zero "$fork_good"
 
-# record <id> <status> <ref> <commit> [reviewBy] [base commit]: one record of
-# forge-builds.json, built on v9.9.9 and changing PriceListUSDFC.sol.
+# record <id> <status> <ref> <commit> [reviewBy] [base commit] [source]: one
+# record of forge-builds.json, built on v9.9.9 and changing PriceListUSDFC.sol
+# or the given source.
 record() {
   jq -n --arg id "$1" --arg status "$2" --arg ref "$3" --arg commit "$4" \
-    --arg review "${5:-2099-12-31}" --arg base "${6:-$release}" --arg repo "file://$fork" '
+    --arg review "${5:-2099-12-31}" --arg base "${6:-$release}" --arg repo "file://$fork" \
+    --arg source "${7:-service_contracts/src/lib/PriceListUSDFC.sol}" '
     {id: $id, status: $status, base: {tag: "v9.9.9", commit: $base},
      forge: {repo: $repo, ref: $ref, commit: $commit},
-     sources: ["service_contracts/src/lib/PriceListUSDFC.sol"], reviewBy: $review}
+     sources: [$source], reviewBy: $review}
     + if $status == "retired" then {retiredOn: "2026-01-01"} else {} end'
 }
 
@@ -326,6 +344,18 @@ status=0
 out="$("$tree/scripts/fwss-checkout.sh" "$WORK/clone-plainimport" 2>&1)" || status=$?
 expect "a build with a plain import of a test file fails" 1 "$status" "$out" "../../test/Plain.sol"
 expect "a build with an indented import * of a test file fails" 1 "$status" "$out" "../../test/Star.sol"
+
+tree="$(new_tree "$release" r1 "$release" fb \
+  "$(record fb active refs/heads/multiimport "$fork_multiimport" "" "" service_contracts/src/lib/Imports.sol)")"
+status=0
+out="$("$tree/scripts/fwss-checkout.sh" "$WORK/clone-multiimport" 2>&1)" || status=$?
+expect "a build that adds an import split across lines fails" 1 "$status" "$out" "+ ../../test/Helper.sol"
+
+tree="$(new_tree "$release" r1 "$release" fb \
+  "$(record fb active refs/heads/bodyonly "$fork_bodyonly" "" "" service_contracts/src/lib/Imports.sol)")"
+status=0
+out="$("$tree/scripts/fwss-checkout.sh" "$WORK/clone-bodyonly" 2>/dev/null)" || status=$?
+expect "a build that changes only a listed file's body passes" 0 "$status" "$out" "cd $WORK/clone-bodyonly/service_contracts"
 
 # A build the ledger names must be on a release upstream tags as the record says.
 tree="$(new_tree "$release" r1 "$release $fork_good" "" "$(record fb retired refs/heads/zero "$fork_good" "" "$later")")"
