@@ -333,8 +333,12 @@ func TestForgeBuildsAgreeWithPinAndLedger(t *testing.T) {
 // It reports false, with the ledger unchanged, when the proxy already runs the
 // build: it has accepted it, and there is nothing left to propose. A proxy
 // starts from the build's base or from another build in builds, as it does when
-// a new record replaces a deployed one; any other commit is an error.
+// a new record replaces a deployed one; any other commit is an error. A proxy
+// the record does not list starts from whatever it runs, an older release
+// included, since its proposal exists only to be refused.
 func proposeForgeBuild(ledger []ledgerProxy, builds []forgeBuild, b forgeBuild, chain, address string) (bool, error) {
+	n, _ := strconv.ParseUint(chain, 10, 64)
+	listed := b.covers(n, address)
 	for _, p := range ledger {
 		d, ok := p.Deployments[chain]
 		if !ok || !strings.EqualFold(p.Address, address) {
@@ -345,7 +349,7 @@ func proposeForgeBuild(ledger []ledgerProxy, builds []forgeBuild, b forgeBuild, 
 			return false, fmt.Errorf("%s on chain %s has no current state", address, chain)
 		case d.Current.GitCommit == b.Forge.Commit:
 			return false, nil
-		case d.Current.GitCommit != b.Base.Commit && !slices.ContainsFunc(builds, func(o forgeBuild) bool {
+		case listed && d.Current.GitCommit != b.Base.Commit && !slices.ContainsFunc(builds, func(o forgeBuild) bool {
 			return o.Forge.Commit == d.Current.GitCommit
 		}):
 			return false, fmt.Errorf("%s on chain %s runs %s, which is neither %s, its base %s nor another recorded build",
@@ -549,6 +553,35 @@ func TestForgeBuildProposalFromPreviousBuild(t *testing.T) {
 		return ledger
 	}
 	for _, err := range checkForgeBuildProposals(pin, builds, b, load) {
+		t.Error(err)
+	}
+}
+
+// Step 5 passes while a proxy the record does not list stays on an older
+// release, as the legacy proxy does once the build moves to a newer one.
+func TestForgeBuildProposalBesideProxyOnOlderRelease(t *testing.T) {
+	pin, builds, b := selectedForgeBuild(t)
+	unlisted := 0
+	load := func() []ledgerProxy {
+		var ledger []ledgerProxy
+		readJSON(t, "josuke.json", &ledger)
+		unlisted = 0
+		for _, p := range ledger {
+			for chain, d := range p.Deployments {
+				n, _ := strconv.ParseUint(chain, 10, 64)
+				if d.Current != nil && !b.covers(n, p.Address) {
+					d.Current.GitCommit = "7777777777777777777777777777777777777777"
+					unlisted++
+				}
+			}
+		}
+		return ledger
+	}
+	errs := checkForgeBuildProposals(pin, builds, b, load)
+	if unlisted == 0 {
+		t.Skipf("%s lists every proxy in the ledger", b.ID)
+	}
+	for _, err := range errs {
 		t.Error(err)
 	}
 }
