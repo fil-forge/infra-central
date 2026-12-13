@@ -69,13 +69,13 @@ live_machines = ["staging-eu-central-3/a", "staging-eu-central-3/b", "prod-us-ea
 appliance_backup_stages = ["staging", "prod"]
 
 # The live appliances whose Postgres archives its WAL: those whose infra-nodes
-# platform/versions.env sets POSTGRES_ARCHIVE_MODE=on. None does yet, so the
-# Postgres archive rule group is left out. Add an appliance once its archiving
-# is on and its first base backup has reported
+# platform/versions.env sets POSTGRES_ARCHIVE_MODE=on. Add an appliance once its
+# archiving is on and its first base backup has reported
 # (postgres_basebackup_last_success_timestamp), since the base backup rule fires
-# for a listed appliance without one. prod-us-east-2 is the first; infra-nodes'
-# docs/decisions/2026-12-postgres-wal-archive.md says what comes before.
-appliance_postgres_archive_appliances = []
+# for a listed appliance without one, and remove it before archiving is turned
+# off. prod-us-east-2 archives since 2026-12-13; infra-nodes'
+# docs/decisions/2026-12-postgres-wal-archive.md records why.
+appliance_postgres_archive_appliances = ["prod-us-east-2"]
 
 # The contact point for the IRM integration Forge shares with FilOne, which
 # routing.tf's tree delivers every alert to. Alerting -> Contact points; it was
