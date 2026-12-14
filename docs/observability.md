@@ -267,11 +267,9 @@ upgrade. "FWSS proxy announced or ran a migration" fires for each event's transa
 "FWSS proxy watch is not reporting" fires for each alerting stage whose watch has logged no state
 line in the last twenty minutes, including one whose function never ran. The watch logs neither
 line when it cannot read both the state and the events. Every rule is a warning: an
-announced migration can run one epoch later, so a page would rarely stop it, and only the owner can
-replace the plan. Each stage's watch reads the proxy its tfvars name: staging the Safe-owned
-calibration proxy, and prod the legacy calibration proxy until prod moves to the mainnet proxy. An
-upgrade alerts only on the stages whose tfvars name the upgraded proxy, and a proxy no stage names
-has no watch.
+announced migration can run one epoch later, so a page would rarely stop it, and only the owner key
+can replace the plan. Staging watches its calibration proxy and prod its mainnet proxy, so each alert
+names the one stage whose proxy changed.
 
 The function runs from the provision image, selected by its `FORGE_FUNCTION` environment variable,
 under a role that can write its own log group and nothing else. An image published before the
