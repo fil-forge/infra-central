@@ -19,9 +19,10 @@ owned by the Safe 0xF1520Cb7b4EF6deD9177cF9Fb4f939a2618F3B11. Each Safe has four
 `cast call <safe> 'getThreshold()(uint256)'` reads.
 [Owner sends](#owner-sends) describes how a call is sent.
 
-Prod still runs on the legacy calibration proxy 0x55325AB46CDAB0FbDef559c810cd6bc95cBFEfFd, owned by a keystore wallet,
-until it moves to the mainnet proxy ([prod-mainnet.md](prod-mainnet.md)). The legacy proxy then stays dormant on chain,
-and its entries leave `fwss/josuke.json` and `fwss/storage-terms.json`.
+Prod runs on Filecoin mainnet, on the proxy in the `chain` block of `terraform/envs/prod/platform/terraform.tfvars`,
+owned by Forge's mainnet Safe. The legacy calibration proxy 0x55325AB46CDAB0FbDef559c810cd6bc95cBFEfFd that prod ran
+before, owned by a keystore wallet, stays dormant on chain, and its entries leave `fwss/josuke.json` and
+`fwss/storage-terms.json`.
 
 Forge runs FWSS from FilOzone's filecoin-services releases, checked out at the tag `fwss/upstream.env` pins, and
 records its own proxies in `fwss/josuke.json`. For a limited time it can run a Forge build of a release instead,
@@ -605,9 +606,9 @@ cast call "$FWSS_PROXY_ADDRESS" 'getPriceList()((address,(uint256,uint256,uint25
 
 #### Data sets created before the upgrade
 
-These are every data set on the proxy at the migration. On calibration they are staging's. The mainnet proxy has
-none until prod moves to it, so it has some only if prod moves before the upgrade; each add and removal on those pays
-v1.7.0's piece fees until the migration runs.
+These are every data set on the proxy at the migration; each add and removal on them paid v1.7.0's piece fees until
+the migration ran. On calibration they are staging's. The mainnet proxy had none: it was upgraded on 2026-12-11
+(block 6623427), and prod's first data set came after it (block 6626520).
 
 - **Piece fees stop at the upgrade.** An add or a removal after the migration charges nothing. Fees already paid stay
   paid.

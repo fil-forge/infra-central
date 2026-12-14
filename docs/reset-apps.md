@@ -166,22 +166,11 @@ covers refusals and the proof.
 Each Piri registers on its next restart, within about a minute. One that then
 fails to create its proof set with `InsufficientLockupAllowance` has reached the
 payer's lockup allowance. Raise it, and the Piri gets through on a later
-restart. Staging's payer is a Safe: its signers raise the allowance with a Safe
-transaction, as infra-nodes' RUNBOOK describes under "Piri is not adding
-aggregates on chain". A payer whose key is `signing-service/signing-key`
-raises it from here:
-
-```bash
-make fund-payer STAGE=prod FUND_ARGS="--lockup-allowance 10"
-```
-
-The script prints what it would send and asks before signing. It skips the
-deposit when the payer's account already holds enough.
-
-It first checks that the payer's wallet holds the deposit amount, 3 USDFC unless
-`DEPOSIT` says otherwise, and stops if it does not, even when the deposit would
-be skipped. Top the wallet up from the faucet the error names, or pass a
-`DEPOSIT` the wallet can cover.
+restart. Neither stage's payer key is in infra-central, so the payer raises it
+with FilecoinPay's `setOperatorApproval`, as infra-nodes' RUNBOOK describes
+under "Piri is not adding aggregates on chain". Staging's payer is a Safe, whose
+signers send a Safe transaction. Prod's payer is a wallet of its own, so ask
+the payer wallet owner.
 
 ### 6. Reset FilOne's tenants for the region
 

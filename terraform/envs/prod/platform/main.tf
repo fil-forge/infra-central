@@ -153,18 +153,17 @@ module "platform" {
   # storage is this database.
   protect_stateful_resources = true
 
-  # The compatibility server's pandora database (FIL-1401), holding test data
-  # only for this cycle's migration test: a writer alone, Aurora's shortest
-  # backup retention, and no deletion protection or final snapshot, so dropping
-  # it leaves nothing behind. Setting this to null drops the cluster and keeps
-  # the VPN; docs/pandora-vpn.md has the steps.
-  #
-  # It holds the pack ledger for the import service.
+  # The compatibility server's pandora database (FIL-1401). It holds the pack
+  # ledger for the import service, which records IST-1's production capture,
+  # so it keeps 35 days of backups (a restore to any second in that window),
+  # deletion protection and a final snapshot. Turning protect off is a change
+  # of its own before the cluster can be dropped; docs/pandora-vpn.md has the
+  # steps.
   pandora_db = {
     engine_version        = "18.6"
     instance_count        = 1
-    backup_retention_days = 1
-    protect               = false
+    backup_retention_days = 35
+    protect               = true
   }
 
   # A db.r8g.large allows at most about 1,800 connections, and the stage needs
