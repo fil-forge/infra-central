@@ -113,13 +113,28 @@ The rules that read absence, "Appliance has stopped reporting" and "Appliance
 OpenBao snapshot is stale", watch only the live appliances listed in
 `live_appliances`: every `<stage>-<region>` in the alert stages'
 `appliances`. A retired appliance and a dead one both stop reporting,
-and the list is what tells them apart. A listed appliance with no data alerts
-until it reports or leaves the list, including a new region whose node is not
-up yet. The snapshot rule further keeps to the
+and the list is what tells them apart. "Appliance has stopped reporting" goes
+further and watches each machine in `live_machines`, as
+`<stage>-<region>/<machine>`, by the `filone_machine` label that machine's Alloy
+sets. It is not `machine`, which `node_uname_info` already uses for the CPU
+architecture.
+`live_machines` lists every machine of the `appliances` maps, so a listed
+machine with no data alerts until it reports or leaves the list, including a
+machine added to a map before it is built. The snapshot rule further keeps to the
 stages in `appliance_backup_stages`, the alert stages whose platform root sets
 `appliance_backups`. `scripts/check-appliance-regions.sh` and
 `scripts/check-backup-stages.sh` fail `make check` when either list disagrees
-with the platform roots.
+with the platform roots, and `scripts/check-appliance-regions.sh` does the same
+when `live_machines` disagrees with the machines of the `appliances` maps.
+
+The appliance rules on series every machine of a node sends (the reconcile
+stamp, cAdvisor, OpenBao's log, host CPU and memory) group by `filone_machine`
+as well as the node, so a standby's series cannot stand in for the active
+machine's. "Appliance OpenBao snapshot is stale" stays per node, because only
+the active machine takes snapshots. "Appliance ZFS pool health is not
+reporting" checks the pool state and report per machine, but its "reconciles
+but sends neither" case per node, because a node's pool sits on one machine
+(staging's A) and its other machines have none.
 
 "Service has no healthy hosts" reads absence too, without a list. A Central
 service with no tasks has no registered targets, and CloudWatch then stops
