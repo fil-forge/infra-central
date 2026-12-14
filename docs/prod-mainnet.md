@@ -32,7 +32,7 @@ It proves every 2,880 epochs with a 60-epoch challenge window.
 | Payee | 0xB28216B189c41dc5d95657Dd43ff93171f5ecbCD |
 | Signing-service session key | 0xEe6ca2269beD33c6BFb8234E683C9C3abe910CE6, held as `signing-key-next` until the cutover ([next-keys.md](next-keys.md)) |
 | Delegator transactor | 0xb4A130B9756fd8d2b6b3A548aAA00cd07D6eeaE3, held as `transactor-key-next` until the cutover |
-| piri-0 owner wallet | _pending_ |
+| piri-0 owner wallet | 0xA3A280bdb5c82Ecc9eD9ed44CF7656Da04E28078, provider 62 in ServiceProviderRegistry |
 
 ## Storage terms
 
@@ -104,4 +104,5 @@ cast call "$FWSS" 'owner()(address)'                                         # 0
 | Storage-terms registration | 0x6216d699979142a2475e36984f0cefca0162164eab9b7dc1e6c020f6dabff541 (block 6620319), executed by the Safe |
 | Zero piece-fee upgrade | Two modules and the migration from the deployer, nonces 20 to 22, block 6623381. Announced in 0x8eb59431cb0db716a3c7dc5600a626eb8f3d53c3e602ec546f25db9816dc4e64 (block 6623399) and migrated in 0x3dd9376ea63324e9109599ac7d5d59b49a068614dc0185a0db8dca95f13e6397 (block 6623427), both executed by the Safe |
 | Payer deposit, operator approval, session-key grant | 0x133499d6e8eeacdf95e2e02b1a1a52a775b40f19b5ae11b53f71af688c400095 (block 6623712), executed by the Payer Safe |
-| piri-0 provider registration | _pending_ |
+| piri-0 provider registration | 0x4900e258d4b7a8613fab533c04bb2b33614aa1eb5da8bfffcbd5a323c3ef5d6a (block 6626518), sent by the owner wallet; provider id 62 |
+| First data set | 0x9d61a949629f0e07973e96456a227bcdcb94e9bb0d9a495d98c669e6f9e125ad (block 6626520), piri-0 as service provider and the Payer Safe as payer, after the zero piece-fee upgrade |
