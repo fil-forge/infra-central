@@ -41,8 +41,8 @@ for stage in $alert_stages; do
     exit 1
   fi
   # An uncommented assignment whose value is not null.
-  if grep -hE '^[[:space:]]*appliance_backups[[:space:]]*=' "$root"/*.tf |
-    grep -vqE '=[[:space:]]*null[[:space:]]*$'; then
+  if grep -vqE '=[[:space:]]*null[[:space:]]*$' \
+    < <(grep -hE '^[[:space:]]*appliance_backups[[:space:]]*=' "$root"/*.tf); then
     configured+="$stage"$'\n'
   fi
 done
