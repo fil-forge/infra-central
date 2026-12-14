@@ -73,8 +73,8 @@ appliance_backup_stages = ["staging", "prod"]
 # archiving is on and its first base backup has reported
 # (postgres_basebackup_last_success_timestamp), since the base backup rule fires
 # for a listed appliance without one, and remove it before archiving is turned
-# off. Both live appliances archive since 2026-12-13; infra-nodes'
-# docs/decisions/2026-12-postgres-wal-archive.md records why.
+# off. staging-eu-central-3 and prod-us-east-2 have archived since 2026-12-13;
+# infra-nodes' docs/decisions/2026-12-postgres-wal-archive.md records why.
 appliance_postgres_archive_appliances = ["staging-eu-central-3", "prod-us-east-2"]
 
 # The contact point for the IRM integration Forge shares with FilOne, which
