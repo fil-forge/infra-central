@@ -28,7 +28,7 @@ It proves every 2,880 epochs with a 60-epoch challenge window.
 |---|---|
 | Owner Safe (also the FilBeam controller and beneficiary) | 0xF1520Cb7b4EF6deD9177cF9Fb4f939a2618F3B11 |
 | Deployer (`fwss-mainnet-deployer`) | 0xF63a18037fC783f61978E3a6230dE491a8446104 |
-| Payer | _pending_ |
+| Payer | 0x34f143468CAF0961f0b700aB3A07b20963166719, a Safe multisig controlled by the Payer wallet owner |
 | Payee | 0xB28216B189c41dc5d95657Dd43ff93171f5ecbCD |
 | Signing-service session key | 0xEe6ca2269beD33c6BFb8234E683C9C3abe910CE6, held as `signing-key-next` until the cutover ([next-keys.md](next-keys.md)) |
 | Delegator transactor | 0xb4A130B9756fd8d2b6b3A548aAA00cd07D6eeaE3, held as `transactor-key-next` until the cutover |
@@ -103,5 +103,5 @@ cast call "$FWSS" 'owner()(address)'                                         # 0
 | Ownership transfer to the Safe | 0x45020368db97d0cafb73a1ed4693256048aac7f5b446c47b12893f702303814e (block 6620287) |
 | Storage-terms registration | 0x6216d699979142a2475e36984f0cefca0162164eab9b7dc1e6c020f6dabff541 (block 6620319), executed by the Safe |
 | Zero piece-fee upgrade | Two modules and the migration from the deployer, nonces 20 to 22, block 6623381. Announced in 0x8eb59431cb0db716a3c7dc5600a626eb8f3d53c3e602ec546f25db9816dc4e64 (block 6623399) and migrated in 0x3dd9376ea63324e9109599ac7d5d59b49a068614dc0185a0db8dca95f13e6397 (block 6623427), both executed by the Safe |
-| Payer deposit, operator approval, session-key grant | _pending_ |
+| Payer deposit, operator approval, session-key grant | 0x133499d6e8eeacdf95e2e02b1a1a52a775b40f19b5ae11b53f71af688c400095 (block 6623712), executed by the Payer Safe |
 | piri-0 provider registration | _pending_ |
