@@ -1,8 +1,10 @@
 # Prod on Filecoin mainnet
 
 Prod (central in us-east-2 and the node `prod/us-east-2`) stores data on Filecoin mainnet (chain 314). It uses Forge's
-own FWSS v1.7.0 proxy, owned by the mainnet Safe. The Payer wallet pays for storage in axlUSDC, under a custom
-storage-terms record, and gives the signing service a 90-day session key, so the signing service holds no funds.
+own FWSS proxy, owned by the mainnet Safe, which runs the zero piece-fee build of v1.7.0 and charges nothing to add or
+remove pieces ([fwss-upgrade.md](fwss-upgrade.md#the-zero-piece-fee-build)). The Payer wallet pays for storage in
+axlUSDC, under a custom storage-terms record, and gives the signing service a 90-day session key, so the signing
+service holds no funds.
 [mainnet-payer.md](mainnet-payer.md) is the Payer wallet owner's runbook for setting up the Payer and renewing the key.
 
 ## Contracts
@@ -26,11 +28,11 @@ It proves every 2,880 epochs with a 60-epoch challenge window.
 |---|---|
 | Owner Safe (also the FilBeam controller and beneficiary) | 0xF1520Cb7b4EF6deD9177cF9Fb4f939a2618F3B11 |
 | Deployer (`fwss-mainnet-deployer`) | 0xF63a18037fC783f61978E3a6230dE491a8446104 |
-| Payer | _pending_ |
+| Payer | 0x34f143468CAF0961f0b700aB3A07b20963166719, a Safe multisig controlled by the Payer wallet owner |
 | Payee | 0xB28216B189c41dc5d95657Dd43ff93171f5ecbCD |
 | Signing-service session key | 0xEe6ca2269beD33c6BFb8234E683C9C3abe910CE6, held as `signing-key-next` until the cutover ([next-keys.md](next-keys.md)) |
 | Delegator transactor | 0xb4A130B9756fd8d2b6b3A548aAA00cd07D6eeaE3, held as `transactor-key-next` until the cutover |
-| piri-0 owner wallet | _pending_ |
+| piri-0 owner wallet | 0xA3A280bdb5c82Ecc9eD9ed44CF7656Da04E28078, provider 62 in ServiceProviderRegistry |
 
 ## Storage terms
 
@@ -100,5 +102,7 @@ cast call "$FWSS" 'owner()(address)'                                         # 0
 | FWSS deployment | 19 contract creations from the deployer, nonces 0 to 18, blocks 6619942 to 6619979. The first is 0xc143a934160c450d6f6f828d5e5bd1eb24386336a9d90d1898fdbe07fe22dbda; the proxy's is 0x1a3ffa62cbf63b93ecff7d6aeb2a634b41bc777ba689370be65d555249645590. [`fwss/josuke.json`](../fwss/josuke.json) records each module's creation transaction |
 | Ownership transfer to the Safe | 0x45020368db97d0cafb73a1ed4693256048aac7f5b446c47b12893f702303814e (block 6620287) |
 | Storage-terms registration | 0x6216d699979142a2475e36984f0cefca0162164eab9b7dc1e6c020f6dabff541 (block 6620319), executed by the Safe |
-| Payer deposit, operator approval, session-key grant | _pending_ |
-| piri-0 provider registration | _pending_ |
+| Zero piece-fee upgrade | Two modules and the migration from the deployer, nonces 20 to 22, block 6623381. Announced in 0x8eb59431cb0db716a3c7dc5600a626eb8f3d53c3e602ec546f25db9816dc4e64 (block 6623399) and migrated in 0x3dd9376ea63324e9109599ac7d5d59b49a068614dc0185a0db8dca95f13e6397 (block 6623427), both executed by the Safe |
+| Payer deposit, operator approval, session-key grant | 0x133499d6e8eeacdf95e2e02b1a1a52a775b40f19b5ae11b53f71af688c400095 (block 6623712), executed by the Payer Safe |
+| piri-0 provider registration | 0x4900e258d4b7a8613fab533c04bb2b33614aa1eb5da8bfffcbd5a323c3ef5d6a (block 6626518), sent by the owner wallet; provider id 62 |
+| First data set | 0x9d61a949629f0e07973e96456a227bcdcb94e9bb0d9a495d98c669e6f9e125ad (block 6626520), piri-0 as service provider and the Payer Safe as payer, after the zero piece-fee upgrade |

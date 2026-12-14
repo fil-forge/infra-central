@@ -1,5 +1,6 @@
 // Package fwss holds Forge's FWSS deployment ledger, the upstream release it
-// is built from and the storage terms registered on each proxy. It has no Go
+// is built from, the Forge builds of a release it may run instead
+// (forge-builds.json) and the storage terms registered on each proxy. It has no Go
 // code of its own: its tests are how `make check` validates those files,
 // offline. The test below checks the ledger against the schema josuke itself
 // validates with.
