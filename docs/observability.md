@@ -3,7 +3,8 @@
 Every Forge Central stage the deploy workflow applies ships its CloudWatch logs and its AWS
 service metrics to the Filecoin Foundation Grafana Cloud stack. This page says what arrives, under
 which labels, and the queries that find it. How the pipeline is built and why it is shaped that way is in [the telemetry
-decision](decisions/2026-09-grafana-telemetry.md).
+decision](decisions/2026-09-grafana-telemetry.md). [CI timing](#ci-timing) covers this repository's own
+CI runs, which reach the same stack by a separate path.
 
 ## What ships
 
@@ -636,3 +637,45 @@ for group in /aws/lambda/fc-<stage>-provision $(aws logs describe-log-groups --r
 done
 aws cloudwatch list-metric-streams --region us-east-2
 ```
+
+## CI timing
+
+How long this repository's `Check and deploy` runs take, from
+[`telemetry.yml`](../.github/workflows/telemetry.yml). Once a run completes, the telemetry workflow
+rebuilds it from the GitHub API and sends it over OTLP to this stack, under `job="infra-central-ci"`.
+fil-one's CI arrives the same way under `job="filone-ci"`, and infra-nodes' under
+`job="infra-nodes-ci"`. A rerun is reported again as its own attempt. A cancelled run and a fork's
+pull request send nothing.
+
+Three metrics in the Metrics data source, each labelled with `workflow_name` and `repository`, and
+the job ones with `job_name` and `job_conclusion`:
+
+- `github_workflow_duration_seconds`, how long the whole run took;
+- `github_job_duration_seconds`, how long each job ran;
+- `github_job_queued_duration_seconds`, how long each job waited for a runner.
+
+Every reported run:
+
+```promql
+github_workflow_duration_seconds{job="infra-central-ci"}
+```
+
+Each job's longest run over the past week:
+
+```promql
+max by (job_name) (
+  max_over_time(github_job_duration_seconds{job="infra-central-ci", workflow_name="Check and deploy"}[7d])
+)
+```
+
+Every run is also a trace in Tempo, one span per job and step. These CI traces are the only traces
+this repository sends; the stages send none.
+
+```traceql
+{ resource.service.name = "infra-central-ci" && resource.ci.pipeline.name = "Check and deploy" }
+```
+
+The export authenticates with the `OTEL_EXPORTER_OTLP_HEADERS` fil-forge organization secret,
+`Authorization=Basic <base64 of instance-id:token>` for the stack's OTLP gateway with a token that
+can write metrics and traces. A broken export shows up as failed `CI telemetry` runs in the Actions
+tab and as gaps in the series above. Nothing operational reads these numbers, so there is no alert.
