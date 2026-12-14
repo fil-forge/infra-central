@@ -8,13 +8,14 @@
 # style; a `ci:` or `chore:` prefix would make its commits the only ones in the
 # log wearing one.
 #
-# Four versioned things are deliberately absent, because no ecosystem reaches
+# Five versioned things are deliberately absent, because no ecosystem reaches
 # them: the OpenBao image digest and its awskms seal plugin's OCI image digest,
 # both defaulted in modules/platform/openbao and modules/platform, the
-# per-service image digests in terraform/envs/*/apps/terraform.tfvars, and
-# TOFU_VERSION in the two workflows. The service digests have their own
-# mechanism in bump-deployed-image.yml. The rest are bumped by hand, and the
-# OpenBao image and its plugin move together.
+# per-service image digests in terraform/envs/*/apps/terraform.tfvars,
+# TOFU_VERSION in the two workflows, and SHELLCHECK_VERSION in
+# check-and-deploy.yml. The service digests have their own mechanism in
+# bump-deployed-image.yml. The rest are bumped by hand, and the OpenBao image
+# and its plugin move together.
 version: 2
 
 updates:
