@@ -641,11 +641,11 @@ aws cloudwatch list-metric-streams --region us-east-2
 ## CI timing
 
 How long this repository's `Check and deploy` runs take, from
-[`telemetry.yml`](../.github/workflows/telemetry.yml). Each run ends with a `dispatch-telemetry`
-job that dispatches its run id; the telemetry workflow rebuilds the run from the GitHub API and sends
-it over OTLP to this stack, under `job="infra-central-ci"`. fil-one's CI arrives the same way under
-`job="filone-ci"`, and infra-nodes' under `job="infra-nodes-ci"`. A run cancelled partway, a fork's
-pull request and a Dependabot pull request send nothing.
+[`telemetry.yml`](../.github/workflows/telemetry.yml). Once a run completes, the telemetry workflow
+rebuilds it from the GitHub API and sends it over OTLP to this stack, under `job="infra-central-ci"`.
+fil-one's CI arrives the same way under `job="filone-ci"`, and infra-nodes' under
+`job="infra-nodes-ci"`. A rerun is reported again as its own attempt. A cancelled run and a fork's
+pull request send nothing.
 
 Three metrics in the Metrics data source, each labelled with `workflow_name` and `repository`, and
 the job ones with `job_name` and `job_conclusion`:

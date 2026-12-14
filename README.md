@@ -774,8 +774,7 @@ Then, in the copy:
    `apply-<stage>-platform`, a smoke job for the new stage, and a diagnose job
    copied from staging's, which names the stage whose logs it tails. Add both
    apply jobs and the smoke job to `notify-failure`'s `needs`; a failure in a job
-   it does not name announces nothing. Add every new job to `dispatch-telemetry`'s
-   `needs` too, so the run's timing goes out after the new job ends.
+   it does not name announces nothing.
 5. Add `"<stage>"` to `nonprod_stages` in
    `terraform/modules/shared/constants/outputs.tf` and apply both bootstrap
    roots for the account. The account root grants the CI roles state access by
