@@ -147,6 +147,7 @@ build/                        Lambda container image
 fwss/                         FWSS deployment ledger, the upstream release it pins, the Forge builds of a
                               release it may run, josuke's ledger schema, the storage terms on each proxy
 scripts/compose-bump-title.sh  titles an image bump pull request after its service commit
+scripts/describe-ci-run.sh    names the workflow, branch and first-run flag of a CI run for telemetry.yml
 scripts/fund-payer.sh         invokes the fund phase, with a confirmation prompt
 scripts/fwss-checkout.sh      checks out the FWSS build the pin selects for josuke and the deploy scripts
 scripts/fwss-deploy-env.sh    reads a new FWSS proxy's deploy inputs from upstream's proxy on the chain
@@ -189,6 +190,7 @@ terraform/
 
 # Deployment
 .github/workflows/check-and-deploy.yml    check, then plan on a PR or apply and smoke-test on main
+.github/workflows/telemetry.yml           sends each Check and deploy run's timing to Grafana
 ```
 
 ## Stages
@@ -772,7 +774,8 @@ Then, in the copy:
    `apply-<stage>-platform`, a smoke job for the new stage, and a diagnose job
    copied from staging's, which names the stage whose logs it tails. Add both
    apply jobs and the smoke job to `notify-failure`'s `needs`; a failure in a job
-   it does not name announces nothing.
+   it does not name announces nothing. Add every new job to `dispatch-telemetry`'s
+   `needs` too, so the run's timing goes out after the new job ends.
 5. Add `"<stage>"` to `nonprod_stages` in
    `terraform/modules/shared/constants/outputs.tf` and apply both bootstrap
    roots for the account. The account root grants the CI roles state access by
