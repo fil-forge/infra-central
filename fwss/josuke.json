@@ -405,7 +405,7 @@
                     "_sessionKeyRegistry": "0x74FD50525A958aF5d484601E252271f9625231aB"
                 },
                 "current": {
-                    "gitCommit": "121d4ce2234230992b72f4b8a8b8f29ffe9b9faf",
+                    "gitCommit": "38f609dc4e36ce4623ea46e3e99f7d663ff0c5db",
                     "facets": {
                         "src/modules/ExtsloadModule.sol:ExtsloadModule": {
                             "address": "0x349076EE0cA91524F88AF63495dA257EF09Cf046",
@@ -414,16 +414,16 @@
                             "createTxHash": "0xc143a934160c450d6f6f828d5e5bd1eb24386336a9d90d1898fdbe07fe22dbda"
                         },
                         "src/modules/FWSSAuthorizationModule.sol:FWSSAuthorizationModule": {
-                            "address": "0x5312d8Eeb719326ded186118F67B31F8708CDD53",
-                            "codeHash": "0x392fe822df436977b3016dee2c78431622d5766448d39abfbf660ad70dded8cb",
-                            "initcodeHash": "0x6d13a1a536686ce71a912f137073cdd533b513a456d01f07aa101f60a4b7823f",
+                            "address": "0x19a4f393cfD1aceAFE1eC63d0c5FBD09e99312B2",
+                            "codeHash": "0x908b73b140dfbca5d72df6f3da3de05a47d27437a526bbb75ebc2864bf53553f",
+                            "initcodeHash": "0x149a5c86b7b96a2da31c2e319566f0d50e14c87e966674275163a9cca9ac73ed",
                             "constructorArgs": {
                                 "_paymentsContractAddress": "0x23b1e018F08BB982348b15a86ee926eEBf7F4DAa",
                                 "_pdpVerifierAddress": "0xBADd0B92C1c71d02E7d520f64c0876538fa2557F",
                                 "_serviceProviderRegistry": "0xf55dDbf63F1b55c3F1D4FA7e339a68AB7b64A5eB",
                                 "_sessionKeyRegistry": "0x74FD50525A958aF5d484601E252271f9625231aB"
                             },
-                            "createTxHash": "0x7aa2cd227ecf85e71b5fbbacb803c926ed7ffab5d67149e690bd79844ab2c343"
+                            "createTxHash": "0x8636dd1456dda15ecfa7fc98c67a20950e1d62b48f8b0794ba07136b859b7fc2"
                         },
                         "src/modules/FWSSConfigModule.sol:FWSSConfigModule": {
                             "address": "0x5F9d7C45D98E0579D7Be8e0b06532E2cCB8DbEC9",
@@ -510,13 +510,13 @@
                             "createTxHash": "0xa5720491dbee62d8eccc788953274065c34b51c3664516179857c1f0b4f2c3bb"
                         },
                         "src/modules/FWSSViewModule.sol:FWSSViewModule": {
-                            "address": "0x45243A1A148a91fAb884cF21aF8193D79417eed7",
-                            "codeHash": "0x3c570362ef10f8200aaa57a588dc17de7c969d16322b4c708eb094c1103c1cc4",
-                            "initcodeHash": "0x84bcd113e0356cf1e6144f82f914ecda70c301d0fd74dd502b8b87257014d974",
+                            "address": "0x53C8d5C34e733e7C6d0990Cc5De287A73dF20133",
+                            "codeHash": "0xee80a67faa507ddb03eb75cf9d950c395243efe3abbe291ca0a3cb52e054b36f",
+                            "initcodeHash": "0xe9894e95e453c6db86b1d76a2dae6a3d3cec9b38645c73a156301c40b5a2dd49",
                             "constructorArgs": {
                                 "_usdfc": "0x80B98d3aa09ffff255c3ba4A241111Ff1262F045"
                             },
-                            "createTxHash": "0x1eb3743a9c2ddf203e62c4cf8b2cf00f17583d50773225d0be81014847352c2f"
+                            "createTxHash": "0xc1e8a0353264f09f860277711bd1ae24fb5c5889916bd1bb1b3ebb18ef7fd97b"
                         },
                         "src/modules/OwnershipModule.sol:OwnershipModule": {
                             "address": "0x7aD1be3127956c8A534904d751871df6e67d4874",
@@ -535,7 +535,32 @@
                         "address": "0x9A86ef2F1BcB08aE705a9A89FBE12f598F720721"
                     },
                     "migration": {
-                        "address": "0xcF4abCc727e747d8179AB67cc5fA07FdCb1F6410"
+                        "address": "0x7659708efafEf346e8a912C2b56EFDCa9C1d4FD5"
+                    }
+                },
+                "history": {
+                    "0x5312d8Eeb719326ded186118F67B31F8708CDD53": {
+                        "source": "src/modules/FWSSAuthorizationModule.sol:FWSSAuthorizationModule",
+                        "gitCommit": "121d4ce2234230992b72f4b8a8b8f29ffe9b9faf",
+                        "codeHash": "0x392fe822df436977b3016dee2c78431622d5766448d39abfbf660ad70dded8cb",
+                        "initcodeHash": "0x6d13a1a536686ce71a912f137073cdd533b513a456d01f07aa101f60a4b7823f",
+                        "constructorArgs": {
+                            "_paymentsContractAddress": "0x23b1e018F08BB982348b15a86ee926eEBf7F4DAa",
+                            "_pdpVerifierAddress": "0xBADd0B92C1c71d02E7d520f64c0876538fa2557F",
+                            "_serviceProviderRegistry": "0xf55dDbf63F1b55c3F1D4FA7e339a68AB7b64A5eB",
+                            "_sessionKeyRegistry": "0x74FD50525A958aF5d484601E252271f9625231aB"
+                        },
+                        "createTxHash": "0x7aa2cd227ecf85e71b5fbbacb803c926ed7ffab5d67149e690bd79844ab2c343"
+                    },
+                    "0x45243A1A148a91fAb884cF21aF8193D79417eed7": {
+                        "source": "src/modules/FWSSViewModule.sol:FWSSViewModule",
+                        "gitCommit": "121d4ce2234230992b72f4b8a8b8f29ffe9b9faf",
+                        "codeHash": "0x3c570362ef10f8200aaa57a588dc17de7c969d16322b4c708eb094c1103c1cc4",
+                        "initcodeHash": "0x84bcd113e0356cf1e6144f82f914ecda70c301d0fd74dd502b8b87257014d974",
+                        "constructorArgs": {
+                            "_usdfc": "0x80B98d3aa09ffff255c3ba4A241111Ff1262F045"
+                        },
+                        "createTxHash": "0x1eb3743a9c2ddf203e62c4cf8b2cf00f17583d50773225d0be81014847352c2f"
                     }
                 }
             }
