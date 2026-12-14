@@ -30,7 +30,9 @@ env:
   # Pinned for the same reason as the tofu version: a shellcheck release that
   # adds a check would otherwise start failing merges that had nothing to do
   # with it. The runner image ships 0.9.0, older than the current brew build.
-  SHELLCHECK_VERSION: 0.11.0
+  # Move to a new release only once it has been out for 3 days, so a broken
+  # build has time to be pulled first.
+  SHELLCHECK_VERSION: 0.12.0
   AWS_REGION: us-east-2
   # Describes infrastructure and reads no data, because a pull request chooses
   # what the plan jobs run. See modules/github-actions-iam.

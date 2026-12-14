@@ -447,7 +447,7 @@ from both buckets, since `force_destroy` is off.
 - **Docker with buildx**, for `make publish`.
 - **Go and make**, for `make check` and `make test`.
 - **[ShellCheck](https://www.shellcheck.net)**, for the shell half of `make
-check`. CI pins 0.11.0, so that build is the one that decides a merge; an
+check`. CI pins 0.12.0, so that build is the one that decides a merge; an
   older local one can pass a script CI rejects.
 - **[Foundry](https://getfoundry.sh)'s `cast`**, only to read chain balances by
   hand. Nothing in the deploy path needs it.
