@@ -122,8 +122,8 @@ with the platform roots.
 
 The two import TLS rules watch only the appliances in
 `appliance_import_tls_appliances`, the live appliances that run the import
-service, and are left out while it is empty. An appliance joins the list once
-its node has written its first `import_tls.prom`, since the not-reporting rule
+service, and are paused while it is empty. An appliance joins the list once
+its node has written its first `import_certs.prom`, since the not-reporting rule
 fires for a listed appliance without one.
 
 "Service has no healthy hosts" reads absence too, without a list. A Central
