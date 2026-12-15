@@ -223,6 +223,15 @@ sees: free memory plus the ARC has stayed below the ARC's cap (`node_zfs_arc_c_m
 so processes and the kernel use more than the budget the cap was sized on. A host without the ARC
 series returns nothing, so the rule never fires there.
 
+The three "Appliance ZFS pool" rules watch prod/us-east-2's pool `data` and staging's machine A's
+pool `sp-pool`. The two nodes ship the same signals with different labels. A's
+`node_zfs_zpool_state` comes from the host's own Alloy, without `service_name` or `node`, so the
+rules select it by `appliance` and derive `node` and `region` from that label. The pool report's
+`file` label is `/metrics/zfs_pool.prom` on prod and the host path
+`/mnt/data/fil-one/control/state/metrics/zfs_pool.prom` on A, so the rules match any path ending in
+`zfs_pool.prom`. "Appliance ZFS pool health is not reporting" also fires for either appliance when
+it reconciles but sends neither the pool state nor the report.
+
 "Piri's Prove task has not run in 1.5 proving periods" stays paused until Piri's Curio dependency
 parses `PiecesAddedV2` events (FIL-1222). Until then every Prove run fails with "no subpiece found".
 The pull request that deploys the fix removes its `is_paused = true` in
