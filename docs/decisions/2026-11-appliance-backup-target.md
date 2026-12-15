@@ -19,6 +19,11 @@
 > (positions, sizes, times, host and paths) and no table data. Pinning v3.0.9, which skips the
 > check, would only put the problem off to the next upgrade.
 
+> **Update 2026-12-15:** The bucket policy denies `s3:GetObject` and `s3:GetObjectVersion` on every
+> object to the `ReadOnlyAccess` SSO role, which the AWS-managed policy behind it would otherwise
+> allow on every bucket. A Postgres backup holds Piri's wallet key as well as table data. The role
+> can still list the bucket. A dedicated restore role is still deferred.
+
 Regional appliances push their Postgres WAL and base backups
 ([FIL-1599](https://linear.app/filecoin-foundation/issue/FIL-1599)) and their OpenBao raft snapshots
 ([FIL-1745](https://linear.app/filecoin-foundation/issue/FIL-1745)) off the host. [RFC 37]'s
@@ -172,9 +177,17 @@ on the node before upload, which keeps backup content unreadable to anyone who c
 
 ## Who can read the backups
 
-There is no dedicated restore role yet. Engineers restore with the `AdministratorAccess` SSO role,
-and `ReadOnlyAccess`, which carries `s3:GetObject` on every bucket, can read the backups too. A
-restore role, and keeping `ReadOnlyAccess` out of this bucket, are deferred.
+There is no dedicated restore role yet. Engineers restore with the `AdministratorAccess` SSO role.
+
+`ReadOnlyAccess` cannot read them. The AWS-managed policy behind that SSO role carries
+`s3:GetObject` on every bucket, and a Postgres backup holds Piri's wallet key, which Curio signs
+with from Piri's database. The bucket policy denies `s3:GetObject` and `s3:GetObjectVersion` on
+every object to any role whose ARN matches the `ReadOnlyAccess` SSO role in the bucket's account. A
+deny in a bucket policy overrides an allow in an identity policy. The role can still list the
+bucket, which the OpenBao root token runbook does to find a snapshot's key. The deny names the role
+it removes rather than the roles it keeps, so a new SSO role with broad S3 reads would read the
+backups until it is added. A restore role, and a policy that admits only it and the writers, are
+deferred.
 
 CI holds no permission to read them. The apply role's grant on `forge-nodes-backups-*` names
 bucket-level actions only. The ARN pattern also matches the bucket's objects, so it is the action
