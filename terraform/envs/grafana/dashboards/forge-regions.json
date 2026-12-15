@@ -4709,7 +4709,7 @@
         "spec": {
           "id": 34,
           "title": "Ingot unshipped catalog age",
-          "description": "How long the oldest catalog block journaled in Postgres has waited for its segment to ship to Forge, per node. Ingot journals each commit's new catalog blocks until their segment ships, and segments seal within seconds and ship right after, so this stays near zero. A value that keeps climbing means a segment has not shipped: the blocks are safe in Postgres, but that part of the catalog is not reaching Forge. The 'Ingot catalog shipping has stalled' alert fires above 30 minutes.",
+          "description": "How long the oldest catalog block journaled in Postgres has waited for its segment to ship to Forge, per node. Ingot journals each commit's new catalog blocks until their segment ships, and segments seal within seconds and ship right after, so this stays near zero. A value that keeps climbing means a segment has not shipped: the blocks are safe in Postgres, but that part of the catalog is not reaching Forge. The 'Ingot catalog shipping has stalled' alert fires above 30 minutes, or 72 hours in staging.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
