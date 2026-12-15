@@ -34,6 +34,7 @@ package onboard
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -58,10 +59,12 @@ type SprueAdmin interface {
 // verified rather than trusted.
 type HiltAdmin interface {
 	Provider(ctx context.Context, did string) (*HiltProvider, error)
-	AddProvider(ctx context.Context, did, region string, nodes []string) error
+	// paths and level are both nil for a region without a level, which stores
+	// no stripes; otherwise paths holds every node's failure domain path.
+	AddProvider(ctx context.Context, did, region string, nodes []string, paths map[string][]string, level *uint64) error
 	// SetProviderNodes replaces the storage nodes a registered provider serves
 	// with, so it takes the whole set rather than an addition.
-	SetProviderNodes(ctx context.Context, did string, nodes []string) error
+	SetProviderNodes(ctx context.Context, did string, nodes []string, paths map[string][]string, level *uint64) error
 }
 
 // Provider is sprue's record of a storage provider.
@@ -94,6 +97,13 @@ type Request struct {
 
 	Weight            int
 	ReplicationWeight int
+
+	// PiriPath is the Piri's failure domain path, widest first: region, site,
+	// enclosure, disk. Nil when the request names none.
+	PiriPath []string
+	// Level is the index into each path that the region's stripes are spread
+	// across. Nil when the request names none, and then the recorded one holds.
+	Level *uint64
 }
 
 // Deps are the services and record the phase talks to.
@@ -112,9 +122,19 @@ type Deps struct {
 
 // PiriRecord is central's temporary record of which Piri belong to which
 // region.
+//
+// It also holds each Piri's failure domain path and the region's level, which
+// hilt needs with every node write and keeps no copy of. Each is written once
+// and never overwritten.
 type PiriRecord interface {
 	Recorded(ctx context.Context, region string) ([]string, error)
 	Record(ctx context.Context, region, piriDID string) error
+	// Paths returns the recorded failure domain paths, keyed by Piri DID.
+	Paths(ctx context.Context, region string) (map[string][]string, error)
+	RecordPath(ctx context.Context, region, piriDID string, path []string) error
+	// Level returns the region's recorded level, nil when it has none.
+	Level(ctx context.Context, region string) (*uint64, error)
+	RecordLevel(ctx context.Context, region string, level uint64) error
 }
 
 // State is what the three services hold for this appliance right now.
@@ -132,6 +152,11 @@ type State struct {
 	// is also the storage node set hilt was last given for it.
 	RecordedPiris []string `json:"recorded_piris"`
 	PiriRecorded  bool     `json:"piri_recorded"`
+	// RecordedPaths are the failure domain paths central has recorded for the
+	// region's Piri, keyed by DID.
+	RecordedPaths map[string][]string `json:"recorded_paths,omitempty"`
+	// RecordedLevel is the region's recorded level, nil when it has none.
+	RecordedLevel *uint64 `json:"recorded_level,omitempty"`
 }
 
 // Plan is State plus what would be done about it.
@@ -178,6 +203,18 @@ func Read(ctx context.Context, deps Deps, req Request) (*State, error) {
 	state.RecordedPiris = recorded
 	state.PiriRecorded = slices.Contains(recorded, req.PiriDID)
 
+	paths, err := deps.PiriRecord.Paths(ctx, req.Region)
+	if err != nil {
+		return nil, fmt.Errorf("read the region's recorded failure domain paths: %w", err)
+	}
+	state.RecordedPaths = paths
+
+	level, err := deps.PiriRecord.Level(ctx, req.Region)
+	if err != nil {
+		return nil, fmt.Errorf("read the region's recorded level: %w", err)
+	}
+	state.RecordedLevel = level
+
 	return state, nil
 }
 
@@ -204,6 +241,33 @@ func PlanFrom(state *State, req Request) *Plan {
 			plan.Blockers = append(plan.Blockers, fmt.Sprintf(
 				"region %s has %s recorded as a Piri, which is not a did:web, so no node answers to it; deregister it from sprue and remove its record from the region before onboarding (make reset-apps does both for a whole dev or staging stage)",
 				req.Region, recorded))
+		}
+	}
+
+	// A recorded path or level is never overwritten: hilt spreads stripes by
+	// them, so changing one is a decision about data already stored.
+	if recorded, found := state.RecordedPaths[req.PiriDID]; found && req.PiriPath != nil && !slices.Equal(recorded, req.PiriPath) {
+		plan.Blockers = append(plan.Blockers, fmt.Sprintf(
+			"%s has failure domain path %s recorded, not %s; a recorded path is never overwritten, so delete its parameter deliberately first",
+			req.PiriDID, strings.Join(recorded, ","), strings.Join(req.PiriPath, ",")))
+	}
+	if req.Level != nil && state.RecordedLevel != nil && *req.Level != *state.RecordedLevel {
+		plan.Blockers = append(plan.Blockers, fmt.Sprintf(
+			"region %s has level %d recorded, not %d; a recorded level is never overwritten, so delete its parameter deliberately first",
+			req.Region, *state.RecordedLevel, *req.Level))
+	}
+	paths, level := failureDomains(state, req)
+	if level != nil {
+		var missing []string
+		for _, node := range nodeSet(state, req) {
+			if uint64(len(paths[node])) <= *level {
+				missing = append(missing, node)
+			}
+		}
+		if len(missing) > 0 {
+			plan.Blockers = append(plan.Blockers, fmt.Sprintf(
+				"region %s spreads stripes at level %d, and %s have no failure domain path with an entry there; onboard each again with its PIRI_PATH first",
+				req.Region, *level, strings.Join(missing, ", ")))
 		}
 	}
 
@@ -241,7 +305,7 @@ func PlanFrom(state *State, req Request) *Plan {
 	switch {
 	case state.HiltRegion == "":
 		plan.Actions = append(plan.Actions,
-			fmt.Sprintf("register %s with hilt for region %s", req.IngotDID, req.Region))
+			fmt.Sprintf("register %s with hilt for region %s%s", req.IngotDID, req.Region, describeDomains(paths, level)))
 	case state.HiltRegion != req.Region:
 		// This is the failure smelt's tolerance of "already registered" once
 		// masked. hilt has no way to move a provider, so it cannot be an action.
@@ -252,19 +316,85 @@ func PlanFrom(state *State, req Request) *Plan {
 		// Registered before hilt took storage nodes, so the region's buckets
 		// still use sprue's default routing.
 		plan.Actions = append(plan.Actions, fmt.Sprintf(
-			"set %s's storage nodes in hilt to %s", req.IngotDID,
-			strings.Join(nodeSet(state, req), ", ")))
+			"set %s's storage nodes in hilt to %s%s", req.IngotDID,
+			strings.Join(nodeSet(state, req), ", "), describeDomains(paths, level)))
 	case !state.PiriRecorded:
 		plan.Actions = append(plan.Actions, fmt.Sprintf(
-			"add %s to %s's storage nodes in hilt", req.PiriDID, req.IngotDID))
+			"add %s to %s's storage nodes in hilt%s", req.PiriDID, req.IngotDID, describeDomains(paths, level)))
+	case needsNodeWrite(state, req):
+		plan.Actions = append(plan.Actions, fmt.Sprintf(
+			"set %s's failure domains in hilt%s", req.IngotDID, describeDomains(paths, level)))
 	}
 
 	if !state.PiriRecorded {
 		plan.Actions = append(plan.Actions, fmt.Sprintf(
 			"record %s as a Piri of region %s", req.PiriDID, req.Region))
 	}
+	if isNewPath(state, req) {
+		plan.Actions = append(plan.Actions, fmt.Sprintf(
+			"record %s's failure domain path as %s", req.PiriDID, strings.Join(req.PiriPath, ",")))
+	}
+	if isNewLevel(state, req) {
+		plan.Actions = append(plan.Actions, fmt.Sprintf(
+			"record level %d for region %s", *req.Level, req.Region))
+	}
 
 	return plan
+}
+
+// failureDomains is what hilt is given beside the node set: each node's
+// recorded path, the request's for the Piri onboarding now, and the region's
+// level. Both are nil without a level, because a region that stores no stripes
+// sends hilt no paths.
+func failureDomains(state *State, req Request) (map[string][]string, *uint64) {
+	level := req.Level
+	if level == nil {
+		level = state.RecordedLevel
+	}
+	if level == nil {
+		return nil, nil
+	}
+	paths := map[string][]string{}
+	for _, node := range nodeSet(state, req) {
+		if path, found := state.RecordedPaths[node]; found {
+			paths[node] = path
+		}
+	}
+	if req.PiriPath != nil {
+		paths[req.PiriDID] = req.PiriPath
+	}
+	return paths, level
+}
+
+func isNewPath(state *State, req Request) bool {
+	_, found := state.RecordedPaths[req.PiriDID]
+	return req.PiriPath != nil && !found
+}
+
+func isNewLevel(state *State, req Request) bool {
+	return req.Level != nil && state.RecordedLevel == nil
+}
+
+// needsNodeWrite reports whether a registered provider's node set has to be
+// sent to hilt again: it has no policy, it gains a Piri, or, in a region with
+// a level, hilt has not yet been given a path or the level itself.
+func needsNodeWrite(state *State, req Request) bool {
+	_, level := failureDomains(state, req)
+	return state.HiltPolicy == "" || !state.PiriRecorded ||
+		level != nil && (isNewPath(state, req) || isNewLevel(state, req))
+}
+
+// describeDomains renders the paths and level hilt is sent, for the plan.
+func describeDomains(paths map[string][]string, level *uint64) string {
+	if level == nil {
+		return ""
+	}
+	nodes := slices.Sorted(maps.Keys(paths))
+	rendered := make([]string, 0, len(nodes))
+	for _, node := range nodes {
+		rendered = append(rendered, node+" at "+strings.Join(paths[node], ","))
+	}
+	return fmt.Sprintf(", spreading stripes at level %d across %s", *level, strings.Join(rendered, "; "))
 }
 
 // nodeSet is the storage node set hilt is given for the region: every Piri
@@ -333,10 +463,11 @@ func Apply(ctx context.Context, deps Deps, req Request, plan *Plan) (*Result, er
 	// record, which is written after this so that a recorded Piri is always one
 	// hilt has been told about.
 	nodes := nodeSet(&plan.State, req)
+	paths, level := failureDomains(&plan.State, req)
 
 	switch {
 	case plan.HiltRegion == "":
-		if err := deps.Hilt.AddProvider(ctx, req.IngotDID, req.Region, nodes); err != nil {
+		if err := deps.Hilt.AddProvider(ctx, req.IngotDID, req.Region, nodes, paths, level); err != nil {
 			return nil, fmt.Errorf("register %s with hilt: %w", req.IngotDID, err)
 		}
 
@@ -357,12 +488,12 @@ func Apply(ctx context.Context, deps Deps, req Request, plan *Plan) (*Result, er
 				req.IngotDID, region, req.Region)
 		}
 		result.Performed = append(result.Performed, "registered "+req.IngotDID+" with hilt for "+req.Region)
-	case plan.HiltPolicy == "" || !plan.PiriRecorded:
-		if err := deps.Hilt.SetProviderNodes(ctx, req.IngotDID, nodes); err != nil {
+	case needsNodeWrite(&plan.State, req):
+		if err := deps.Hilt.SetProviderNodes(ctx, req.IngotDID, nodes, paths, level); err != nil {
 			return nil, fmt.Errorf("set %s's storage nodes in hilt: %w", req.IngotDID, err)
 		}
 		result.Performed = append(result.Performed,
-			"set "+req.IngotDID+"'s storage nodes in hilt to "+strings.Join(nodes, ", "))
+			"set "+req.IngotDID+"'s storage nodes in hilt to "+strings.Join(nodes, ", ")+describeDomains(paths, level))
 	}
 
 	if !plan.PiriRecorded {
@@ -371,6 +502,19 @@ func Apply(ctx context.Context, deps Deps, req Request, plan *Plan) (*Result, er
 		}
 		result.Performed = append(result.Performed,
 			"recorded "+req.PiriDID+" as a Piri of "+req.Region)
+	}
+	if isNewPath(&plan.State, req) {
+		if err := deps.PiriRecord.RecordPath(ctx, req.Region, req.PiriDID, req.PiriPath); err != nil {
+			return nil, fmt.Errorf("record %s's failure domain path: %w", req.PiriDID, err)
+		}
+		result.Performed = append(result.Performed,
+			"recorded "+req.PiriDID+"'s failure domain path as "+strings.Join(req.PiriPath, ","))
+	}
+	if isNewLevel(&plan.State, req) {
+		if err := deps.PiriRecord.RecordLevel(ctx, req.Region, *req.Level); err != nil {
+			return nil, fmt.Errorf("record region %s's level: %w", req.Region, err)
+		}
+		result.Performed = append(result.Performed, fmt.Sprintf("recorded level %d for %s", *req.Level, req.Region))
 	}
 
 	proof, err := deps.IssueProof(ctx, req.Region, req.IngotDID)

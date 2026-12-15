@@ -532,13 +532,20 @@ type fakeHilt struct {
 	// a region mismatch is simulated.
 	regionAfterAdd string
 	added          bool
-	// nodes is the storage node set hilt was last given, by either call.
+	// nodes, paths and level are what hilt was last given, by either call.
 	nodes []string
+	paths map[string][]string
+	level *uint64
 }
 
 type fakePiriRecord struct {
 	recorded []string
 	added    string
+
+	paths      map[string][]string
+	level      *uint64
+	addedPath  string
+	addedLevel *uint64
 }
 
 func (p *fakePiriRecord) Recorded(_ context.Context, _ string) ([]string, error) {
@@ -547,6 +554,24 @@ func (p *fakePiriRecord) Recorded(_ context.Context, _ string) ([]string, error)
 
 func (p *fakePiriRecord) Record(_ context.Context, region, piriDID string) error {
 	p.added = region + " " + piriDID
+	return nil
+}
+
+func (p *fakePiriRecord) Paths(_ context.Context, _ string) (map[string][]string, error) {
+	return p.paths, nil
+}
+
+func (p *fakePiriRecord) RecordPath(_ context.Context, region, piriDID string, path []string) error {
+	p.addedPath = region + " " + piriDID + " " + strings.Join(path, ",")
+	return nil
+}
+
+func (p *fakePiriRecord) Level(_ context.Context, _ string) (*uint64, error) {
+	return p.level, nil
+}
+
+func (p *fakePiriRecord) RecordLevel(_ context.Context, _ string, level uint64) error {
+	p.addedLevel = &level
 	return nil
 }
 
@@ -560,15 +585,19 @@ func (h *fakeHilt) Provider(ctx context.Context, did string) (*HiltProvider, err
 	return &HiltProvider{Region: h.region, Policy: h.policy}, nil
 }
 
-func (h *fakeHilt) AddProvider(ctx context.Context, did, region string, nodes []string) error {
+func (h *fakeHilt) AddProvider(ctx context.Context, did, region string, nodes []string, paths map[string][]string, level *uint64) error {
 	h.added = true
 	h.region = region
 	h.nodes = nodes
+	h.paths = paths
+	h.level = level
 	return nil
 }
 
-func (h *fakeHilt) SetProviderNodes(ctx context.Context, did string, nodes []string) error {
+func (h *fakeHilt) SetProviderNodes(ctx context.Context, did string, nodes []string, paths map[string][]string, level *uint64) error {
 	h.nodes = nodes
+	h.paths = paths
+	h.level = level
 	return nil
 }
 
@@ -588,5 +617,212 @@ func TestPlanFromBlocksARegionWithANonWebPiriRecorded(t *testing.T) {
 	}
 	if strings.Contains(plan.Blockers[0], "piri-9.example") {
 		t.Errorf("the did:web record is named as a blocker: %v", plan.Blockers)
+	}
+}
+
+// --- failure domains ---
+
+func levelOf(level uint64) *uint64 { return &level }
+
+// onboardedPiri is the state of a region whose one Piri, the request's, is
+// already onboarded.
+func onboardedPiri(req Request) *State {
+	return &State{
+		Region:        req.Region,
+		AllowListed:   true,
+		Sprue:         &Provider{Endpoint: req.PiriURL, Weight: 100, ReplicationWeight: 100},
+		HiltRegion:    req.Region,
+		HiltPolicy:    "did:key:zPolicy",
+		RecordedPiris: []string{req.PiriDID},
+		PiriRecorded:  true,
+	}
+}
+
+// This is how a Piri onboarded before paths existed is backfilled: a region
+// without a level sends hilt nothing, so only the record is written.
+func TestApplyRecordsThePathOfAnOnboardedPiri(t *testing.T) {
+	fakes := newFakes()
+	fakes.hilt.region = "us-east-9"
+	req := testRequest()
+	req.PiriProof = nil
+	req.PiriPath = []string{"us-east-9", "any-site", "piri-0", "pool-0"}
+	plan := PlanFrom(onboardedPiri(req), req)
+
+	if _, err := Apply(context.Background(), fakes.deps(), req, plan); err != nil {
+		t.Fatal(err)
+	}
+
+	got := map[string]any{"actions": plan.Actions, "recorded": fakes.piri.addedPath, "hiltNodes": fakes.hilt.nodes}
+	want := map[string]any{
+		"actions":   []string{"record did:web:piri-0.example's failure domain path as us-east-9,any-site,piri-0,pool-0"},
+		"recorded":  "us-east-9 did:web:piri-0.example us-east-9,any-site,piri-0,pool-0",
+		"hiltNodes": []string(nil),
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+func TestPlanFromPlansNothingForTheSamePathAgain(t *testing.T) {
+	req := testRequest()
+	req.PiriProof = nil
+	req.PiriPath = []string{"us-east-9", "any-site", "piri-0", "pool-0"}
+	req.Level = levelOf(2)
+	state := onboardedPiri(req)
+	state.RecordedPaths = map[string][]string{req.PiriDID: {"us-east-9", "any-site", "piri-0", "pool-0"}}
+	state.RecordedLevel = levelOf(2)
+
+	plan := PlanFrom(state, req)
+
+	if len(plan.Actions) != 0 || len(plan.Blockers) != 0 {
+		t.Errorf("plan = %+v, want no actions and no blockers", plan)
+	}
+}
+
+func TestPlanFromBlocksADifferentPathForARecordedPiri(t *testing.T) {
+	req := testRequest()
+	req.PiriPath = []string{"us-east-9", "any-site", "piri-0", "pool-1"}
+	state := onboardedPiri(req)
+	state.RecordedPaths = map[string][]string{req.PiriDID: {"us-east-9", "any-site", "piri-0", "pool-0"}}
+
+	plan := PlanFrom(state, req)
+
+	want := []string{"did:web:piri-0.example has failure domain path us-east-9,any-site,piri-0,pool-0 recorded, not us-east-9,any-site,piri-0,pool-1; a recorded path is never overwritten, so delete its parameter deliberately first"}
+	if !reflect.DeepEqual(plan.Blockers, want) {
+		t.Errorf("blockers = %v, want %v", plan.Blockers, want)
+	}
+}
+
+func TestPlanFromBlocksADifferentLevelForARegion(t *testing.T) {
+	req := testRequest()
+	req.PiriPath = []string{"us-east-9", "any-site", "piri-0", "pool-0"}
+	req.Level = levelOf(1)
+	state := onboardedPiri(req)
+	state.RecordedLevel = levelOf(2)
+
+	plan := PlanFrom(state, req)
+
+	want := []string{"region us-east-9 has level 2 recorded, not 1; a recorded level is never overwritten, so delete its parameter deliberately first"}
+	if !reflect.DeepEqual(plan.Blockers, want) {
+		t.Errorf("blockers = %v, want %v", plan.Blockers, want)
+	}
+}
+
+// hilt refuses a level some node's path does not reach, so the plan names
+// every Piri that would make it refuse.
+func TestPlanFromBlocksALevelSomeRecordedPiriHasNoPathFor(t *testing.T) {
+	req := testRequest()
+	req.PiriDID = "did:web:piri-2.example"
+	req.PiriPath = []string{"us-east-9", "any-site", "piri-2", "pool-0"}
+	req.Level = levelOf(2)
+	state := onboardedPiri(testRequest())
+	state.PiriRecorded = false
+	state.RecordedPiris = []string{"did:web:piri-0.example", "did:web:piri-1.example"}
+	state.RecordedPaths = map[string][]string{
+		"did:web:piri-1.example": {"us-east-9", "any-site"}, // ends before the level's entry
+	}
+
+	plan := PlanFrom(state, req)
+
+	want := []string{"region us-east-9 spreads stripes at level 2, and did:web:piri-0.example, did:web:piri-1.example have no failure domain path with an entry there; onboard each again with its PIRI_PATH first"}
+	if !reflect.DeepEqual(plan.Blockers, want) {
+		t.Errorf("blockers = %v, want %v", plan.Blockers, want)
+	}
+}
+
+func TestApplySendsHiltEveryPathAndTheLevelWhenRegisteringAProvider(t *testing.T) {
+	fakes := newFakes()
+	req := testRequest()
+	req.PiriPath = []string{"us-east-9", "any-site", "piri-0", "pool-0"}
+	req.Level = levelOf(2)
+
+	if _, err := Apply(context.Background(), fakes.deps(), req, PlanFrom(&State{Region: req.Region}, req)); err != nil {
+		t.Fatal(err)
+	}
+
+	got := map[string]any{"added": fakes.hilt.added, "paths": fakes.hilt.paths, "level": fakes.hilt.level, "recordedLevel": fakes.piri.addedLevel}
+	want := map[string]any{
+		"added":         true,
+		"paths":         map[string][]string{"did:web:piri-0.example": {"us-east-9", "any-site", "piri-0", "pool-0"}},
+		"level":         levelOf(2),
+		"recordedLevel": levelOf(2),
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+// The level is recorded, so a later onboard that names none still sends it,
+// with every recorded path beside the new Piri's.
+func TestApplySendsHiltEveryRecordedPathAndTheRecordedLevelWhenSettingNodes(t *testing.T) {
+	fakes := newFakes()
+	fakes.hilt.region = "us-east-9"
+	req := testRequest()
+	req.PiriDID = "did:web:piri-1.example"
+	req.PiriPath = []string{"us-east-9", "any-site", "piri-1", "pool-0"}
+	state := onboardedPiri(testRequest())
+	state.PiriRecorded = false
+	state.RecordedPaths = map[string][]string{"did:web:piri-0.example": {"us-east-9", "any-site", "piri-0", "pool-0"}}
+	state.RecordedLevel = levelOf(2)
+
+	if _, err := Apply(context.Background(), fakes.deps(), req, PlanFrom(state, req)); err != nil {
+		t.Fatal(err)
+	}
+
+	got := map[string]any{"added": fakes.hilt.added, "nodes": fakes.hilt.nodes, "paths": fakes.hilt.paths, "level": fakes.hilt.level}
+	want := map[string]any{
+		"added": false,
+		"nodes": []string{"did:web:piri-0.example", "did:web:piri-1.example"},
+		"paths": map[string][]string{
+			"did:web:piri-0.example": {"us-east-9", "any-site", "piri-0", "pool-0"},
+			"did:web:piri-1.example": {"us-east-9", "any-site", "piri-1", "pool-0"},
+		},
+		"level": levelOf(2),
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+// The last of a region's backfilled Piri turns the level on: hilt's node set
+// is unchanged but is sent again with the paths and the level.
+func TestApplySetsTheLevelOnceEveryPiriHasAPath(t *testing.T) {
+	fakes := newFakes()
+	fakes.hilt.region = "us-east-9"
+	req := testRequest()
+	req.PiriProof = nil
+	req.Level = levelOf(2)
+	state := onboardedPiri(req)
+	state.RecordedPaths = map[string][]string{req.PiriDID: {"us-east-9", "any-site", "piri-0", "pool-0"}}
+
+	if _, err := Apply(context.Background(), fakes.deps(), req, PlanFrom(state, req)); err != nil {
+		t.Fatal(err)
+	}
+
+	got := map[string]any{"nodes": fakes.hilt.nodes, "paths": fakes.hilt.paths, "level": fakes.hilt.level, "recordedLevel": fakes.piri.addedLevel}
+	want := map[string]any{
+		"nodes":         []string{"did:web:piri-0.example"},
+		"paths":         map[string][]string{"did:web:piri-0.example": {"us-east-9", "any-site", "piri-0", "pool-0"}},
+		"level":         levelOf(2),
+		"recordedLevel": levelOf(2),
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+// A region with no level stores no stripes, so hilt is sent no paths even
+// when the request carries one.
+func TestApplySendsHiltNoPathsOrLevelWithoutALevel(t *testing.T) {
+	fakes := newFakes()
+	req := testRequest()
+	req.PiriPath = []string{"us-east-9", "any-site", "piri-0", "pool-0"}
+
+	if _, err := Apply(context.Background(), fakes.deps(), req, PlanFrom(&State{Region: req.Region}, req)); err != nil {
+		t.Fatal(err)
+	}
+
+	if fakes.hilt.paths != nil || fakes.hilt.level != nil {
+		t.Errorf("hilt was sent paths %v and level %v, want nil and nil", fakes.hilt.paths, fakes.hilt.level)
 	}
 }
