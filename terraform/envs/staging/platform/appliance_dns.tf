@@ -13,7 +13,9 @@ data "aws_route53_zone" "appliance_content" {
 }
 
 locals {
-  eu_central_3_appliance_ip = "23.83.66.244"
+  # The records point at the active machine, a. Failing over to the standby
+  # means changing this to b.
+  eu_central_3_appliance_ip = var.appliances["eu-central-3"].a
 }
 
 # One record per Piri, the services in infra-nodes'
