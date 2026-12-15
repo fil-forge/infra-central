@@ -118,18 +118,29 @@ locals {
   # crosses alone and leaves the alert unable to say which stage it means.
   target_group_stage_regex = "targetgroup/fc-(${local.stages})-.*"
 
-  # The EC2 nodes' volume that holds only Ingot's cache and catalog log
-  # (infra-nodes terraform/modules/node, aws_ebs_volume.data). Ingot keeps it
-  # near its byte budget by design, so it gets its own, lower threshold.
-  ingot_volume_mountpoint = "/mnt/fil-one/data"
+  # The filesystems that hold only Ingot's cache. Ingot keeps each near its
+  # byte budget by design, so they get their own, lower threshold. A regex for
+  # =~ and !~, which Prometheus anchors at both ends, so a new layout's path is
+  # one more alternative.
+  #
+  # prod-us-east-2's is the ZFS dataset /mnt/data/fil-one/ingot/blobs, with a
+  # quota (infra-nodes scripts/host/bootstrap-prod-us-east-2.sh). Its parent
+  # /mnt/data/fil-one/ingot and the catalog log's own dataset,
+  # /mnt/data/fil-one/ingot/segments, are not kept near a budget and stay under
+  # the 40% rule.
+  #
+  # staging-eu-central-3 has no such filesystem: Ingot's data directory,
+  # /var/lib/fil-one/ingot, is on the host's root filesystem, and its budget is
+  # sized to keep the 40% rule quiet there.
+  ingot_volume_mountpoint_regex = "/mnt/data/fil-one/ingot/blobs"
 
-  # The same filesystem filter the dashboards use, less Ingot's volume. What
+  # The same filesystem filter the dashboards use, less Ingot's volumes. What
   # wants watching is the control and Piri volumes, but their mountpoints differ
-  # between the EC2 nodes and the Servers.com host, so this covers every real
-  # filesystem instead -- a superset, and one that needs no per-node edit.
-  filesystem_matcher = "${local.appliance_matcher}, fstype!~\"tmpfs|vfat|squashfs|overlay\", mountpoint!~\"/boot.*|${local.ingot_volume_mountpoint}\""
+  # between node layouts, so this covers every real filesystem instead -- a
+  # superset, and one that needs no per-node edit.
+  filesystem_matcher = "${local.appliance_matcher}, fstype!~\"tmpfs|vfat|squashfs|overlay\", mountpoint!~\"/boot.*|${local.ingot_volume_mountpoint_regex}\""
 
-  ingot_volume_matcher = "${local.appliance_matcher}, mountpoint=\"${local.ingot_volume_mountpoint}\""
+  ingot_volume_matcher = "${local.appliance_matcher}, mountpoint=~\"${local.ingot_volume_mountpoint_regex}\""
 
   # Ingot's OTLP metrics. Alloy names them appliance-<stage>-<region>-ingot
   # from Ingot's service.name and stamps appliance, region and node on them,
@@ -3869,11 +3880,11 @@ resource "grafana_rule_group" "appliance" {
     }
   }
 
-  # Ingot's volume on the EC2 nodes, left out of "Appliance free disk space
-  # below 40%". Its cache stays near the byte budget by design, so 40% free
-  # would fire for as long as Ingot runs; the budget is sized to stay under this
-  # line instead (infra-nodes docs/RUNBOOK.md). Same query shape, data source
-  # and silence on absent data as that rule.
+  # Ingot's cache volumes, ingot_volume_mountpoint_regex, left out of
+  # "Appliance free disk space below 40%". Its cache stays near the byte budget
+  # by design, so 40% free would fire for as long as Ingot runs; the budget is
+  # sized to stay under this line instead (infra-nodes docs/RUNBOOK.md). Same
+  # query shape, data source and silence on absent data as that rule.
   rule {
     name           = "Ingot volume free space below 10%"
     condition      = "B"
@@ -3883,7 +3894,7 @@ resource "grafana_rule_group" "appliance" {
 
     annotations = {
       summary          = "{{ $labels.appliance }} has less than 10% free on Ingot's volume"
-      description      = "{{ $labels.node }} is below 10% free on {{ $labels.mountpoint }}, which holds only Ingot's cache and catalog log. Ingot's byte budget is sized to stay under this line, so the budget or the catalog log has outgrown the volume; writes fail when it fills."
+      description      = "{{ $labels.node }} is below 10% free on {{ $labels.mountpoint }}, which holds only Ingot's cache. Ingot's byte budget is sized to stay under this line, so the budget has outgrown the volume; writes fail when it fills."
       runbook_url      = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#when-something-is-wrong"
       dashboard_url    = "${local.regions_dashboard}&viewPanel=8"
       __dashboardUid__ = "forge-regions"

@@ -135,6 +135,16 @@ check, which "Service has no healthy hosts" reports, and a failed query returns
 a 5xx. An onboard run that cannot write the allow list fails its invocation,
 which "Provision Lambda errors" reports.
 
+"Ingot volume free space below 10%" watches the filesystems that hold only
+Ingot's cache, today prod-us-east-2's `/mnt/data/fil-one/ingot/blobs`. Ingot
+keeps it near its byte budget by design, so "Appliance free disk space below
+40%" leaves it out and watches every other real filesystem, including
+prod-us-east-2's `/mnt/data/fil-one/ingot` and
+`/mnt/data/fil-one/ingot/segments`. On staging-eu-central-3 Ingot's data
+directory is on the shared root filesystem, so only the 40% rule covers it. A node that gives Ingot a filesystem at a new path needs the path
+added to `ingot_volume_mountpoint_regex` in
+`terraform/envs/grafana/alerts.tf`.
+
 | Rule                                                 | Group                    | Source                        | Ticket   |
 | ---------------------------------------------------- | ------------------------ | ----------------------------- | -------- |
 | Service has no healthy hosts                         | Forge Central            | ALB, CloudWatch               | FIL-1151 |
