@@ -135,6 +135,19 @@ check, which "Service has no healthy hosts" reports, and a failed query returns
 a 5xx. An onboard run that cannot write the allow list fails its invocation,
 which "Provision Lambda errors" reports.
 
+An onboard run that fails writing a region's failure domains to hilt fails its
+invocation the same way. The path and level are recorded in SSM before hilt is
+told, so after such a failure central may hold a level hilt does not have. The
+run's `performing the onboarding writes` line lists what it meant to send, its
+error names the Ingot DID and the hilt call, and no `appliance onboarded` line
+follows. Onboarding any of the region's Piri again with `LEVEL` sends hilt the
+node set, every path and the level, which reconciles it
+([appliance-onboarding.md](appliance-onboarding.md#failure-domains)):
+
+```logql
+{aws_log_group=~"/aws/lambda/fc-(staging|prod)-provision"} |~ "spreading stripes|hilt"
+```
+
 | Rule                                                 | Group                    | Source                        | Ticket   |
 | ---------------------------------------------------- | ------------------------ | ----------------------------- | -------- |
 | Service has no healthy hosts                         | Forge Central            | ALB, CloudWatch               | FIL-1151 |
