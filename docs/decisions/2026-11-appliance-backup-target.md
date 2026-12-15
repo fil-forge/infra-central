@@ -184,9 +184,13 @@ There is no dedicated restore role yet. Engineers restore with the `Administrato
 with from Piri's database. The bucket policy denies `s3:GetObject` and `s3:GetObjectVersion` on
 every object to any role whose ARN matches the `ReadOnlyAccess` SSO role in the bucket's account. A
 deny in a bucket policy overrides an allow in an identity policy. The role can still list the
-bucket, which the OpenBao root token runbook does to find a snapshot's key. The deny names the role
-it removes rather than the roles it keeps, so a new SSO role with broad S3 reads would read the
-backups until it is added. A restore role, and a policy that admits only it and the writers, are
+bucket, which the OpenBao root token runbook does to find a snapshot's key.
+
+The deny names the role it removes rather than the roles it keeps. Any other role in the account
+with broad S3 reads still reads the backups: a new SSO role, and roles this repository does not
+manage. The comments in `terraform/modules/github-actions-iam` mention two CI roles, not managed
+here, that carry `ReadOnlyAccess` or `AdministratorAccess`. Whether they still exist, and in which
+account, is not recorded here. A restore role, and a policy that admits only it and the writers, are
 deferred.
 
 CI holds no permission to read them. The apply role's grant on `forge-nodes-backups-*` names
