@@ -82,13 +82,19 @@ locals {
   appliance_matcher = "appliance=~\"(${local.stages})-.*\", service_name=~\"appliance-.*-host\""
 
   # Every appliance's node_zfs_zpool_state, with node and region on each
-  # series. appliance_matcher cannot be reused: staging's machine A sends its
-  # pool state from the host's own Alloy, with appliance and filone_machine
-  # but neither service_name nor node. Both labels follow from appliance, as
-  # <stage>/<region> and <region>, so label_replace sets them on every series;
-  # prod-us-east-2's own values are the same. Format it with the selector's
-  # extra matchers, or "" for none.
-  zfs_pool_state_expr = "label_replace(label_replace(node_zfs_zpool_state{appliance=~\"(${local.stages})-.*\", job=\"integrations/unix\"%s}, \"node\", \"$1/$2\", \"appliance\", \"([^-]+)-(.+)\"), \"region\", \"$2\", \"appliance\", \"([^-]+)-(.+)\")"
+  # series. appliance_matcher cannot be reused. On staging's machine A the
+  # FilOne host series, those with service_name and node, have no zfs
+  # collector, so the pool state comes only from the host owner's own
+  # exporter, which carries appliance and filone_machine but neither
+  # service_name nor node (infra-nodes docs/observability.md says why A ships
+  # every host series twice). The selector therefore matches on appliance
+  # alone. job would not narrow it: integrations/unix is the default job of
+  # Alloy's unix exporter, and both copies carry it. node and region follow
+  # from appliance, as <stage>/<region> and <region>, so label_replace sets
+  # them on every series; prod-us-east-2's own values are the same, and a
+  # second copy of a node's state merges into the first under max or count
+  # by node. Format it with the selector's extra matchers, or "" for none.
+  zfs_pool_state_expr = "label_replace(label_replace(node_zfs_zpool_state{appliance=~\"(${local.stages})-.*\"%s}, \"node\", \"$1/$2\", \"appliance\", \"([^-]+)-(.+)\"), \"region\", \"$2\", \"appliance\", \"([^-]+)-(.+)\")"
 
   # The pool report's textfile series. The file label is the path the
   # collector reads: /metrics/zfs_pool.prom inside prod-us-east-2's Alloy
