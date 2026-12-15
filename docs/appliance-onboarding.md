@@ -444,8 +444,10 @@ set, so central records both in SSM beside the Piri DIDs: each path under
 Once a region has a level, every later write to hilt carries it and every recorded path, so an
 onboard that leaves `LEVEL` out keeps the level rather than dropping it.
 
-Each is written once. Running again with the same value changes nothing; a different value for a
-recorded Piri or region stops the run, and changing one means deleting its parameter deliberately
+Each is written once, before the write to hilt, so a run that fails at hilt cannot leave hilt with a
+level central has no record of. Running again with the same value records nothing new but sends
+the node set, every path and the level to hilt again, which is how such a run is repaired. A
+different value for a recorded Piri or region stops the run, and changing one means deleting its parameter deliberately
 first. `make reset-apps` leaves both alone, because they describe where the hardware sits.
 
 Before it writes to hilt, the run checks that every Piri recorded for a region with a level has a

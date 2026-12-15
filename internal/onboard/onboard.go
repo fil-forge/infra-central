@@ -377,11 +377,13 @@ func isNewLevel(state *State, req Request) bool {
 
 // needsNodeWrite reports whether a registered provider's node set has to be
 // sent to hilt again: it has no policy, it gains a Piri, or, in a region with
-// a level, hilt has not yet been given a path or the level itself.
+// a level, the request gives a path or the level. Paths and the level are
+// recorded before hilt is told, so giving them again is how a run that failed
+// at hilt is repaired.
 func needsNodeWrite(state *State, req Request) bool {
 	_, level := failureDomains(state, req)
 	return state.HiltPolicy == "" || !state.PiriRecorded ||
-		level != nil && (isNewPath(state, req) || isNewLevel(state, req))
+		level != nil && (req.PiriPath != nil || req.Level != nil)
 }
 
 // describeDomains renders the paths and level hilt is sent, for the plan.
@@ -457,6 +459,25 @@ func Apply(ctx context.Context, deps Deps, req Request, plan *Plan) (*Result, er
 	}
 	result.Performed = append(result.Performed, "set sprue weights")
 
+	// A path and the level are recorded before hilt is told, unlike the Piri
+	// record below. Were the level recorded after, a failure between the two
+	// would leave hilt with a level central does not know, and the next onboard
+	// that omits LEVEL would send the node set without it, dropping it from
+	// hilt's policy. Recorded first, every later write carries it.
+	if isNewPath(&plan.State, req) {
+		if err := deps.PiriRecord.RecordPath(ctx, req.Region, req.PiriDID, req.PiriPath); err != nil {
+			return nil, fmt.Errorf("record %s's failure domain path: %w", req.PiriDID, err)
+		}
+		result.Performed = append(result.Performed,
+			"recorded "+req.PiriDID+"'s failure domain path as "+strings.Join(req.PiriPath, ","))
+	}
+	if isNewLevel(&plan.State, req) {
+		if err := deps.PiriRecord.RecordLevel(ctx, req.Region, *req.Level); err != nil {
+			return nil, fmt.Errorf("record region %s's level: %w", req.Region, err)
+		}
+		result.Performed = append(result.Performed, fmt.Sprintf("recorded level %d for %s", *req.Level, req.Region))
+	}
+
 	// When writing to hilt, always send the region's whole node set, because hilt
 	// holds no list to add to: the set is the candidates of the routing policy it
 	// keeps on sprue, and setting them replaces them. The set comes from central's
@@ -503,20 +524,6 @@ func Apply(ctx context.Context, deps Deps, req Request, plan *Plan) (*Result, er
 		result.Performed = append(result.Performed,
 			"recorded "+req.PiriDID+" as a Piri of "+req.Region)
 	}
-	if isNewPath(&plan.State, req) {
-		if err := deps.PiriRecord.RecordPath(ctx, req.Region, req.PiriDID, req.PiriPath); err != nil {
-			return nil, fmt.Errorf("record %s's failure domain path: %w", req.PiriDID, err)
-		}
-		result.Performed = append(result.Performed,
-			"recorded "+req.PiriDID+"'s failure domain path as "+strings.Join(req.PiriPath, ","))
-	}
-	if isNewLevel(&plan.State, req) {
-		if err := deps.PiriRecord.RecordLevel(ctx, req.Region, *req.Level); err != nil {
-			return nil, fmt.Errorf("record region %s's level: %w", req.Region, err)
-		}
-		result.Performed = append(result.Performed, fmt.Sprintf("recorded level %d for %s", *req.Level, req.Region))
-	}
-
 	proof, err := deps.IssueProof(ctx, req.Region, req.IngotDID)
 	if err != nil {
 		return nil, fmt.Errorf("issue hilt's delegation to %s: %w", req.IngotDID, err)

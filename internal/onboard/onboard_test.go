@@ -2,6 +2,7 @@ package onboard
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -536,6 +537,8 @@ type fakeHilt struct {
 	nodes []string
 	paths map[string][]string
 	level *uint64
+	// setErr is what SetProviderNodes fails with, when set.
+	setErr error
 }
 
 type fakePiriRecord struct {
@@ -595,6 +598,9 @@ func (h *fakeHilt) AddProvider(ctx context.Context, did, region string, nodes []
 }
 
 func (h *fakeHilt) SetProviderNodes(ctx context.Context, did string, nodes []string, paths map[string][]string, level *uint64) error {
+	if h.setErr != nil {
+		return h.setErr
+	}
 	h.nodes = nodes
 	h.paths = paths
 	h.level = level
@@ -663,7 +669,9 @@ func TestApplyRecordsThePathOfAnOnboardedPiri(t *testing.T) {
 	}
 }
 
-func TestPlanFromPlansNothingForTheSamePathAgain(t *testing.T) {
+// Giving the recorded path and level again records nothing new but sends them
+// to hilt once more, which is how a run that failed at hilt is repaired.
+func TestPlanFromPlansOnlyAHiltWriteForTheSamePathAndLevelAgain(t *testing.T) {
 	req := testRequest()
 	req.PiriProof = nil
 	req.PiriPath = []string{"us-east-9", "any-site", "piri-0", "pool-0"}
@@ -674,8 +682,51 @@ func TestPlanFromPlansNothingForTheSamePathAgain(t *testing.T) {
 
 	plan := PlanFrom(state, req)
 
-	if len(plan.Actions) != 0 || len(plan.Blockers) != 0 {
-		t.Errorf("plan = %+v, want no actions and no blockers", plan)
+	want := []string{"set did:key:zIngot's failure domains in hilt, spreading stripes at level 2 across did:web:piri-0.example at us-east-9,any-site,piri-0,pool-0"}
+	if !reflect.DeepEqual(plan.Actions, want) || len(plan.Blockers) != 0 {
+		t.Errorf("actions = %v, blockers = %v, want actions %v and no blockers", plan.Actions, plan.Blockers, want)
+	}
+}
+
+// The level is recorded before hilt is told, so a run that fails at hilt
+// cannot leave hilt holding a level central does not know about.
+func TestApplyRecordsTheLevelEvenWhenHiltFails(t *testing.T) {
+	fakes := newFakes()
+	fakes.hilt.region = "us-east-9"
+	fakes.hilt.setErr = errors.New("any hilt failure")
+	req := testRequest()
+	req.PiriProof = nil
+	req.Level = levelOf(2)
+	state := onboardedPiri(req)
+	state.RecordedPaths = map[string][]string{req.PiriDID: {"us-east-9", "any-site", "piri-0", "pool-0"}}
+
+	_, err := Apply(context.Background(), fakes.deps(), req, PlanFrom(state, req))
+
+	if !errors.Is(err, fakes.hilt.setErr) || !reflect.DeepEqual(fakes.piri.addedLevel, levelOf(2)) {
+		t.Errorf("err = %v, recorded level = %v, want the hilt failure and level 2", err, fakes.piri.addedLevel)
+	}
+}
+
+// A rerun with the recorded level sends it to hilt again, for a run whose
+// hilt write failed after the level was recorded.
+func TestApplySendsHiltTheRecordedLevelWhenItIsGivenAgain(t *testing.T) {
+	fakes := newFakes()
+	fakes.hilt.region = "us-east-9"
+	req := testRequest()
+	req.PiriProof = nil
+	req.Level = levelOf(2)
+	state := onboardedPiri(req)
+	state.RecordedPaths = map[string][]string{req.PiriDID: {"us-east-9", "any-site", "piri-0", "pool-0"}}
+	state.RecordedLevel = levelOf(2)
+
+	if _, err := Apply(context.Background(), fakes.deps(), req, PlanFrom(state, req)); err != nil {
+		t.Fatal(err)
+	}
+
+	got := map[string]any{"nodes": fakes.hilt.nodes, "level": fakes.hilt.level, "recordedLevel": fakes.piri.addedLevel}
+	want := map[string]any{"nodes": []string{"did:web:piri-0.example"}, "level": levelOf(2), "recordedLevel": (*uint64)(nil)}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }
 
