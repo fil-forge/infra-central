@@ -187,16 +187,16 @@ deny in a bucket policy overrides an allow in an identity policy. The role can s
 bucket, which the OpenBao root token runbook does to find a snapshot's key.
 
 The deny names the role it removes rather than the roles it keeps. Any other role in the account
-with broad S3 reads still reads the backups: a new SSO role, and roles this repository does not
-manage. The comments in `terraform/modules/github-actions-iam` mention two CI roles, not managed
-here, that carry `ReadOnlyAccess` or `AdministratorAccess`. Whether they still exist, and in which
-account, is not recorded here. A restore role, and a policy that admits only it and the writers, are
-deferred.
+with broad S3 reads still reads the backups, such as a new SSO role, prod's KMS key admin role
+(which only `AdministratorAccess` sessions can assume), or a role this repository does not manage.
+The comments in `terraform/modules/github-actions-iam` mention two CI roles, not managed here, that
+carry `ReadOnlyAccess` or `AdministratorAccess`. Whether they still exist, and in which account, is
+not recorded here. A restore role, and a policy that admits only it and the writers, are deferred.
 
-CI holds no permission to read them. The apply role's grant on `forge-nodes-backups-*` names
-bucket-level actions only. The ARN pattern also matches the bucket's objects, so it is the action
-list that withholds object access, and the grant's comment says so for whoever edits it next. The
-plan role holds no `s3:GetObject` outside the state bucket.
+This repository's CI roles hold no permission to read them. The apply role's grant on
+`forge-nodes-backups-*` names bucket-level actions only. The ARN pattern also matches the bucket's
+objects, so it is the action list that withholds object access, and the grant's comment says so for
+whoever edits it next. The plan role holds no `s3:GetObject` outside the state bucket.
 
 A change merged to main can still read them. The apply role writes the bucket policy, which can
 grant read access to any principal, and it writes `fc-*` roles, which a Lambda can run as. Every
