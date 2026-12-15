@@ -138,12 +138,14 @@ which "Provision Lambda errors" reports.
 "Ingot volume free space below 10%" watches the filesystems that hold only
 Ingot's cache, today prod-us-east-2's `/mnt/data/fil-one/ingot/blobs`. Ingot
 keeps it near its byte budget by design, so "Appliance free disk space below
-40%" leaves it out and watches every other real filesystem, including
+40%" leaves it out and watches every other local filesystem, including
 prod-us-east-2's `/mnt/data/fil-one/ingot` and
-`/mnt/data/fil-one/ingot/segments`. On staging-eu-central-3 Ingot's data
-directory is on the shared root filesystem, so only the 40% rule covers it. A node that gives Ingot a filesystem at a new path needs the path
-added to `ingot_volume_mountpoint_regex` in
-`terraform/envs/grafana/alerts.tf`.
+`/mnt/data/fil-one/ingot/segments`. The 40% rule and the Forge Regions disk
+panels skip `fuse.rclone` mounts, remote buckets such as staging-eu-central-3's
+`/mnt/data/s3-smithsonian` that report a nominal size. On staging-eu-central-3
+Ingot's data directory is on the shared root filesystem, so only the 40% rule
+covers it. A node that gives Ingot a filesystem at a new path needs the path
+added to `ingot_volume_mountpoint_regex` in `terraform/envs/grafana/alerts.tf`.
 
 | Rule                                                 | Group                    | Source                        | Ticket   |
 | ---------------------------------------------------- | ------------------------ | ----------------------------- | -------- |

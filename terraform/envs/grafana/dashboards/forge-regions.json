@@ -149,7 +149,7 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "max by (region) (\n  1 - node_filesystem_avail_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", fstype!~\"tmpfs|vfat|squashfs|overlay\", mountpoint!~\"/boot.*\"}\n    / node_filesystem_size_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", fstype!~\"tmpfs|vfat|squashfs|overlay\", mountpoint!~\"/boot.*\"}\n)",
+                        "expr": "max by (region) (\n  1 - node_filesystem_avail_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", fstype!~\"tmpfs|vfat|squashfs|overlay|fuse.rclone\", mountpoint!~\"/boot.*\"}\n    / node_filesystem_size_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", fstype!~\"tmpfs|vfat|squashfs|overlay|fuse.rclone\", mountpoint!~\"/boot.*\"}\n)",
                         "format": "time_series",
                         "instant": false,
                         "legendFormat": "{{region}}",
@@ -2426,7 +2426,7 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "1 - node_filesystem_avail_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", fstype!~\"tmpfs|vfat|squashfs|overlay\", mountpoint!~\"/boot.*\"}\n  / node_filesystem_size_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", fstype!~\"tmpfs|vfat|squashfs|overlay\", mountpoint!~\"/boot.*\"}",
+                        "expr": "1 - node_filesystem_avail_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", fstype!~\"tmpfs|vfat|squashfs|overlay|fuse.rclone\", mountpoint!~\"/boot.*\"}\n  / node_filesystem_size_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", fstype!~\"tmpfs|vfat|squashfs|overlay|fuse.rclone\", mountpoint!~\"/boot.*\"}",
                         "format": "time_series",
                         "instant": false,
                         "legendFormat": "{{mountpoint}}",
@@ -2550,7 +2550,7 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "1 - node_filesystem_files_free{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", fstype!~\"tmpfs|vfat|squashfs|overlay\", mountpoint!~\"/boot.*\"}\n  / node_filesystem_files{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", fstype!~\"tmpfs|vfat|squashfs|overlay\", mountpoint!~\"/boot.*\"}",
+                        "expr": "1 - node_filesystem_files_free{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", fstype!~\"tmpfs|vfat|squashfs|overlay|fuse.rclone\", mountpoint!~\"/boot.*\"}\n  / node_filesystem_files{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", fstype!~\"tmpfs|vfat|squashfs|overlay|fuse.rclone\", mountpoint!~\"/boot.*\"}",
                         "format": "time_series",
                         "instant": false,
                         "legendFormat": "{{mountpoint}}",

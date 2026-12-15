@@ -137,8 +137,10 @@ locals {
   # The same filesystem filter the dashboards use, less Ingot's volumes. What
   # wants watching is the control and Piri volumes, but their mountpoints differ
   # between node layouts, so this covers every real filesystem instead -- a
-  # superset, and one that needs no per-node edit.
-  filesystem_matcher = "${local.appliance_matcher}, fstype!~\"tmpfs|vfat|squashfs|overlay\", mountpoint!~\"/boot.*|${local.ingot_volume_mountpoint_regex}\""
+  # superset, and one that needs no per-node edit. fuse.rclone is a remote
+  # bucket mounted with rclone, such as staging-eu-central-3's
+  # /mnt/data/s3-smithsonian: it reports a nominal 1 PiB size and no local disk.
+  filesystem_matcher = "${local.appliance_matcher}, fstype!~\"tmpfs|vfat|squashfs|overlay|fuse.rclone\", mountpoint!~\"/boot.*|${local.ingot_volume_mountpoint_regex}\""
 
   ingot_volume_matcher = "${local.appliance_matcher}, mountpoint=~\"${local.ingot_volume_mountpoint_regex}\""
 
@@ -1601,7 +1603,7 @@ resource "grafana_rule_group" "appliance" {
 
     annotations = {
       summary          = "{{ $labels.appliance }} has less than 40% free on {{ $labels.mountpoint }}"
-      description      = "{{ $labels.node }} is below 40% free on {{ $labels.mountpoint }}. Volumes and their sizes are in infra-nodes' terraform/modules/node."
+      description      = "{{ $labels.node }} is below 40% free on {{ $labels.mountpoint }}. Each node's filesystems and their sizes are in infra-nodes' docs/RUNBOOK.md, \"3. The node's host\"."
       runbook_url      = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#when-something-is-wrong"
       dashboard_url    = "${local.regions_dashboard}&viewPanel=8"
       __dashboardUid__ = "forge-regions"
