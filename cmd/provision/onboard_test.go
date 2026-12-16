@@ -147,3 +147,23 @@ func TestDecodePiriProofRefusesUndecodableBase64(t *testing.T) {
 		t.Fatalf("got %v, want an error naming the field", err)
 	}
 }
+
+func TestValidateOnboardRequestRefusesAPathEntryItCannotRecord(t *testing.T) {
+	cases := map[string][]string{
+		"an empty entry": {"us-east-9", "", "piri-0", "pool-0"},
+		"a comma in one": {"us-east-9", "any,site", "piri-0", "pool-0"},
+	}
+	for desc, path := range cases {
+		t.Run(desc, func(t *testing.T) {
+			err := validateOnboardRequest(Request{
+				Region:   "us-east-9",
+				PiriDID:  "did:web:piri.example",
+				PiriURL:  "https://piri.example",
+				PiriPath: path,
+			})
+			if err == nil || !strings.Contains(err.Error(), "piri_path") {
+				t.Fatalf("got %v, want a refusal naming the field", err)
+			}
+		})
+	}
+}

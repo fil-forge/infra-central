@@ -37,7 +37,7 @@ func seededSecrets() map[string]map[string]string {
 	return map[string]map[string]string{
 		"sprue":           {"identity": "arn:sprue/identity"},
 		"delegator":       {"identity": "arn:delegator/identity", "transactor-key": "arn:delegator/transactor-key"},
-		"signing-service": {"payer-key": "arn:signing-service/payer-key"},
+		"signing-service": {"signing-key": "arn:signing-service/signing-key"},
 	}
 }
 
@@ -51,11 +51,11 @@ func TestReplicateKeysReplicatesEverySecretWalletsFirstThenWaitsForEach(t *testi
 
 	want := []string{
 		"replicate arn:delegator/transactor-key -> eu-central-1",
-		"replicate arn:signing-service/payer-key -> eu-central-1",
+		"replicate arn:signing-service/signing-key -> eu-central-1",
 		"replicate arn:delegator/identity -> eu-central-1",
 		"replicate arn:sprue/identity -> eu-central-1",
 		"wait arn:delegator/transactor-key -> eu-central-1",
-		"wait arn:signing-service/payer-key -> eu-central-1",
+		"wait arn:signing-service/signing-key -> eu-central-1",
 		"wait arn:delegator/identity -> eu-central-1",
 		"wait arn:sprue/identity -> eu-central-1",
 	}
@@ -89,7 +89,7 @@ func TestReplicateKeysReportsOnlyTheReplicasItAdded(t *testing.T) {
 	want := Response{
 		Secrets:             seededSecrets(),
 		BackupReplicaRegion: "eu-central-1",
-		Replicated:          []string{"forge-central/test/signing-service/payer-key"},
+		Replicated:          []string{"forge-central/test/signing-service/signing-key"},
 	}
 	if !reflect.DeepEqual(*resp, want) {
 		t.Errorf("response = %+v, want %+v", *resp, want)

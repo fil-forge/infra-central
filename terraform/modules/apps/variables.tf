@@ -175,3 +175,17 @@ variable "log_forwarding" {
   })
   default = null
 }
+
+variable "signer_allowed_sources" {
+  description = "Appliance egress addresses the signing service admits, by region label, read from the platform root. Null admits any source. An empty map gives the service no public route at all, since an ALB rule cannot match an empty source list."
+  type        = map(string)
+
+  # Listener priorities 150 to 199 are the signing service's: forwarding rules
+  # from 150, three addresses each, and the refusal fixed at 199. 100 addresses
+  # take 34 rules, up to 183, which leaves the load balancer's default quota of
+  # 100 rules room for every other service.
+  validation {
+    condition     = var.signer_allowed_sources == null ? true : length(distinct(values(var.signer_allowed_sources))) <= 100
+    error_message = "The signing service admits at most 100 distinct addresses: 34 forwarding rules from listener priority 150, with the refusal at 199."
+  }
+}

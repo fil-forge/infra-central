@@ -84,13 +84,13 @@ var appDatabases = []string{
 }
 
 // resettableStages are the stages whose app state is disposable.
-var resettableStages = []string{"dev", "staging"}
+var resettableStages = []string{"staging"}
 
 // productionStage can be reset only by a request that says so.
 const productionStage = "prod"
 
-// checkResettableStage refuses every stage but dev and staging, and prod
-// unless the request allows it. The guard lives in the phase rather than only
+// checkResettableStage refuses every stage but staging, and prod unless
+// the request allows it. The guard lives in the phase rather than only
 // in the script, because the Lambda can be invoked without the script.
 func checkResettableStage(stage string, allowProduction bool) error {
 	if slices.Contains(resettableStages, stage) {

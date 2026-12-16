@@ -40,7 +40,7 @@ address. Add the site to the stage's map, keyed by its region label:
 
 ```hcl
 prod = {
-  us-east-9 = {
+  us-west-9 = {
     public_ip  = "203.0.113.7"
     private_ip = "10.21.0.2/32"
   }
@@ -210,7 +210,9 @@ database. The decision record's rehearsal steps apply to this cluster too, with
 To drop the Aurora cluster instead of performing a data reset, set `pandora_db = null` in the
 stage's platform root and merge. CI deletes the cluster, with no final snapshot when `protect` is
 off, along with its subnets, security group and parameter group. The VPN stays, with its tunnel
-addresses and keys.
+addresses and keys. With `protect` on, as on prod, deletion protection refuses the delete: merge
+`protect = false` first, which also drops the final snapshot, and drop the cluster in a later pull
+request.
 
 Removing the VPN as well means deleting the stage's sites from `pandora_sites`, in the same
 pull request or a later one. New tunnels later get new addresses and keys. Removing prod's last

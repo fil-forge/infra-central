@@ -13,47 +13,6 @@ import (
 	"github.com/openbao/openbao/api/v2"
 )
 
-// A second live token for one node is the state minting must never reach, so
-// what it does when a region already has an accessor on record is worth
-// pinning.
-func TestDecideTokenAction(t *testing.T) {
-	cases := []struct {
-		desc      string
-		tokenLive bool
-		reissue   bool
-		want      string
-	}{
-		{
-			desc: "the recorded token has lapsed",
-			want: tokenActionMint,
-		},
-		{
-			desc:    "the recorded token has lapsed and reissue was asked for anyway",
-			reissue: true,
-			want:    tokenActionMint,
-		},
-		{
-			desc:      "the recorded token is live",
-			tokenLive: true,
-			want:      tokenActionSkip,
-		},
-		{
-			desc:      "the recorded token is live and reissue was asked for",
-			tokenLive: true,
-			reissue:   true,
-			want:      tokenActionReissue,
-		},
-	}
-
-	for _, c := range cases {
-		t.Run(c.desc, func(t *testing.T) {
-			if got := decideTokenAction(c.tokenLive, c.reissue); got != c.want {
-				t.Errorf("decideTokenAction(%v, %v) = %q, want %q", c.tokenLive, c.reissue, got, c.want)
-			}
-		})
-	}
-}
-
 // A typo in a duration is caught while nothing has been changed yet, because the
 // alternative is discovering it halfway through a reissue.
 func TestValidateTokenDurations(t *testing.T) {
@@ -101,7 +60,7 @@ func TestRecordMintedAccessorRevokesTheTokenWhenTheWriteFails(t *testing.T) {
 	bao := &fakeTokenStore{}
 	client := newTokenClient(t, bao)
 
-	err := recordMintedAccessor(context.Background(), client, failingRecorder{}, "appliance/us-east-9", "acc-1")
+	err := recordMintedAccessor(context.Background(), client, failingRecorder{}, "appliance/us-east-9", "a/unseal-token.accessor", "acc-1")
 	if err == nil {
 		t.Fatal("recordMintedAccessor() = nil, want the write error")
 	}
@@ -114,7 +73,7 @@ func TestRecordMintedAccessorRevokesTheTokenWhenTheWriteFails(t *testing.T) {
 func TestRecordMintedAccessorNamesTheAccessorWhenRevokingAlsoFails(t *testing.T) {
 	client := newTokenClient(t, &fakeTokenStore{revokeStatus: http.StatusForbidden})
 
-	err := recordMintedAccessor(context.Background(), client, failingRecorder{}, "appliance/us-east-9", "acc-1")
+	err := recordMintedAccessor(context.Background(), client, failingRecorder{}, "appliance/us-east-9", "a/unseal-token.accessor", "acc-1")
 	if err == nil || !strings.Contains(err.Error(), "acc-1") {
 		t.Fatalf("recordMintedAccessor() = %v, want an error naming accessor acc-1", err)
 	}
@@ -124,7 +83,7 @@ func TestRecordMintedAccessorKeepsTheTokenWhenTheWriteSucceeds(t *testing.T) {
 	bao := &fakeTokenStore{}
 	client := newTokenClient(t, bao)
 
-	if err := recordMintedAccessor(context.Background(), client, recordingRecorder{}, "appliance/us-east-9", "acc-1"); err != nil {
+	if err := recordMintedAccessor(context.Background(), client, recordingRecorder{}, "appliance/us-east-9", "a/unseal-token.accessor", "acc-1"); err != nil {
 		t.Fatal(err)
 	}
 	if len(bao.revoked) != 0 {

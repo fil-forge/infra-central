@@ -7,7 +7,7 @@
 # load balancer.
 #
 # Off by default. It carries a fixed hourly charge plus premium data transfer,
-# and neither of its benefits applies to a dev stage nothing dials into.
+# and neither of its benefits applies to a stage nothing dials into.
 #
 # Note for a teardown done by hand: with client IP preservation on, Global
 # Accelerator puts its own managed network interfaces in the ALB's subnets.

@@ -6,9 +6,9 @@
 # through here, so a change to the file's shape lands in one place.
 #
 # Usage:
-#   scripts/set-pin.sh [--stage <dev|staging|prod>] <service> <sha256:...>
+#   scripts/set-pin.sh [--stage <staging|prod>] <service> <sha256:...>
 #
-# The stage defaults to dev. Example:
+# The stage defaults to staging. Example:
 #   scripts/set-pin.sh sprue "$(crane digest ghcr.io/fil-forge/sprue:main)"
 #
 # Prints `changed=true` on stdout when the file was rewritten and
@@ -24,11 +24,11 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: scripts/set-pin.sh [--stage <dev|staging|prod>] <service> <sha256:...>" >&2
+  echo "usage: scripts/set-pin.sh [--stage <staging|prod>] <service> <sha256:...>" >&2
   exit 2
 }
 
-STAGE=dev
+STAGE=staging
 case "${1-}" in
   -h|--help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   --stage)   STAGE="${2-}"; shift 2 2>/dev/null || usage ;;
@@ -44,7 +44,7 @@ shift 2 2>/dev/null || usage
 [ $# -eq 0 ] || { echo "ERROR: unexpected argument: $1" >&2; exit 2; }
 
 case "$STAGE" in
-  dev|staging|prod) ;;
+  staging|prod) ;;
   *) echo "ERROR: unknown stage '$STAGE'" >&2; exit 1 ;;
 esac
 

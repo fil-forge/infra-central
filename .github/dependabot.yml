@@ -8,11 +8,13 @@
 # style; a `ci:` or `chore:` prefix would make its commits the only ones in the
 # log wearing one.
 #
-# Three versioned things are deliberately absent, because no ecosystem reaches
-# them: the OpenBao image digest defaulted in modules/platform/openbao, the
-# per-service image digests in terraform/envs/dev/apps/terraform.tfvars, and
-# TOFU_VERSION in the two workflows. The service digests have their own mechanism
-# in bump-deployed-image.yml. The other two are bumped by hand.
+# Four versioned things are deliberately absent, because no ecosystem reaches
+# them: the OpenBao image digest and its awskms seal plugin's OCI image digest,
+# both defaulted in modules/platform/openbao and modules/platform, the
+# per-service image digests in terraform/envs/*/apps/terraform.tfvars, and
+# TOFU_VERSION in the two workflows. The service digests have their own
+# mechanism in bump-deployed-image.yml. The rest are bumped by hand, and the
+# OpenBao image and its plugin move together.
 version: 2
 
 updates:
@@ -118,7 +120,6 @@ updates:
   # root, which is the same diff in every one of them.
   - package-ecosystem: opentofu
     directories:
-      - /terraform/envs/dev/*
       - /terraform/envs/staging/*
       - /terraform/envs/prod/*
       - /terraform/envs/bootstrap/*/*

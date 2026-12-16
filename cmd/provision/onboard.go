@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/fil-forge/ucantone/did"
@@ -58,6 +59,8 @@ func (d *deps) onboardPhase(ctx context.Context, req Request) (*Response, error)
 		PiriProof:         piriProof,
 		Weight:            intOrDefault(req.Weight, defaultWeight),
 		ReplicationWeight: intOrDefault(req.ReplicationWeight, defaultReplicationWeight),
+		PiriPath:          req.PiriPath,
+		Level:             req.Level,
 	}
 
 	if err := d.requireProvisionedRegion(ctx, req.Region); err != nil {
@@ -127,21 +130,28 @@ func decodePiriProof(req Request) ([]byte, error) {
 //
 // A mistyped --region is otherwise accepted, and hilt registers the Ingot under
 // the typo permanently: it has no command to move a provider, so the region
-// would have to be retired and onboarded again. The recorded token accessor is the
+// would have to be retired and onboarded again. A recorded token accessor is the
 // evidence that the label is real, because an appliance cannot hold the DIDs
 // this phase is given without having unsealed with a token minted for exactly
 // that label.
 func (d *deps) requireProvisionedRegion(ctx context.Context, region string) error {
-	_, found, err := d.store.LookupPublic(ctx, applianceService(region), unsealTokenAccessorKey)
+	found, err := regionHasTokenOnRecord(ctx, d.store, region)
 	if err != nil {
 		return err
 	}
 	if !found {
 		return fmt.Errorf(
-			"no unseal token was ever minted for region %q, so either the label is a typo or the appliance is not provisioned; check the region against the stage's appliance_regions and run scripts/mint-appliance-credentials.sh first",
+			"no unseal token was ever minted for region %q, so either the label is a typo or the appliance is not provisioned; check the region against the stage's appliances and run scripts/mint-appliance-credentials.sh first",
 			region)
 	}
 	return nil
+}
+
+// regionHasTokenOnRecord reports whether any machine of the region has an
+// accessor on record.
+func regionHasTokenOnRecord(ctx context.Context, store applianceTokenStore, region string) (bool, error) {
+	machines, err := recordedMachineAccessors(ctx, store, region)
+	return len(machines) > 0, err
 }
 
 func validateOnboardRequest(req Request) error {
@@ -164,6 +174,13 @@ func validateOnboardRequest(req Request) error {
 	}
 	if len(missing) > 0 {
 		return fmt.Errorf("the onboard phase needs %v; all of it comes from the appliance", missing)
+	}
+
+	// A path is recorded comma-separated, so an entry may not hold a comma.
+	if req.PiriPath != nil && slices.ContainsFunc(req.PiriPath, func(entry string) bool {
+		return entry == "" || strings.Contains(entry, ",")
+	}) {
+		return fmt.Errorf("piri_path %q: every entry has to be non-empty and hold no comma", req.PiriPath)
 	}
 
 	host, err := piriParameterName(req.PiriDID)

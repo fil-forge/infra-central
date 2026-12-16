@@ -19,6 +19,9 @@
 // apply must not move money, issue a credential or delete a registration. An
 // operator runs each one through a script in scripts/ that shows the plan and
 // asks before acting. The switch in handle lists them all.
+//
+// The same image also runs the fwss-watch function, which reads the stage's
+// FWSS proxy on a schedule; see fwsswatch.go.
 package main
 
 import (
@@ -66,6 +69,10 @@ type Request struct {
 	// key that neither one names.
 	ApplianceRegions        []string `json:"appliance_regions,omitempty"`
 	RetiredApplianceRegions []string `json:"retired_appliance_regions,omitempty"`
+	// ApplianceMachines lists each live region's machines by their one-letter
+	// suffix, and must list every live region: the phase revokes the token and
+	// deletes the role of any machine Central knows and the list leaves out.
+	ApplianceMachines map[string][]string `json:"appliance_machines,omitempty"`
 
 	// --- appliance-token, appliance-backup-key and retire phases ---
 
@@ -77,8 +84,11 @@ type Request struct {
 
 	// --- appliance-token phase only ---
 
-	// NodeCIDR is the node's egress address, its Elastic IP as a /32. The token
-	// is bound to it and is worthless anywhere else.
+	// Machine is the one-letter suffix of the machine the token is for, as the
+	// stage's appliances list it.
+	Machine string `json:"machine,omitempty"`
+	// NodeCIDR is the machine's egress address as a /32. The token is bound to
+	// it and is worthless anywhere else.
 	NodeCIDR string `json:"node_cidr,omitempty"`
 	// Period overrides the default in appliancetoken.go.
 	Period string `json:"period,omitempty"`
@@ -117,9 +127,15 @@ type Request struct {
 	// Weights default to smelt's 100/100.
 	Weight            int `json:"weight,omitempty"`
 	ReplicationWeight int `json:"replication_weight,omitempty"`
+	// PiriPath is the Piri's failure domain path, widest first: region, site,
+	// enclosure, disk. Recorded once per Piri.
+	PiriPath []string `json:"piri_path,omitempty"`
+	// Level is the index into each path that the region's stripes are spread
+	// across. Recorded once per region; omitted, the recorded one holds.
+	Level *uint64 `json:"level,omitempty"`
 
 	// --- fund, appliance-token, appliance-backup-key, appliance-root-store,
-	// onboard, retire and reset-apps phases ---
+	// onboard, retire, reset-apps, mint-next and promote-next phases ---
 
 	// Confirm must be true before a phase signs or mints anything. Without it
 	// the phase reports its plan and stops, so no invocation moves money or
@@ -143,9 +159,13 @@ type Request struct {
 
 	// --- fund phase only ---
 
-	// Amounts are decimal USDFC strings exactly as the operator typed them, so
-	// the number shown in the confirmation prompt is the number that is signed.
-	// Empty means the default.
+	// Token names the payment token to fund: "usdfc", or a name from the
+	// stage's payment_tokens. Empty means USDFC.
+	Token string `json:"token,omitempty"`
+
+	// Amounts are decimal strings in whole tokens of Token, exactly as the
+	// operator typed them, so the number shown in the confirmation prompt is
+	// the number that is signed. Empty means the default.
 	Deposit         string `json:"deposit,omitempty"`
 	LockupAllowance string `json:"lockup_allowance,omitempty"`
 	RateAllowance   string `json:"rate_allowance,omitempty"`
@@ -187,6 +207,13 @@ type Response struct {
 	// region. Retired lists the regions this invocation destroyed keys for.
 	ApplianceKeys     []string `json:"appliance_keys,omitempty"`
 	RetiredAppliances []string `json:"retired_appliances,omitempty"`
+	// ApplianceMachines echoes the machines the vault phase reconciled, keyed
+	// by region. Terraform checks it against what it sent, so an image that
+	// does not reconcile machines fails the apply.
+	// RemovedMachines lists the machines, as <region>-<machine>, whose token
+	// this invocation revoked because the list no longer names them.
+	ApplianceMachines map[string][]string `json:"appliance_machines,omitempty"`
+	RemovedMachines   []string            `json:"removed_machines,omitempty"`
 
 	// DryRun is true when a phase reported a plan without acting.
 	DryRun     bool         `json:"dry_run,omitempty"`
@@ -227,6 +254,11 @@ type Response struct {
 	// carry only database names and a count of secrets.
 	ResetAppsPlan   *ResetAppsPlan   `json:"reset_apps_plan,omitempty"`
 	ResetAppsResult *ResetAppsResult `json:"reset_apps_result,omitempty"`
+
+	// NextKeysPlan and NextKeysResult belong to the mint-next and
+	// promote-next phases, and carry only names and addresses.
+	NextKeysPlan   *NextKeys `json:"next_keys_plan,omitempty"`
+	NextKeysResult *NextKeys `json:"next_keys_result,omitempty"`
 }
 
 // baseLogger is the logger every invocation's default logger derives from.
@@ -234,6 +266,10 @@ var baseLogger = slog.New(slog.NewJSONHandler(os.Stderr, nil))
 
 func main() {
 	slog.SetDefault(baseLogger)
+	if os.Getenv("FORGE_FUNCTION") == fwssWatchFunction {
+		lambda.Start(fwssWatch)
+		return
+	}
 	lambda.Start(handle)
 }
 
@@ -289,9 +325,13 @@ func handle(ctx context.Context, req Request) (*Response, error) {
 		return deps.retirePhase(ctx, req)
 	case "reset-apps":
 		return deps.resetAppsPhase(ctx, req)
+	case "mint-next":
+		return deps.mintNextPhase(ctx, req)
+	case "promote-next":
+		return deps.promoteNextPhase(ctx, req)
 	default:
 		return nil, fmt.Errorf(
-			"unknown phase %q; want \"seed\", \"vault\", \"analyze\", \"fund\", \"appliance-token\", \"appliance-backup-key\", \"appliance-root-store\", \"onboard\", \"retire\" or \"reset-apps\"", req.Phase)
+			"unknown phase %q; want \"seed\", \"vault\", \"analyze\", \"fund\", \"appliance-token\", \"appliance-backup-key\", \"appliance-root-store\", \"onboard\", \"retire\", \"reset-apps\", \"mint-next\" or \"promote-next\"", req.Phase)
 	}
 }
 

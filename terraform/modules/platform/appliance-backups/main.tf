@@ -3,9 +3,10 @@
 #
 # The bucket is locked in compliance mode, so no credential, an administrator's
 # included, can delete or overwrite a backup until its retention ends. Each
-# region's user can add objects under its own prefix and read nothing but the
-# Postgres timeline history files WAL-G checks before it uploads one. Why it is
-# shaped this way is in docs/decisions/2026-11-appliance-backup-target.md.
+# region's user can add objects under its own prefix and read nothing but two
+# kinds of small file WAL-G checks before an upload: Postgres timeline history
+# files and base backup stop sentinels. Why it is shaped this way is in
+# docs/decisions/2026-11-appliance-backup-target.md.
 #
 # The access keys are not created here. The provision Lambda's
 # appliance-backup-key phase mints them, so no secret enters Terraform state.
@@ -89,9 +90,16 @@ resource "aws_s3_bucket_public_access_block" "this" {
 
 # An object's current version gets a delete marker once its retention ends, and
 # the version behind it is deleted a day later, after its lock has lapsed. A
-# backup is therefore gone 36 days after it was written. A put to an existing
-# key leaves the earlier version locked and noncurrent, and it goes the day
-# after its own retention ends.
+# backup is therefore gone a day after its retention ends, retention_days + 1
+# days after it was written. A put to an existing key leaves the earlier version
+# locked and noncurrent, and it goes the day after its own retention ends.
+#
+# Lifecycle rules apply to every object already in the bucket, so a change to
+# retention_days reaches backups written before it. The lock each version took
+# when it was written does not change: compliance mode cannot shorten it. After
+# a cut, a backup older than the new retention gets its delete marker at the
+# next lifecycle run, and its version stays, stored and billed, until the day
+# after its original lock lapses.
 resource "aws_s3_bucket_lifecycle_configuration" "this" {
   bucket = aws_s3_bucket.this.id
 
@@ -217,9 +225,20 @@ data "aws_iam_policy_document" "writer" {
     resources = ["${aws_s3_bucket.this.arn}/${each.key}/postgres/*.history*"]
   }
 
-  # Lets the read above answer 404 for a history file that does not exist yet,
-  # where without ListBucket S3 answers 403 and WAL-G fails. The prefix keeps
-  # each appliance from listing the key names of every other region's backups.
+  # From v3.0.10, WAL-G checks whether a base backup's stop sentinel already
+  # exists before it uploads the backup, and goes ahead only on a 404. A
+  # sentinel holds backup metadata (WAL positions, sizes, times, the host name
+  # and data directory) and no table data.
+  statement {
+    sid       = "ReadOwnBackupStopSentinels"
+    actions   = ["s3:GetObject"]
+    resources = ["${aws_s3_bucket.this.arn}/${each.key}/postgres/*_backup_stop_sentinel.json"]
+  }
+
+  # Lets the reads above answer 404 for a file that does not exist yet, where
+  # without ListBucket S3 answers 403 and WAL-G fails, and lets WAL-G list a
+  # base backup's folder before it uploads one. The prefix keeps each appliance
+  # from listing the key names of every other region's backups.
   statement {
     sid       = "ListOwnPrefix"
     actions   = ["s3:ListBucket"]

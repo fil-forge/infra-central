@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
 # Fail if the dashboards' stage picker and alert_stages have drifted apart.
 #
-# There is one list of stages and one rule about it: the picker is alert_stages
-# with dev in front. dev exists and is worth looking at, but nothing alerts on
-# it -- it runs no cAdvisor, and the container rules say so -- so it is the
-# standing exception rather than a second list to keep in step.
+# There is one list of stages: the picker offers the stages in alert_stages, in
+# the same order.
 #
 # They cannot be one file. The dashboards carry Grafana's own ${...}
 # interpolation, so templatefile() cannot generate them, and Terraform patching
@@ -27,13 +25,13 @@ if [ -z "$stages" ]; then
   echo "could not read alert_stages from $tfvars" >&2
   exit 1
 fi
-expected="dev,$stages"
+expected="$stages"
 
 status=0
 for file in "$root"/dashboards/*.json; do
   actual="$(jq -r '.spec.variables[] | select(.spec.name == "stage") | .spec.query' "$file")"
   if [ "$actual" != "$expected" ]; then
-    printf '%s\n  stage picker: %s\n  alert_stages + dev: %s\n' "$file" "$actual" "$expected" >&2
+    printf '%s\n  stage picker: %s\n  alert_stages: %s\n' "$file" "$actual" "$expected" >&2
     status=1
   fi
 done

@@ -3,6 +3,8 @@ package main
 import (
 	"strings"
 	"testing"
+
+	"github.com/fil-forge/infra-central/internal/fund"
 )
 
 // setRequiredEnv sets every variable loadConfig requires, in us-east-2.
@@ -40,5 +42,55 @@ func TestLoadConfigAcceptsABackupReplicaInAnotherRegion(t *testing.T) {
 	}
 	if cfg.BackupReplicaRegion != "eu-central-1" {
 		t.Errorf("BackupReplicaRegion = %q, want eu-central-1", cfg.BackupReplicaRegion)
+	}
+}
+
+// A stage that configures no payment tokens funds USDFC at 18 decimals, as
+// every stage did before tokens were configurable.
+func TestFundDefaultsToUSDFCAt18Decimals(t *testing.T) {
+	setRequiredEnv(t)
+	t.Setenv("FORGE_USDFC_ADDRESS", "0xb3042734b608a1B16e9e86B374A3f3e389B4cDf0")
+
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatalf("loadConfig() error = %v", err)
+	}
+	token, err := cfg.paymentToken("")
+	if err != nil {
+		t.Fatalf("paymentToken(\"\") error = %v", err)
+	}
+	want := fund.Token{Symbol: "USDFC", Address: "0xb3042734b608a1B16e9e86B374A3f3e389B4cDf0", Decimals: 18}
+	if token != want {
+		t.Errorf("paymentToken(\"\") = %+v, want %+v", token, want)
+	}
+	if _, err := cfg.paymentToken("fftt"); err == nil {
+		t.Error("paymentToken(\"fftt\") succeeded in a stage that configures no such token")
+	}
+}
+
+func TestFundReadsAConfiguredPaymentToken(t *testing.T) {
+	setRequiredEnv(t)
+	t.Setenv("FORGE_PAYMENT_TOKENS", `{"fftt":{"address":"0xCaBab4e06A411c374d7BCFC8DF0f84D87f5c0d13","decimals":6}}`)
+
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatalf("loadConfig() error = %v", err)
+	}
+	token, err := cfg.paymentToken("fftt")
+	if err != nil {
+		t.Fatalf("paymentToken(\"fftt\") error = %v", err)
+	}
+	want := fund.Token{Symbol: "fftt", Address: "0xCaBab4e06A411c374d7BCFC8DF0f84D87f5c0d13", Decimals: 6}
+	if token != want {
+		t.Errorf("paymentToken(\"fftt\") = %+v, want %+v", token, want)
+	}
+}
+
+func TestLoadConfigRefusesAPaymentTokenWithoutDecimals(t *testing.T) {
+	setRequiredEnv(t)
+	t.Setenv("FORGE_PAYMENT_TOKENS", `{"fftt":{"address":"0xCaBab4e06A411c374d7BCFC8DF0f84D87f5c0d13"}}`)
+
+	if _, err := loadConfig(); err == nil || !strings.Contains(err.Error(), "fftt has no decimals") {
+		t.Errorf("loadConfig() error = %v, want one naming the missing decimals", err)
 	}
 }

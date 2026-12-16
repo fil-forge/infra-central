@@ -198,9 +198,9 @@ resource "aws_iam_role_policy" "firehose" {
 # `aws_log_group` label and the account as `account_id`, and turns every
 # `lbl_`-prefixed common attribute into a label with the prefix removed. Loki
 # then derives `service_name` from `service`. That is what makes one Firehose
-# per stage enough: `{aws_log_group="/forge-central/dev/hilt"}` selects a
-# service, `{service_name="forge-central-dev"}` a stage. docs/observability.md
-# has the rest of the label glossary.
+# per stage enough: `{aws_log_group="/forge-central/staging/hilt"}` selects a
+# service, `{service_name="forge-central-staging"}` a stage.
+# docs/observability.md has the rest of the label glossary.
 
 resource "aws_kinesis_firehose_delivery_stream" "logs" {
   for_each = local.log_firehose_name

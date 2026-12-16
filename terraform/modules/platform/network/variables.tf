@@ -1,5 +1,5 @@
 variable "stage" {
-  description = "Deployment stage, e.g. dev or prod. Namespaces every resource."
+  description = "Deployment stage, e.g. staging or prod. Namespaces every resource."
   type        = string
 }
 

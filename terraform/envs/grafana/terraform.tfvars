@@ -41,12 +41,10 @@ loki_datasource_uid = "grafanacloud-logs"
 # no_data_state is NoData quiet while a prod reset leaves prod with nothing to
 # report.
 #
-# The dashboards' stage picker is this list with dev in front: dev exists and is
-# worth looking at, but nothing alerts on it, so it is the standing exception
-# rather than a second list. Adding a stage here means adding it to both
-# dashboards' stage variable too -- scripts/check-stage-picker.sh fails the
-# build if they drift, which is what keeps alerts firing for a stage no
-# dashboard offers from going unnoticed.
+# The dashboards' stage picker offers this list. Adding a stage here means
+# adding it to both dashboards' stage variable too -- scripts/check-stage-picker.sh
+# fails the build if they drift, which is what keeps alerts firing for a stage
+# no dashboard offers from going unnoticed.
 alert_stages = ["staging", "prod"]
 
 # The live appliances of the alert stages: <stage>-<region> for every label in
@@ -55,6 +53,14 @@ alert_stages = ["staging", "prod"]
 # "Appliance has stopped reporting" from firing for it.
 # scripts/check-appliance-regions.sh fails the build when the two disagree.
 live_appliances = ["staging-eu-central-3", "prod-us-east-2"]
+
+# Every machine of those appliances, as <stage>-<region>/<machine>: each one in
+# the stages' appliances maps. "Appliance has stopped reporting" watches each by
+# its filone_machine label. A machine added to a map goes on this list in the
+# same commit, and pages from about 25 minutes after the grafana apply until it
+# first reports. scripts/check-appliance-regions.sh fails the build when the two
+# disagree.
+live_machines = ["staging-eu-central-3/a", "staging-eu-central-3/b", "prod-us-east-2/a"]
 
 # The alert_stages whose appliances push backups to central: those whose
 # platform root sets appliance_backups. scripts/check-backup-stages.sh fails the

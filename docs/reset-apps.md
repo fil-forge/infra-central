@@ -1,6 +1,6 @@
 # Resetting a stage's app state
 
-`make reset-apps STAGE=dev` (or `staging`) wipes everything central's apps have
+`make reset-apps STAGE=staging` wipes everything central's apps have
 stored and keeps the platform they run on. Use it when a stage has to forget its
 appliances: a node rebuilt from scratch, a node moving from one Piri to several,
 or test data that is no longer worth keeping. Production refuses it, in the
@@ -19,10 +19,10 @@ services back up.
 - **OpenBao and its `openbao` database.** The transit keys, each appliance's
   unseal token and hilt's AppRole are untouched, so no vault phase, no new
   unseal token and no trigger bump is needed.
-- **`signing-service/payer-key` and `delegator/transactor-key`.** Real funds
+- **`signing-service/signing-key` and `delegator/transactor-key`.** Real funds
   live at these addresses.
 - **Every service identity and the three central proofs.**
-- **Each region's `unseal-token.accessor` and `hilt-ingot-s3-proof`.** hilt's key
+- **Each machine's `unseal-token.accessor` and each region's `hilt-ingot-s3-proof`.** hilt's key
   and the Ingot DID are unchanged, so the stored delegation still verifies and
   the node keeps its copy.
 
@@ -71,16 +71,16 @@ scripts/host/reset-apps.sh
 It disables `filone-reconcile.timer`, stops the apps, drops the Ingot and Piri
 databases, empties their data directories and leaves the apps stopped, so
 nothing on the node calls central during the next step. The timer has to stay
-off: a reconcile pass starts any app container that is not running. See "Reset the apps on dev or staging" in infra-nodes'
+off: a reconcile pass starts any app container that is not running. See "Reset the apps" in infra-nodes'
 [RUNBOOK](https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md).
 
 ### 2. Reset central
 
 ```bash
-make reset-apps STAGE=dev
+make reset-apps STAGE=staging
 ```
 
-The script prints what the Lambda would wipe and asks for `reset-dev` before it
+The script prints what the Lambda would wipe and asks for `reset-staging` before it
 changes anything. It then scales sprue, hilt, swarf, plc and the delegator to
 zero, runs the `reset-apps` phase, empties the `delegation` bucket and the
 Piri records, and scales the services back up. signing-service and
@@ -103,20 +103,27 @@ drops the databases again and loses any onboarding done since. Finish the purge
 with that time:
 
 ```bash
-make reset-apps STAGE=dev RESET_ARGS='--purge-agent-messages-before 2026-11-13T09:41:07Z'
+make reset-apps STAGE=staging RESET_ARGS='--purge-agent-messages-before 2026-11-13T09:41:07Z'
 ```
 
 Leaving the old versions in place costs only storage.
 
 ### 3. Bring the node back
 
-On the appliance host, run keygen, deploy the apps and turn reconcile back on:
+On the appliance host, run keygen, start the apps with `provision-apps.sh` and
+turn reconcile back on:
 
 ```bash
 scripts/host/keygen.sh
-scripts/host/deploy-apps.sh
+scripts/host/provision-apps.sh
 systemctl enable --now filone-reconcile.timer
 ```
+
+`provision-apps.sh` is the only script that lets a Piri create a proof set. It
+marks each Piri whose data directory holds no config, and only a marked Piri's
+first `piri init` may create one. A plain `deploy-apps.sh` here leaves every
+Piri refusing to start. The script skips the secrets OpenBao already holds and
+is safe to rerun.
 
 keygen reissues a Piri's delegation to sprue when the Piri's DID, sprue's DID or
 the delegated commands differ from the stored delegation's, and leaves
@@ -124,13 +131,20 @@ everything else alone. The deploy does not do this, and step 5 hands sprue the
 stored delegation.
 
 Each Piri runs `piri init`, which the registrar refuses with a 403 until its DID
-is onboarded; the container restarts until then, and the deploy ends by
-reporting every Piri as not healthy.
+is onboarded; the container restarts until then, and `provision-apps.sh` stops
+with `deploy-apps.sh failed`, reporting every Piri as not healthy. Each Piri
+keeps its mark while its first init fails, so it creates its proof set on a
+restart after step 5. Rerun `provision-apps.sh` once every Piri is healthy, for
+its acceptance checks.
 
-### 4. Fund new Piri wallets
+### 4. Fund the Piri wallets
 
-A Piri that kept its key and wallet needs nothing. A new one needs its owner
-wallet funded before it can register on chain; see infra-nodes' RUNBOOK.
+A new Piri needs its owner wallet funded before it can register on chain. A Piri
+that kept its key and wallet is registered already, but its wallet still pays
+for the new proof set: Piri sends every PDP transaction from it, from creating
+the proof set (a 0.1 FIL fee, tFIL on Calibration) to the proofs, and pays their
+gas and proof fees. Check every wallet's balance on a block explorer and top up
+any that runs low. infra-nodes' RUNBOOK says how much to send.
 
 ### 5. Onboard every Piri
 
@@ -138,7 +152,7 @@ Once per Piri, with the proof the node produced. sprue is empty, so the proof is
 required:
 
 ```bash
-make onboard-appliance STAGE=dev REGION=us-east-9 \
+make onboard-appliance STAGE=staging REGION=eu-central-3 \
   PIRI_DID=<from the node> \
   PIRI_URL=<from the node> \
   PIRI_PROOF=piri-proof.txt
@@ -152,74 +166,35 @@ covers refusals and the proof.
 Each Piri registers on its next restart, within about a minute. One that then
 fails to create its proof set with `InsufficientLockupAllowance` has reached the
 payer's lockup allowance. Raise it, and the Piri gets through on a later
-restart:
-
-```bash
-make fund-payer STAGE=dev FUND_ARGS="--lockup-allowance 10"
-```
-
-The script prints what it would send and asks before signing. It skips the
-deposit when the payer's account already holds enough.
-
-It first checks that the payer's wallet holds the deposit amount, 3 USDFC unless
-`DEPOSIT` says otherwise, and stops if it does not, even when the deposit would
-be skipped. Top the wallet up from the faucet the error names, or pass a
-`DEPOSIT` the wallet can cover.
+restart. Neither stage's payer key is in infra-central, so the payer raises it
+with FilecoinPay's `setOperatorApproval`, as infra-nodes' RUNBOOK describes
+under "Piri is not adding aggregates on chain". Staging's payer is a Safe, whose
+signers send a Safe transaction. Prod's payer is a wallet of its own, so ask
+the payer wallet owner.
 
 ### 6. Reset FilOne's tenants for the region
 
 FilOne still records the tenant IDs central no longer has. From the fil-one
 repository, run the script against every FilOne stage that provisions tenants in
-the region. `--stage` is FilOne's stage name, which is not central's. FilOne
-has no dev stage, and its `staging` stage serves dev's `us-east-9` as well as
-staging's `eu-central-3`. For `eu-central-3`:
+the region. `--stage` is FilOne's stage name, which need not match central's.
+FilOne's `staging` stage provisions tenants in `eu-central-3`.
+
+The script reads FilOne's own AWS account and exits unless `AWS_PROFILE` is
+set. Log in to your profile for that account and export it first, then run a
+dry run, which prints the accounts it would reset and changes nothing:
 
 ```bash
-./bin/reset-region-provisioning.ts --stage staging --region eu-central-3 --dry-run
-./bin/reset-region-provisioning.ts --stage staging --region eu-central-3
+node bin/reset-region-provisioning.ts --stage staging --region eu-central-3 --dry-run
+node bin/reset-region-provisioning.ts --stage staging --region eu-central-3
 ```
 
 ### 7. Confirm
 
 ```bash
-make smoke STAGE=dev
+make smoke STAGE=staging
 ```
 
 Then run the node's own smoke test from infra-nodes.
-
-## Appendix: rebuilding the RDS instance
-
-When OpenBao itself is broken, wiping the apps is not enough, and the whole
-instance has to go. This works on dev only, where `protect_stateful_resources =
-false`. It loses OpenBao along with everything else, so the vault phase runs
-again, each region needs a new unseal token, and hilt's AppRole is reissued.
-
-1. Have a pull request open that bumps both `seed_trigger` and `vault_trigger`
-   in `terraform/envs/dev/platform/main.tf`. Neither invocation re-runs on its
-   own when the instance is replaced.
-2. Delete the instance out of band, so Terraform state is left alone, and wait:
-
-   ```bash
-   aws rds delete-db-instance --db-instance-identifier fc-dev \
-     --skip-final-snapshot --delete-automated-backups
-   aws rds wait db-instance-deleted --db-instance-identifier fc-dev
-   ```
-
-3. Merge the trigger bump. `apply-dev-platform` recreates the instance, runs
-   seed, waits for OpenBao and runs vault, which overwrites the root token and
-   recovery keys in Secrets Manager with the new OpenBao's. If it fails on
-   "waiting for openbao to serve", force a new OpenBao deployment and rerun the
-   job:
-
-   ```bash
-   aws ecs update-service --cluster fc-dev --service fc-dev-openbao --force-new-deployment
-   ```
-
-4. Force a new deployment of every service, because hilt still holds the old
-   secret_id, then run `make reset-apps STAGE=dev` for the stores outside RDS.
-5. Mint each region's unseal token again with `make mint-appliance-credentials` (the
-   plan says `Action: mint`), rebuild the node, and continue from step 4 of the
-   procedure above.
 
 ## Resetting production
 

@@ -187,7 +187,7 @@ resource "aws_cloudtrail" "this" {
 #
 # One log group and rule per stage, under /forge-central/<stage>/ so Loki finds
 # it beside the stage's other groups and the stage's own Firehose labels it.
-# Dev and staging share this account, so one group would label one of them
+# Stages can share an account, so one group would label all but one of them
 # wrongly.
 
 resource "aws_cloudwatch_log_group" "invocations" {

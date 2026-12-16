@@ -1,0 +1,242 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/wjmelements/josuke/blob/main/josuke.schema.json",
+  "title": "josuke.json",
+  "description": "Deployment ledger for a diamond proxy and its facets, per chain.",
+  "type": "array",
+  "items": { "$ref": "#/$defs/proxy" },
+
+  "$defs": {
+    "address": {
+      "type": "string",
+      "pattern": "^0x[0-9a-fA-F]{40}$",
+      "description": "20-byte EVM address, 0x-prefixed hex."
+    },
+    "quantity": {
+      "type": "string",
+      "pattern": "^0x(0|[1-9a-f][0-9a-f]*)$",
+      "description": "JSON-RPC quantity: 0x-prefixed lowercase hex with no leading zeros."
+    },
+    "hash32": {
+      "type": "string",
+      "pattern": "^0x[0-9a-fA-F]{64}$",
+      "description": "32-byte keccak-256 digest, 0x-prefixed hex."
+    },
+    "gitCommit": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{40}$",
+      "description": "Full git commit the facet sources were built from."
+    },
+    "sourceId": {
+      "type": "string",
+      "pattern": "^[^*?]+(:[A-Za-z_$][A-Za-z0-9_$]*|\\.evm)$",
+      "description": "A concrete facet source with no globs: \"<path>:<ContractName>\" for a Solidity contract, or \"<path>.evm\" for an evm-assembler source facet built via the Makefile that governs its directory."
+    },
+
+    "proxy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["address", "facetSrc"],
+      "properties": {
+        "address": {
+          "$ref": "#/$defs/address",
+          "description": "The diamond / proxy contract address."
+        },
+        "facetSrc": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string" },
+          "description": "Source patterns whose contracts are facets of this proxy. Each entry is a glob over .sol files (\"src/facets/*.sol\"), a single \"<path>:<ContractName>\", or an evm-assembler source file (\"<path>.evm\")."
+        },
+        "constructorArgs": {
+          "$ref": "#/$defs/facet/properties/constructorArgs",
+          "description": "Constructor arguments for every facet of this proxy with a parameter of that name. They win over a facet's recorded constructorArgs, so changing one redeploys the facets that take it."
+        },
+        "facetConstructorArgs": {
+          "$ref": "#/$defs/facetConstructorArgs",
+          "description": "Constructor arguments for one facet, for when a name in constructorArgs means something else to it. They win over constructorArgs."
+        },
+        "deployments": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "pattern": "^[1-9][0-9]*$" },
+          "additionalProperties": { "$ref": "#/$defs/deploymentHistory" },
+          "description": "Keyed by EVM chain id in decimal (\"314\" = Filecoin mainnet). Absent until the first `josuke deploy`."
+        }
+      }
+    },
+
+    "deploymentHistory": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "constructorArgs": {
+          "$ref": "#/$defs/facet/properties/constructorArgs",
+          "description": "The proxy's constructorArgs for this chain. They win over the proxy's."
+        },
+        "facetConstructorArgs": {
+          "$ref": "#/$defs/facetConstructorArgs",
+          "description": "The proxy's facetConstructorArgs for this chain. They win over every other declaration."
+        },
+        "legacy": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["source", "gitCommit"],
+          "properties": {
+            "source": { "$ref": "#/$defs/sourceId" },
+            "gitCommit": { "$ref": "#/$defs/gitCommit" }
+          },
+          "description": "The implementation the proxy ran before its first ERC-8167 migration, such as a UUPS contract. Written by hand and kept: its storage stays, so `josuke check` compares every later layout with it."
+        },
+        "current": {
+          "$ref": "#/$defs/deploymentState",
+          "description": "The facet set currently installed on the proxy. Absent until the first `josuke accept`."
+        },
+        "proposed": {
+          "$ref": "#/$defs/deploymentState",
+          "description": "A pending upgrade awaiting execution. Merged into \"current\" by `josuke accept` once the migration is confirmed on chain."
+        },
+        "history": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/address" },
+          "additionalProperties": {
+            "oneOf": [
+              { "$ref": "#/$defs/historicalFacet" },
+              { "$ref": "#/$defs/historicalSelectors" }
+            ]
+          },
+          "description": "Every former delegate of the proxy, keyed by address, each with enough to rebuild it from source and verify it against the chain."
+        }
+      }
+    },
+
+    "facetConstructorArgs": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/sourceId" },
+      "additionalProperties": { "$ref": "#/$defs/facet/properties/constructorArgs" }
+    },
+
+    "deploymentState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["gitCommit", "facets"],
+      "properties": {
+        "gitCommit": { "$ref": "#/$defs/gitCommit" },
+        "facets": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "$ref": "#/$defs/sourceId" },
+          "additionalProperties": { "$ref": "#/$defs/facet" }
+        },
+        "migration": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["address"],
+          "properties": {
+            "address": { "$ref": "#/$defs/address" }
+          },
+          "description": "The migration script the proxy delegatecalls to apply this upgrade. Present on \"proposed\"; retained on \"current\" once accepted. Its bytecode is fully determined by this deploymentState, so only the address is recorded."
+        },
+        "selectors": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["address"],
+          "properties": {
+            "address": { "$ref": "#/$defs/address" }
+          },
+          "description": "The generated delegate serving ERC-8167 `selectors()`: it returns every selector this deploymentState installs. Synthesized by `josuke deploy` when no facet implements `selectors()`; its bytecode is fully determined by the facet set, so only the address is recorded."
+        }
+      }
+    },
+
+    "facet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["codeHash", "initcodeHash"],
+      "properties": {
+        "address": {
+          "$ref": "#/$defs/address",
+          "description": "Where this facet is deployed. Recorded for facets (re)deployed by the upgrade script."
+        },
+        "codeHash": {
+          "$ref": "#/$defs/hash32",
+          "description": "keccak-256 of the deployed runtime bytecode, i.e. what EXTCODEHASH returns for `address`."
+        },
+        "initcodeHash": {
+          "$ref": "#/$defs/hash32",
+          "description": "keccak-256 of the full creation bytecode: the compiled init bytecode concatenated with the ABI-encoded constructorArgs. Reproducible from gitCommit + constructorArgs, and what the verifier recomputes from source."
+        },
+        "constructorArgs": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": true,
+          "description": "Every constructor argument the facet was built with, keyed by parameter name. Values are JSON encodings of the ABI types: address and bytesN as 0x hex strings, arrays as arrays, integers as JSON number literals. Integers are bare numbers, not strings, so read this file with an integer-preserving JSON parser: JSON.parse and jq lose precision above 2^53."
+        },
+        "from": {
+          "$ref": "#/$defs/address",
+          "description": "Deployer address, replayed as msg.sender when the verifier re-simulates the constructor. Recorded only when the constructor read its sender or its own address."
+        },
+        "nonce": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The deployer's nonce for this facet's creation, replayed so the constructor sees its own address. Recorded only when the constructor read that address, e.g. for an address(this) immutable. With from, it must derive address."
+        },
+        "block": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "number": { "$ref": "#/$defs/quantity" },
+            "timestamp": { "$ref": "#/$defs/quantity" },
+            "gasLimit": { "$ref": "#/$defs/quantity" },
+            "baseFee": { "$ref": "#/$defs/quantity" },
+            "blobBaseFee": { "$ref": "#/$defs/quantity" },
+            "prevRandao": { "$ref": "#/$defs/quantity" },
+            "coinbase": { "$ref": "#/$defs/address" }
+          },
+          "description": "The values of the block this facet was created in that its constructor read, replayed by the verifier; only those it read are present. Each key is the camelCase of the Solidity block.<member> that reads it (block.basefee is baseFee). Values are hex quantities, since some exceed what JSON integers hold exactly. The chain id is never recorded: the ledger is keyed by it."
+        },
+        "createTxHash": {
+          "$ref": "#/$defs/hash32",
+          "description": "Hash of the transaction that created this facet."
+        }
+      }
+    },
+
+    "historicalFacet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "gitCommit", "codeHash", "initcodeHash"],
+      "properties": {
+        "source": { "$ref": "#/$defs/sourceId" },
+        "gitCommit": { "$ref": "#/$defs/gitCommit" },
+        "codeHash": { "$ref": "#/$defs/hash32" },
+        "initcodeHash": { "$ref": "#/$defs/hash32" },
+        "constructorArgs": { "$ref": "#/$defs/facet/properties/constructorArgs" },
+        "from": { "$ref": "#/$defs/facet/properties/from" },
+        "nonce": { "$ref": "#/$defs/facet/properties/nonce" },
+        "block": { "$ref": "#/$defs/facet/properties/block" },
+        "createTxHash": { "$ref": "#/$defs/facet/properties/createTxHash" }
+      },
+      "description": "A facet, as in deploymentState.facets, plus the source it was built from and the commit to build it at. Its address is the key of the enclosing \"history\" map."
+    },
+
+    "historicalSelectors": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["gitCommit", "selectorsFor"],
+      "properties": {
+        "gitCommit": { "$ref": "#/$defs/gitCommit" },
+        "selectorsFor": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/sourceId" },
+          "description": "The facet set whose selectors the generated selectors() delegate returns. Its bytecode is fully determined by these facets at gitCommit, so nothing else is recorded."
+        }
+      },
+      "description": "A generated selectors() delegate; see deploymentState.selectors."
+    }
+  }
+}

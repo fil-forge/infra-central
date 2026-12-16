@@ -79,7 +79,7 @@ module "database" {
 }
 
 # The database module had no count before db_engine existed. This keeps the
-# instance in dev and staging where it is instead of replacing it.
+# instance in staging where it is instead of replacing it.
 moved {
   from = module.database
   to   = module.database[0]
@@ -157,6 +157,16 @@ check "pandora_sites_have_a_cluster" {
   }
 }
 
+module "appliance_machines" {
+  source = "./appliance-machines"
+
+  appliances = var.appliances
+}
+
+locals {
+  appliance_regions = module.appliance_machines.regions
+}
+
 module "storage" {
   source = "./storage"
 
@@ -166,7 +176,7 @@ module "storage" {
   pitr_window_days = var.pitr_window_days
 }
 
-# The appliances' backup target. Its writer users follow appliance_regions, so
+# The appliances' backup target. Its writer users follow appliances, so
 # retiring a region also deletes the user and the key its node writes with.
 module "appliance_backups" {
   source = "./appliance-backups"
@@ -174,7 +184,7 @@ module "appliance_backups" {
 
   stage          = var.stage
   account_id     = local.account_id
-  regions        = var.appliance_regions
+  regions        = local.appliance_regions
   retention_days = var.appliance_backups.retention_days
 }
 
@@ -204,8 +214,8 @@ resource "aws_ecs_cluster" "this" {
 # and the ARN of the Firehose it ships them to. The Firehose is created by the
 # regional bootstrap root; this only names it. Every module below that owns a
 # log group takes the pair, and the apps root reads it from this root's outputs.
-# A stage without a Firehose, which is what a personal sandbox is, turns the
-# module off and every consumer receives null instead of the pair.
+# A stage without a Firehose turns the module off and every consumer receives
+# null instead of the pair.
 module "log_forwarding" {
   source = "./log-forwarding"
   count  = var.enable_log_forwarding ? 1 : 0
@@ -231,6 +241,7 @@ module "provision" {
   hostname_suffix       = var.hostname_suffix
   ingot_hostname_suffix = var.ingot_hostname_suffix
   chain                 = var.chain
+  payment_tokens        = var.payment_tokens
   image_repository_url  = var.provision_image_repository_url
   image_digest          = var.provision_image_digest
 
@@ -361,9 +372,10 @@ module "openbao" {
   region     = local.region
   account_id = local.account_id
 
-  image        = var.openbao_image
-  max_parallel = var.openbao_max_parallel
-  hostname     = local.public_hostnames.openbao
+  image            = var.openbao_image
+  kms_plugin_image = var.openbao_kms_plugin_image
+  max_parallel     = var.openbao_max_parallel
+  hostname         = local.public_hostnames.openbao
 
   cluster_arn       = aws_ecs_cluster.this.arn
   vpc_id            = module.network.vpc_id
@@ -410,11 +422,11 @@ resource "aws_lambda_invocation" "vault" {
   input = jsonencode(merge({
     phase                     = "vault"
     trigger                   = var.vault_trigger
-    appliance_regions         = var.appliance_regions
+    appliance_regions         = local.appliance_regions
     retired_appliance_regions = var.retired_appliance_regions
     }, var.backup_replica_region == null ? {} : {
     backup_replica_region = var.backup_replica_region
-  }))
+  }, module.appliance_machines.vault_input))
 
   depends_on = [module.openbao]
 
@@ -425,6 +437,14 @@ resource "aws_lambda_invocation" "vault" {
     postcondition {
       condition     = var.backup_replica_region == null || try(jsondecode(self.result).backup_replica_region, null) == var.backup_replica_region
       error_message = "The vault phase did not replicate OpenBao's credentials to ${coalesce(var.backup_replica_region, "-")}. The provision image predates that: publish a newer one, then bump vault_trigger."
+    }
+
+    # An image built before machines had tokens of their own ignores the list
+    # and echoes nothing, and the apply would succeed without removing a machine
+    # the stage stopped listing.
+    postcondition {
+      condition     = jsonencode(try(jsondecode(self.result).appliance_machines, {})) == jsonencode(module.appliance_machines.machines)
+      error_message = "The vault phase did not reconcile the appliances' machines. The provision image predates machines: publish a newer one and set it in the same change as the appliances map."
     }
   }
 }

@@ -2,8 +2,10 @@
 # Mint the credentials a regional appliance needs from central, and print each
 # one once for delivery to whoever operates that node:
 #
-#   - the unseal token its OpenBao authenticates with to central's transit key
-#   - the access key it writes its backups with, in stages that take backups
+#   - the unseal token one machine's OpenBao authenticates with to central's
+#     transit key
+#   - the access key the region writes its backups with, in stages that take
+#     backups
 #
 # The minting happens inside the provision Lambda, in AWS. What comes back is
 # not either credential: it is a single-use wrapping token with a short TTL per
@@ -13,10 +15,14 @@
 # unnoticed. See docs/appliance-onboarding.md for the delivery rules, which
 # matter.
 #
-# Safe to re-run. A credential the region already holds is skipped, so running
-# this for an appliance that is already set up mints only what it lacks, and a
-# second run mints nothing. Dev takes no backups, so there the backup key is
-# reported as not applicable.
+# Safe to re-run. A credential the machine or region already holds is skipped,
+# so running this for an appliance that is already set up mints only what it
+# lacks, and a second run mints nothing. In a stage that takes no backups, the
+# backup key is reported as not applicable.
+#
+# Each run mints one machine's unseal token, named by --machine. The backup key
+# is the region's, so it is minted once and skipped for the region's other
+# machines.
 #
 # After a run that failed while minting, re-run with the reissue flag the
 # failure names. The failed call may have created a credential before its
@@ -28,33 +34,31 @@
 #   2. after you approve it, with confirmation, which mints
 #
 # The region's transit key and backup writer user must already exist. Both are
-# created by the apply from appliance_regions in the stage's terraform.tfvars,
-# so a region that has not been committed and merged fails here rather than
-# being created on the spot.
+# created by the apply from appliances in the stage's terraform.tfvars, so a
+# region that has not been committed and merged fails here rather than being
+# created on the spot. The token is bound to the machine's address in that map.
 #
 # Usage:
-#   scripts/mint-appliance-credentials.sh --region us-east-9 --node-ip 203.0.113.7
+#   scripts/mint-appliance-credentials.sh --stage staging --region eu-central-3 --machine a
 #
 # Options:
 #   --region                appliance region label                  (required)
-#   --node-ip               the node's Elastic IP, bound as a /32   (required)
-#   --node-cidr             bind to this CIDR instead of --node-ip
-#   --stage                 stage holding the transit key            (default: dev)
+#   --machine               the machine's one-letter suffix in appliances (required)
+#   --stage                 stage holding the transit key            (default: staging)
 #   --period                renewal tolerance                        (default: 72h)
 #   --wrap-ttl              how long the hand-off may sit unclaimed  (default: 24h)
-#   --reissue-unseal-token  replace the region's live unseal token
+#   --reissue-unseal-token  replace the machine's live unseal token
 #   --reissue-backup-key    delete the region's backup key and mint another
 #   --yes                   skip the interactive prompt
 #
 # Prerequisites:
 #   - AWS credentials for the account holding the stage
-#   - the node's Elastic IP already allocated, which is its own apply
+#   - the region and its machines' egress addresses in appliances, merged and applied
 set -euo pipefail
 
-STAGE="${STAGE:-dev}"
+STAGE="${STAGE:-staging}"
 REGION=""
-NODE_IP=""
-NODE_CIDR=""
+MACHINE=""
 PERIOD=""
 WRAP_TTL=""
 REISSUE_UNSEAL_TOKEN=false
@@ -64,8 +68,7 @@ ASSUME_YES=false
 while [ $# -gt 0 ]; do
   case "$1" in
     --region)               REGION="$2"; shift 2 ;;
-    --node-ip)              NODE_IP="$2"; shift 2 ;;
-    --node-cidr)            NODE_CIDR="$2"; shift 2 ;;
+    --machine)              MACHINE="$2"; shift 2 ;;
     --stage)                STAGE="$2"; shift 2 ;;
     --period)               PERIOD="$2"; shift 2 ;;
     --wrap-ttl)             WRAP_TTL="$2"; shift 2 ;;
@@ -87,11 +90,20 @@ while [ $# -gt 0 ]; do
 done
 
 [ -n "$REGION" ] || { echo "ERROR: --region is required" >&2; exit 2; }
+[ -n "$MACHINE" ] || { echo "ERROR: --machine is required (MACHINE=a in make)" >&2; exit 2; }
+[[ "$MACHINE" =~ ^[a-z]$ ]] || { echo "ERROR: --machine is one lowercase letter, such as a or b" >&2; exit 2; }
 
-if [ -z "$NODE_CIDR" ]; then
-  [ -n "$NODE_IP" ] || { echo "ERROR: --node-ip or --node-cidr is required" >&2; exit 2; }
-  NODE_CIDR="${NODE_IP}/32"
-fi
+# shellcheck source=/dev/null
+. "$(dirname "$0")/lib/appliances.sh"
+TFVARS="$(dirname "$0")/../terraform/envs/${STAGE}/platform/terraform.tfvars"
+[ -f "$TFVARS" ] || { echo "ERROR: no $TFVARS for stage $STAGE" >&2; exit 2; }
+
+NODE_IP="$(read_appliances "$TFVARS" | awk -v region="$REGION" -v machine="$MACHINE" '$1 == region && $2 == machine { print $3 }')"
+[ -n "$NODE_IP" ] || {
+  echo "ERROR: appliances in $TFVARS lists no machine $MACHINE in $REGION. Add it with the machine's egress address and merge." >&2
+  exit 2
+}
+NODE_CIDR="${NODE_IP}/32"
 
 command -v aws >/dev/null || { echo "ERROR: aws CLI not found in PATH" >&2; exit 1; }
 command -v jq  >/dev/null || { echo "ERROR: jq not found in PATH" >&2; exit 1; }
@@ -128,12 +140,13 @@ invoke() {
     --arg phase "$phase" \
     --argjson confirm "$confirm" \
     --arg region "$REGION" \
+    --arg machine "$MACHINE" \
     --arg cidr "$NODE_CIDR" \
     --arg period "$PERIOD" \
     --arg wrap "$WRAP_TTL" \
     --argjson reissue "$reissue" \
     '{phase:$phase, confirm:$confirm, region:$region, reissue:$reissue}
-     + (if $phase  == "appliance-token" then {node_cidr:$cidr} else {} end)
+     + (if $phase  == "appliance-token" then {node_cidr:$cidr, machine:$machine} else {} end)
      + (if $period == "" or $phase != "appliance-token" then {} else {period:$period} end)
      + (if $wrap   == "" then {} else {wrap_ttl:$wrap} end)')"
 
@@ -160,12 +173,21 @@ invoke() {
 echo "=== Mint the ${REGION} appliance credentials ==="
 echo "  Lambda:   $FUNCTION"
 echo "  Region:   $REGION"
+echo "  Machine:  $MACHINE"
 echo "  Bound to: $NODE_CIDR"
 echo
 
 echo "Reading OpenBao and IAM (nothing is minted yet)…"
 token_plan="$(invoke appliance-token false)"
 backup_plan="$(invoke appliance-backup-key false)"
+
+# An image that predates machines would mint a token for the whole region and
+# ignore the machine.
+if [ "$(jq -r '.token_plan.machine // empty' <<<"$token_plan")" != "$MACHINE" ]; then
+  echo "ERROR: the $FUNCTION Lambda did not plan for machine $MACHINE, so its image predates machines." >&2
+  echo "Set a newer provision image for $STAGE; nothing was minted." >&2
+  exit 1
+fi
 
 echo "Unseal token:"
 jq -r '
@@ -213,8 +235,8 @@ fi
 
 if [ "$ASSUME_YES" != true ]; then
   if [ "$token_action" = reissue ]; then
-    echo "The region's current unseal token will be REVOKED once its replacement is"
-    echo "minted. A node still using it stops being able to unseal at its next restart."
+    echo "The machine's current unseal token will be REVOKED once its replacement is"
+    echo "minted. A machine still using it stops being able to unseal at its next restart."
   fi
   if [ "$backup_action" = reissue ]; then
     echo "The region's backup key will be DELETED before its replacement is minted."
@@ -232,7 +254,7 @@ failed=false
 if mints "$token_action"; then
   if token_result="$(invoke appliance-token true)"; then
     jq -r '
-      "Minted the unseal token. Accessor \(.token_result.accessor) is recorded in SSM;",
+      "Minted the unseal token for machine \(.token_result.machine). Accessor \(.token_result.accessor) is recorded in SSM;",
       "the token itself is stored nowhere and cannot be printed again.",
       "",
       "Give the node operator this unseal-token wrapping token:",
@@ -254,7 +276,7 @@ if mints "$token_action"; then
     echo >&2
   fi
 else
-  echo "Unseal token skipped: the region already holds a live one."
+  echo "Unseal token skipped: the machine already holds a live one."
   echo
 fi
 

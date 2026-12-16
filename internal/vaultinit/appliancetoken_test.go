@@ -3,6 +3,7 @@ package vaultinit
 import (
 	"context"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -16,6 +17,7 @@ func TestEnsureApplianceTokenRoleBindsTheNodeCIDR(t *testing.T) {
 
 	err := EnsureApplianceTokenRole(context.Background(), client, ApplianceTokenConfig{
 		Region:   "us-east-9",
+		Machine:  "a",
 		NodeCIDR: "203.0.113.7/32",
 		Period:   "72h",
 	})
@@ -23,7 +25,7 @@ func TestEnsureApplianceTokenRoleBindsTheNodeCIDR(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := f.tokenRoles["appliance-unseal-us-east-9"]
+	got := f.tokenRoles["appliance-unseal-us-east-9-a"]
 	if want := []any{"203.0.113.7/32"}; !reflect.DeepEqual(got["token_bound_cidrs"], want) {
 		t.Errorf("token_bound_cidrs = %v, want %v", got["token_bound_cidrs"], want)
 	}
@@ -33,8 +35,9 @@ func TestEnsureApplianceTokenRoleRefusesAnEmptyCIDR(t *testing.T) {
 	client := newClient(t, &fakeOpenBao{initialised: true})
 
 	err := EnsureApplianceTokenRole(context.Background(), client, ApplianceTokenConfig{
-		Region: "us-east-9",
-		Period: "72h",
+		Region:  "us-east-9",
+		Machine: "a",
+		Period:  "72h",
 	})
 	if err == nil || !strings.Contains(err.Error(), "anywhere") {
 		t.Fatalf("EnsureApplianceTokenRole() error = %v, want a refusal naming the risk", err)
@@ -49,6 +52,7 @@ func TestEnsureApplianceTokenRoleIsOrphanAndPeriodic(t *testing.T) {
 
 	err := EnsureApplianceTokenRole(context.Background(), client, ApplianceTokenConfig{
 		Region:   "us-east-9",
+		Machine:  "a",
 		NodeCIDR: "203.0.113.7/32",
 		Period:   "72h",
 	})
@@ -56,7 +60,7 @@ func TestEnsureApplianceTokenRoleIsOrphanAndPeriodic(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	role := f.tokenRoles["appliance-unseal-us-east-9"]
+	role := f.tokenRoles["appliance-unseal-us-east-9-a"]
 	got := map[string]any{
 		"orphan":                  role["orphan"],
 		"token_period":            role["token_period"],
@@ -80,6 +84,7 @@ func TestMintApplianceTokenReturnsTheWrappingTokenAndAccessor(t *testing.T) {
 
 	token, accessor, err := MintApplianceToken(context.Background(), client, ApplianceTokenConfig{
 		Region:   "us-east-9",
+		Machine:  "a",
 		NodeCIDR: "203.0.113.7/32",
 		Period:   "72h",
 	}, "24h")
@@ -98,7 +103,8 @@ func TestMintApplianceTokenNamesTheRegionPolicy(t *testing.T) {
 	client := newClient(t, f)
 
 	if _, _, err := MintApplianceToken(context.Background(), client, ApplianceTokenConfig{
-		Region: "us-east-9",
+		Region:  "us-east-9",
+		Machine: "a",
 	}, "24h"); err != nil {
 		t.Fatal(err)
 	}
@@ -117,6 +123,7 @@ func TestMintApplianceTokenRefusesAnUnwrappedResponse(t *testing.T) {
 
 	_, _, err := MintApplianceToken(context.Background(), client, ApplianceTokenConfig{
 		Region:   "us-east-9",
+		Machine:  "a",
 		NodeCIDR: "203.0.113.7/32",
 	}, "24h")
 	if err == nil || !strings.Contains(err.Error(), "unwrapped") {
@@ -131,7 +138,8 @@ func TestMintApplianceTokenRevokesATokenThatCameBackUnwrapped(t *testing.T) {
 	client := newClient(t, f)
 
 	if _, _, err := MintApplianceToken(context.Background(), client, ApplianceTokenConfig{
-		Region: "us-east-9",
+		Region:  "us-east-9",
+		Machine: "a",
 	}, "24h"); err == nil {
 		t.Fatal("MintApplianceToken() error = nil, want a refusal")
 	}
@@ -149,7 +157,8 @@ func TestMintApplianceTokenRefusesAnEmptyWrapTTL(t *testing.T) {
 	client := newClient(t, f)
 
 	_, _, err := MintApplianceToken(context.Background(), client, ApplianceTokenConfig{
-		Region: "us-east-9",
+		Region:  "us-east-9",
+		Machine: "a",
 	}, "")
 	if err == nil || !strings.Contains(err.Error(), "in the clear") {
 		t.Fatalf("MintApplianceToken() error = %v, want a refusal naming the risk", err)
@@ -161,7 +170,8 @@ func TestMintApplianceTokenRefusesAnEmptyWrapTTLBeforeMinting(t *testing.T) {
 	client := newClient(t, f)
 
 	_, _, _ = MintApplianceToken(context.Background(), client, ApplianceTokenConfig{
-		Region: "us-east-9",
+		Region:  "us-east-9",
+		Machine: "a",
 	}, "")
 	if f.tokenCreateBody != nil {
 		t.Errorf("token create body = %v, want no create request at all", f.tokenCreateBody)
@@ -173,7 +183,8 @@ func TestMintApplianceTokenAsksForTheWrapTTL(t *testing.T) {
 	client := newClient(t, f)
 
 	if _, _, err := MintApplianceToken(context.Background(), client, ApplianceTokenConfig{
-		Region: "us-east-9",
+		Region:  "us-east-9",
+		Machine: "a",
 	}, "1h"); err != nil {
 		t.Fatal(err)
 	}
@@ -287,5 +298,116 @@ func TestWrapDataReturnsARefusedWrap(t *testing.T) {
 
 	if _, err := WrapData(context.Background(), client, map[string]any{"bucket": "b"}, "24h"); err == nil {
 		t.Fatal("WrapData() error = nil, want OpenBao's refusal")
+	}
+}
+
+// Each machine of a region mints through a role of its own, so revoking one
+// machine's role leaves the others able to mint.
+func TestEnsureApplianceTokenRoleNamesTheRoleAfterTheMachine(t *testing.T) {
+	f := &fakeOpenBao{initialised: true}
+	client := newClient(t, f)
+
+	err := EnsureApplianceTokenRole(context.Background(), client, ApplianceTokenConfig{
+		Region:   "us-east-9",
+		Machine:  "b",
+		NodeCIDR: "203.0.113.8/32",
+		Period:   "72h",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var roles []string
+	for name := range f.tokenRoles {
+		roles = append(roles, name)
+	}
+	if want := []string{"appliance-unseal-us-east-9-b"}; !reflect.DeepEqual(roles, want) {
+		t.Errorf("roles = %v, want %v", roles, want)
+	}
+}
+
+func TestMintApplianceTokenMintsThroughTheMachineRole(t *testing.T) {
+	f := &fakeOpenBao{initialised: true}
+	client := newClient(t, f)
+
+	if _, _, err := MintApplianceToken(context.Background(), client, ApplianceTokenConfig{
+		Region:  "us-east-9",
+		Machine: "b",
+	}, "24h"); err != nil {
+		t.Fatal(err)
+	}
+
+	got := map[string]any{
+		"display_name": f.tokenCreateBody["display_name"],
+		"meta":         f.tokenCreateBody["meta"],
+	}
+	want := map[string]any{
+		"display_name": "appliance-unseal-us-east-9-b",
+		"meta":         map[string]any{"region": "us-east-9", "machine": "b"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("token create = %v, want %v", got, want)
+	}
+}
+
+func TestValidateApplianceMachine(t *testing.T) {
+	cases := []struct {
+		desc    string
+		region  string
+		machine string
+		want    string
+	}{
+		{desc: "one letter", region: "eu-central-3", machine: "a"},
+		{desc: "no machine", region: "eu-central-3", machine: "", want: `machine ""`},
+		{desc: "two letters", region: "eu-central-3", machine: "ab", want: `machine "ab"`},
+		{desc: "an uppercase letter", region: "eu-central-3", machine: "A", want: `machine "A"`},
+		{desc: "a digit", region: "eu-central-3", machine: "1", want: `machine "1"`},
+		{desc: "no region", region: "", machine: "a", want: "a region is required"},
+		{desc: "a region ending in a hyphen and a letter", region: "foo-a", machine: "b", want: `region "foo-a"`},
+	}
+
+	for _, c := range cases {
+		t.Run(c.desc, func(t *testing.T) {
+			err := ValidateApplianceMachine(c.region, c.machine)
+			switch {
+			case c.want == "" && err != nil:
+				t.Errorf("ValidateApplianceMachine(%q, %q) = %v, want nil", c.region, c.machine, err)
+			case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
+				t.Errorf("ValidateApplianceMachine(%q, %q) = %v, want an error naming %s", c.region, c.machine, err, c.want)
+			}
+		})
+	}
+}
+
+// Only roles named after one machine of the region count. The region's single
+// role from before machines had roles of their own, and other regions' roles,
+// are left out.
+func TestApplianceMachineRolesListsTheRegionsMachines(t *testing.T) {
+	f := &fakeOpenBao{initialised: true, tokenRoles: map[string]map[string]any{
+		"appliance-unseal-us-east-9":    {},
+		"appliance-unseal-us-east-9-a":  {},
+		"appliance-unseal-us-east-9-b":  {},
+		"appliance-unseal-us-east-9-ab": {},
+		"appliance-unseal-us-east-90-a": {},
+		"hilt":                          {},
+	}}
+	client := newClient(t, f)
+
+	got, err := ApplianceMachineRoles(context.Background(), client, "us-east-9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(got)
+	if want := []string{"a", "b"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("ApplianceMachineRoles() = %v, want %v", got, want)
+	}
+}
+
+func TestApplianceMachineRolesReturnsNothingWithoutRoles(t *testing.T) {
+	client := newClient(t, &fakeOpenBao{initialised: true})
+
+	got, err := ApplianceMachineRoles(context.Background(), client, "us-east-9")
+	if err != nil || len(got) != 0 {
+		t.Errorf("ApplianceMachineRoles() = (%v, %v), want (nothing, nil)", got, err)
 	}
 }

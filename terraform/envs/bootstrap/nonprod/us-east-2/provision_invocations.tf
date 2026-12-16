@@ -1,5 +1,5 @@
-# Who invoked dev's and staging's provision Lambdas, to S3 and to Grafana. In a
-# file of its own so it sits apart from the telemetry module whose Firehoses it
+# Who invoked staging's provision Lambda, to S3 and to Grafana. In a file of
+# its own so it sits apart from the telemetry module whose Firehoses it
 # ships to. See modules/provision-invocations.
 
 module "provision_invocations" {

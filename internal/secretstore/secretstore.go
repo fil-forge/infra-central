@@ -4,8 +4,9 @@
 //
 // It follows the same never-regenerate rule as ssmstore. An existing secret
 // always wins, and a caller that loses a creation race reads the winner back.
-// Nothing here deletes a secret: rotating a key is an operator's deliberate act
-// (see the README), never a side effect of an apply.
+// Rotating a key is an operator's deliberate act (see the README), never a side
+// effect of an apply. The one delete, DeleteNow, exists for the promote-next
+// phase, which removes a pre-minted key once its value is on the live secret.
 //
 // The keys live in Secrets Manager rather than SSM so they can be replicated
 // to a second region, which SSM cannot do. EnsureReplica adds that replica.
@@ -36,6 +37,7 @@ type api interface {
 	PutSecretValue(ctx context.Context, in *secretsmanager.PutSecretValueInput, optFns ...func(*secretsmanager.Options)) (*secretsmanager.PutSecretValueOutput, error)
 	DescribeSecret(ctx context.Context, in *secretsmanager.DescribeSecretInput, optFns ...func(*secretsmanager.Options)) (*secretsmanager.DescribeSecretOutput, error)
 	ReplicateSecretToRegions(ctx context.Context, in *secretsmanager.ReplicateSecretToRegionsInput, optFns ...func(*secretsmanager.Options)) (*secretsmanager.ReplicateSecretToRegionsOutput, error)
+	DeleteSecret(ctx context.Context, in *secretsmanager.DeleteSecretInput, optFns ...func(*secretsmanager.Options)) (*secretsmanager.DeleteSecretOutput, error)
 }
 
 // Store reads and writes one stage's secrets in the region its client calls.
@@ -172,6 +174,29 @@ func (s *Store) PutIfChanged(ctx context.Context, service, name, value string) (
 		return Secret{}, fmt.Errorf("write %s: %w", secretName, err)
 	}
 	return Secret{Value: value, ARN: aws.ToString(out.ARN)}, nil
+}
+
+// DeleteNow deletes a secret with no recovery window. A secret that is not
+// there is not an error, so a caller that failed halfway can run again.
+//
+// No recovery window, because a secret pending deletion keeps its name: reading
+// it fails rather than reporting it absent, and creating it again fails too.
+// Secrets Manager refuses to delete a secret that has a replica, so a
+// replicated key cannot go this way by accident.
+func (s *Store) DeleteNow(ctx context.Context, service, name string) error {
+	secretName := s.Name(service, name)
+	_, err := s.client.DeleteSecret(ctx, &secretsmanager.DeleteSecretInput{
+		SecretId:                   aws.String(secretName),
+		ForceDeleteWithoutRecovery: aws.Bool(true),
+	})
+	if err != nil {
+		var notFound *types.ResourceNotFoundException
+		if errors.As(err, &notFound) {
+			return nil
+		}
+		return fmt.Errorf("delete %s: %w", secretName, err)
+	}
+	return nil
 }
 
 // EnsureReplica gives the secret a replica in another region, encrypted with

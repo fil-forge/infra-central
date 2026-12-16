@@ -9,12 +9,12 @@ variable "zone_name" {
 }
 
 variable "hostname_suffix" {
-  description = "Suffix every service hostname shares, e.g. dev.fil.one."
+  description = "Suffix every service hostname shares, e.g. staging.fil-forge.com."
   type        = string
 }
 
 variable "ingot_hostname_suffix" {
-  description = "Suffix for region-qualified Ingot identities, e.g. latest.dev.filonecontent.com."
+  description = "Suffix for region-qualified Ingot identities, e.g. staging.filonecontent.com."
   type        = string
 }
 
@@ -29,7 +29,7 @@ variable "provision_image_repository_url" {
 }
 
 variable "provision_image_digest" {
-  description = "Manifest digest from `make publish`. Dev reads it from the committed image.auto.tfvars that command writes; prod pins it in terraform.tfvars."
+  description = "Manifest digest from `make publish`. Staging reads it from the committed image.auto.tfvars that command writes; prod pins it in terraform.tfvars."
   type        = string
 }
 
@@ -45,6 +45,34 @@ variable "chain" {
       usdfc_token               = string
     })
   })
+}
+
+variable "payment_tokens" {
+  description = <<-EOT
+    Tokens the fund phase can deposit and approve in besides USDFC, which
+    chain.contracts.usdfc_token names and the phase funds at 18 decimals by
+    default. Each name, which an operator passes to choose the token, maps to
+    the token's address and its decimals: 6 for FFTT. FilecoinPay keeps
+    balances and operator approvals per token, so a data set that pays in a
+    token needs the payer funded and warm storage approved in that token.
+    Empty in a stage that pays in USDFC alone, and then the function's
+    environment carries no payment tokens at all.
+  EOT
+  type = map(object({
+    address  = string
+    decimals = number
+  }))
+  default = {}
+
+  validation {
+    condition = alltrue([
+      for name, token in var.payment_tokens :
+      can(regex("^[a-z][a-z0-9-]*$", name)) && name != "usdfc" &&
+      can(regex("^0x[0-9a-fA-F]{40}$", token.address)) &&
+      token.decimals == floor(token.decimals) && token.decimals >= 0 && token.decimals <= 77
+    ])
+    error_message = "Each payment token needs a lowercase name other than \"usdfc\", a 0x-prefixed 20-byte address and whole-number decimals from 0 to 77."
+  }
 }
 
 variable "db_engine" {
@@ -202,7 +230,7 @@ variable "enable_global_accelerator" {
 }
 
 variable "enable_log_forwarding" {
-  description = "Ship every log group in the stage to Grafana through the Firehose the regional bootstrap root created for it. That Firehose exists only for stages in the constants module's stage lists, so a personal sandbox stage sets this to false or its first apply fails creating the subscription filters."
+  description = "Ship every log group in the stage to Grafana through the Firehose the regional bootstrap root created for it. That Firehose exists only for stages in the constants module's stage lists, so a stage outside those lists sets this to false or its first apply fails creating the subscription filters."
   type        = bool
   default     = true
 }
@@ -210,7 +238,13 @@ variable "enable_log_forwarding" {
 variable "openbao_image" {
   description = "OpenBao image, pinned by digest so a replacement task can never pull different bytes. The openbao module requires the digest."
   type        = string
-  default     = "openbao/openbao:2.6.0@sha256:900bb64d0671cd1d82b693c56206f7263b582445f3a3bb6ba6e5213f524a6653"
+  default     = "openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9"
+}
+
+variable "openbao_kms_plugin_image" {
+  description = "The awskms seal plugin's OCI image, pinned by digest. Required with an openbao_image of 2.7 or later, which no longer builds the seal in; null for 2.6. See the openbao module's kms_plugin_image."
+  type        = string
+  default     = "ghcr.io/openbao/openbao-plugin-kms-aws:v0.1.1@sha256:24a0a1294385a34224848d0d6ff2c9287f9c9b0ded1de953cc539dc76ced160c"
 }
 
 variable "openbao_max_parallel" {
@@ -236,10 +270,45 @@ variable "seed_trigger" {
   default     = "1"
 }
 
-variable "appliance_regions" {
-  description = "Region labels of the appliances this stage serves. Each one gets a transit key its node's OpenBao seals against, created by the vault phase."
-  type        = list(string)
-  default     = []
+variable "appliances" {
+  description = "The appliances this stage serves: each region label mapped to its machines, each a one-letter suffix and that machine's egress IPv4 address. Two machines may share an address. Each region gets a transit key its node's OpenBao seals against and, in a stage that takes backups, a writer user. Each machine gets its own unseal token bound to its address, and the signing service admits every listed address."
+  type        = map(map(string))
+  default     = {}
+
+  validation {
+    condition = alltrue(flatten([
+      for machines in values(var.appliances) : [
+        for address in values(machines) : can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$", address)) && can(cidrhost("${address}/32", 0))
+      ]
+    ]))
+    error_message = "Each machine's address must be a bare IPv4 address, without a prefix length."
+  }
+
+  validation {
+    condition = alltrue(flatten([
+      for machines in values(var.appliances) : [for machine in keys(machines) : can(regex("^[a-z]$", machine))]
+    ]))
+    error_message = "Each machine is named by one lowercase letter, such as a or b."
+  }
+
+  validation {
+    condition     = alltrue([for machines in values(var.appliances) : length(machines) > 0])
+    error_message = "Each region in appliances lists at least one machine. Retire a region by moving it to retired_appliance_regions."
+  }
+
+  # A machine's token role is appliance-unseal-<region>-<machine>, so a region
+  # label ending in a hyphen and a letter would give its transit key and policy
+  # the name of another region's machine role.
+  validation {
+    condition     = alltrue([for region in keys(var.appliances) : !can(regex("-[a-z]$", region))])
+    error_message = "A region label must not end in a hyphen and a letter, which is how machine role names end."
+  }
+
+  # A retired region's node must lose its signer access along with its unseal key.
+  validation {
+    condition     = length(setintersection(keys(var.appliances), var.retired_appliance_regions)) == 0
+    error_message = "A region in retired_appliance_regions must not stay in appliances. Retiring a region removes its entry, addresses included."
+  }
 }
 
 variable "retired_appliance_regions" {
@@ -251,7 +320,7 @@ variable "retired_appliance_regions" {
 variable "appliance_backups" {
   description = <<-EOT
     The bucket appliances push their database and OpenBao backups to, and a
-    writer user for each label in appliance_regions. Null for a stage whose
+    writer user for each region in appliances. Null for a stage whose
     appliances take no backups. retention_days is how long each backup is locked
     in compliance mode. See docs/decisions/2026-11-appliance-backup-target.md.
   EOT

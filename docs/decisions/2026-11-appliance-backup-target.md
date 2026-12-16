@@ -1,5 +1,24 @@
 # Appliance backups go to a compliance-locked bucket in central
 
+> **Update 2026-12-02:** The dev stage was removed. Staging and prod remain and both take backups,
+> so the exemption for dev described below applies to no stage.
+
+> **Update 2026-12-03:** A node may run several machines behind different addresses, and they share
+> the region's backup key. Binding the key to the node's egress address, the follow-up named below,
+> has to admit every machine's address. See [Each machine of a node holds its own unseal
+> token](2026-12-machines-per-node.md).
+
+> **Update 2026-12-09:** Staging keeps its backups for 7 days; prod keeps the 35 RFC 37 asks. Each
+> stage sets `retention_days`, so the 35 days below is prod's. Staging holds only test data and is
+> reset rather than restored from long history ([RFC 43](https://github.com/fil-one/RFC/pull/43)),
+> so it gives up RFC 37's 35 days by choice.
+
+> **Update 2026-12-09:** A writer can also read its region's WAL-G base backup stop sentinels,
+> `<region>/postgres/*_backup_stop_sentinel.json`. From v3.0.10, WAL-G checks for one before each
+> base backup and fails the backup if the check is refused. A sentinel holds backup metadata
+> (positions, sizes, times, host and paths) and no table data. Pinning v3.0.9, which skips the
+> check, would only put the problem off to the next upgrade.
+
 Regional appliances push their Postgres WAL and base backups
 ([FIL-1599](https://linear.app/filecoin-foundation/issue/FIL-1599)) and their OpenBao raft snapshots
 ([FIL-1745](https://linear.app/filecoin-foundation/issue/FIL-1745)) off the host. [RFC 37]'s
@@ -128,11 +147,11 @@ bucket has four lifecycle rules:
   `days`.
 - Incomplete multipart uploads are aborted after seven days.
 
-The bucket does not enforce `If-None-Match` on puts. WAL-G never sends the header, and it
-re-archives a WAL segment when an upload is retried, so a refused retry would stop WAL archiving. A
-put to an existing key therefore adds a version, and some keys collect several. The earlier version
-stays locked until its own retention ends, 35 days after it was written, and is deleted after that
-like any other backup.
+The bucket does not enforce `If-None-Match` on puts. WAL-G sends the header only to reserve a base
+backup's name, and it re-archives a WAL segment when an upload is retried, so a refused retry would
+stop WAL archiving. A put to an existing key therefore adds a version, and some keys collect
+several. The earlier version stays locked until its own retention ends, 35 days after it was
+written, and is deleted after that like any other backup.
 
 That meets RFC 37's overwrite requirement only in part. A leaked key cannot destroy a backup, but
 it can put a forged object at a backup's key. The forged version becomes current, and a plain

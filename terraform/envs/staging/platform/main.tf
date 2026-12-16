@@ -58,10 +58,19 @@ variable "chain" {
   })
 }
 
-variable "appliance_regions" {
-  description = "Region labels of the appliances this stage serves, in terraform.tfvars. See docs/appliance-onboarding.md."
-  type        = list(string)
-  default     = []
+variable "payment_tokens" {
+  description = "Tokens the fund phase can deposit and approve in besides USDFC, in terraform.tfvars: each name mapped to the token's address and decimals. Empty funds USDFC alone."
+  type = map(object({
+    address  = string
+    decimals = number
+  }))
+  default = {}
+}
+
+variable "appliances" {
+  description = "The appliances this stage serves, each region label with its machines, each a one-letter suffix and its egress IPv4 address, in terraform.tfvars. See docs/appliance-onboarding.md."
+  type        = map(map(string))
+  default     = {}
 }
 
 variable "retired_appliance_regions" {
@@ -70,8 +79,7 @@ variable "retired_appliance_regions" {
   default     = []
 }
 
-# Seeded from the digest already deployed to dev. Promote a Lambda build to
-# staging by copying dev's provision_image_digest after it is healthy there.
+# Written to image.auto.tfvars by `make publish`, which defaults to staging.
 variable "provision_image_digest" {
   type = string
 }
@@ -90,21 +98,23 @@ module "platform" {
   provision_image_repository_url = "${module.constants.nonprod_account_id}.dkr.ecr.${var.region}.amazonaws.com/${module.constants.provision_repository_name}"
   provision_image_digest         = var.provision_image_digest
 
-  chain = var.chain
+  chain          = var.chain
+  payment_tokens = var.payment_tokens
 
-  appliance_regions         = var.appliance_regions
+  appliances                = var.appliances
   retired_appliance_regions = var.retired_appliance_regions
 
-  # Each backup is locked for 35 days in compliance mode, which is what RFC 37
-  # asks of the appliance backup target.
-  appliance_backups = { retention_days = 35 }
+  # Each backup is locked for 7 days in compliance mode, then expires. Prod
+  # keeps the 35 days RFC 37 asks of the appliance backup target. Staging holds
+  # only test data and is reset rather than restored from long history; see
+  # docs/decisions/2026-11-appliance-backup-target.md.
+  appliance_backups = { retention_days = 7 }
 
-  # Staging keeps one database instance, while giving the shared Postgres and
-  # OpenBao workload twice dev's memory and connection budget. RDS takes the
-  # major version and applies minors on its own. db_allow_major_version_upgrade
-  # and db_apply_immediately stay off here, as in prod: a major upgrade turns
-  # both on in the pull request that changes db_engine_version; see
-  # docs/decisions/2026-11-database-major-upgrades.md.
+  # Staging keeps one small database instance for the shared Postgres and
+  # OpenBao workload. RDS takes the major version and applies minors on its
+  # own. db_allow_major_version_upgrade and db_apply_immediately stay off here,
+  # as in prod: a major upgrade turns both on in the pull request that changes
+  # db_engine_version; see docs/decisions/2026-11-database-major-upgrades.md.
   db_engine_version    = "18"
   db_instance_class    = "db.t4g.small"
   db_allocated_storage = 20
@@ -126,9 +136,10 @@ module "platform" {
   # Bumped to re-issue proofs with the stable service identities from the Forge
   # identity RFC. Stored proofs retain their original issuer and audience, so a
   # hostname migration must explicitly replace them. Bumped again to move the
-  # identity and wallet keys from SSM to Secrets Manager, and again to create
-  # the delegator's database.
-  seed_trigger = "5"
+  # identity and wallet keys from SSM to Secrets Manager, again to create
+  # the delegator's database, and again to copy signing-service/payer-key to
+  # signing-service/signing-key.
+  seed_trigger = "6"
 
   # Bumped to move OpenBao's root token and recovery keys from SSM to Secrets
   # Manager and replicate them, and again to make OpenBao audit the

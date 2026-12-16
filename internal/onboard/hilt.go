@@ -8,6 +8,7 @@ import (
 
 	hiltclient "github.com/fil-forge/hilt/pkg/client"
 	adminprovider "github.com/fil-forge/hilt/pkg/commands/admin/provider"
+	adminnodes "github.com/fil-forge/hilt/pkg/commands/admin/provider/nodes"
 	"github.com/fil-forge/ucantone/did"
 	"github.com/fil-forge/ucantone/ucan"
 	"go.uber.org/zap"
@@ -76,7 +77,7 @@ func findProvider(providers []adminprovider.Provider, id did.DID) *HiltProvider 
 // An already-registered DID is tolerated here and checked by the caller, which
 // re-reads the row. The error cannot distinguish this region from another one, so
 // tolerating it is only safe because nothing trusts it.
-func (c *HiltClient) AddProvider(ctx context.Context, providerDID, region string, nodeDIDs []string) error {
+func (c *HiltClient) AddProvider(ctx context.Context, providerDID, region string, nodeDIDs []string, paths map[string][]string, level *uint64) error {
 	parsed, err := did.Parse(providerDID)
 	if err != nil {
 		return fmt.Errorf("parse provider DID %q: %w", providerDID, err)
@@ -86,7 +87,7 @@ func (c *HiltClient) AddProvider(ctx context.Context, providerDID, region string
 		return err
 	}
 
-	err = c.admin.AddProvider(ctx, parsed, region, nodes)
+	err = c.admin.AddProvider(ctx, parsed, region, nodes, nodePaths(nodes, paths), level)
 	if err == nil || isAlreadyRegistered(err) {
 		return nil
 	}
@@ -96,7 +97,7 @@ func (c *HiltClient) AddProvider(ctx context.Context, providerDID, region string
 // SetProviderNodes replaces the storage nodes a registered provider serves
 // with. hilt holds no node list of its own: the set lives in the routing policy
 // it manages on sprue, so the caller has to send the whole set every time.
-func (c *HiltClient) SetProviderNodes(ctx context.Context, providerDID string, nodeDIDs []string) error {
+func (c *HiltClient) SetProviderNodes(ctx context.Context, providerDID string, nodeDIDs []string, paths map[string][]string, level *uint64) error {
 	parsed, err := did.Parse(providerDID)
 	if err != nil {
 		return fmt.Errorf("parse provider DID %q: %w", providerDID, err)
@@ -106,7 +107,7 @@ func (c *HiltClient) SetProviderNodes(ctx context.Context, providerDID string, n
 		return err
 	}
 
-	if err := c.admin.SetProviderNodes(ctx, parsed, nodes); err != nil {
+	if err := c.admin.SetProviderNodes(ctx, parsed, nodes, nodePaths(nodes, paths), level); err != nil {
 		return fmt.Errorf("set %s's storage nodes: %w", providerDID, err)
 	}
 	return nil
@@ -122,6 +123,20 @@ func parseNodeDIDs(nodeDIDs []string) ([]did.DID, error) {
 		nodes = append(nodes, parsed)
 	}
 	return nodes, nil
+}
+
+// nodePaths renders the paths in node order, nil when there are none.
+func nodePaths(nodes []did.DID, paths map[string][]string) []adminnodes.NodePath {
+	if paths == nil {
+		return nil
+	}
+	rendered := make([]adminnodes.NodePath, 0, len(paths))
+	for _, node := range nodes {
+		if path, found := paths[node.String()]; found {
+			rendered = append(rendered, adminnodes.NodePath{Node: node, Path: path})
+		}
+	}
+	return rendered
 }
 
 func isAlreadyRegistered(err error) bool {

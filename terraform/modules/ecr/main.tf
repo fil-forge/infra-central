@@ -42,11 +42,14 @@ resource "aws_ecr_repository" "provision" {
   }
 }
 
-# The provision Lambda's pull. Lambda reads the image with this grant rather
-# than with the function's execution role, and checks for it when the function
-# is created or its image changes. Without it, Lambda tries to add the grant
-# itself, which works only when the caller may set repository policies; the CI
-# apply role may not, so CreateFunction fails with AccessDeniedException.
+# The pull for the two functions that run this image, the provision Lambda and
+# the FWSS proxy watch (modules/platform/provision/fwss_watch.tf). Lambda reads
+# the image with this grant rather than with the function's execution role, and
+# checks for it when a function is created or its image changes. Without it,
+# Lambda tries to add the grant itself, which works only when the caller may set
+# repository policies; the CI apply role may not, so CreateFunction fails with
+# AccessDeniedException. Apply both regional bootstrap roots before a stage
+# change creates a function under a new name.
 resource "aws_ecr_repository_policy" "provision" {
   repository = aws_ecr_repository.provision.name
   policy     = data.aws_iam_policy_document.provision.json
@@ -65,7 +68,10 @@ data "aws_iam_policy_document" "provision" {
     condition {
       test     = "ArnLike"
       variable = "aws:SourceArn"
-      values   = ["arn:aws:lambda:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:function:fc-*-provision"]
+      values = [
+        "arn:aws:lambda:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:function:fc-*-provision",
+        "arn:aws:lambda:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:function:fc-*-fwss-watch",
+      ]
     }
   }
 }
@@ -73,7 +79,7 @@ data "aws_iam_policy_document" "provision" {
 # No lifecycle policy on purpose. Every image here is untagged, including the one
 # each stage pins, so any expiry rule ECR can express would eventually delete a
 # running function's image, and Lambda cannot recover from that. The images are a
-# few tens of MB and a dev iteration loop is the only thing that grows the count,
+# few tens of MB and iterating on the Lambda is the only thing that grows the count,
 # so prune by hand when it bothers you, checking each digest against the stages
 # that pin one:
 #

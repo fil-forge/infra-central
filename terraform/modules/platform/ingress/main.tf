@@ -8,7 +8,7 @@
 locals {
   name = "fc-${var.stage}"
 
-  # Dev and staging write every record into one delegated zone. Prod's service
+  # Staging writes every record into one delegated zone. Prod's service
   # names sit directly beneath a Cloudflare apex, so each one is delegated to
   # Route53 as a zone of its own, and a null zone_name selects that layout.
   zone_per_hostname = var.zone_name == null

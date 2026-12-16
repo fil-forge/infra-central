@@ -137,7 +137,6 @@ func TestHiltIngotS3ProofCoversEveryCommandIngotInvokes(t *testing.T) {
 		"/s3/request/authorize",
 		"/s3/bucket/create",
 		"/s3/bucket/delete",
-		"/s3/bucket/info",
 		"/s3/bucket/list",
 		"/s3/bucket/policy",
 	}
