@@ -127,6 +127,12 @@ type Request struct {
 	// Weights default to smelt's 100/100.
 	Weight            int `json:"weight,omitempty"`
 	ReplicationWeight int `json:"replication_weight,omitempty"`
+	// PiriPath is the Piri's failure domain path, widest first: region, site,
+	// enclosure, disk. Recorded once per Piri.
+	PiriPath []string `json:"piri_path,omitempty"`
+	// Level is the index into each path that the region's stripes are spread
+	// across. Recorded once per region; omitted, the recorded one holds.
+	Level *uint64 `json:"level,omitempty"`
 
 	// --- fund, appliance-token, appliance-backup-key, appliance-root-store,
 	// onboard, retire, reset-apps, mint-next and promote-next phases ---

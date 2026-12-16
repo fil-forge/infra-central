@@ -423,9 +423,46 @@ the node reissued reaches sprue: when infra-nodes adds a command to it, run `key
 `onboarding-request.sh` on the node, and onboard again with the new proof. A rerun without
 `PIRI_PROOF` leaves sprue's copy alone.
 
+### Failure domains
+
+A region that stores erasure-coded stripes needs hilt to know where each Piri sits and which level
+of that placement its stripes are spread across. Two optional variables carry them:
+
+```bash
+make onboard-appliance STAGE=staging REGION=eu-central-3 \
+  PIRI_DID=did:web:piri-3.eu-central-3.staging.fil-forge.com \
+  PIRI_URL=https://piri-3.eu-central-3.staging.fil-forge.com \
+  PIRI_PATH=eu-central-3,<site>,piri-3,pool-0 LEVEL=2
+```
+
+- `PIRI_PATH` is the Piri's failure domain path, comma-separated and widest first: region, site,
+  enclosure, disk.
+- `LEVEL` is the index into each path that stripes are spread across: `2` is the enclosure. A region
+  without a level stores no stripes, and hilt is sent no paths and no level, as before.
+
+hilt stores neither and its provider list returns neither, and every node write replaces the whole
+set, so central records both in SSM beside the Piri DIDs: each path under
+`appliance/<region>/failure-domain/<piri host>`, and the level under `appliance/<region>/spread-level`.
+Once a region has a level, every later write to hilt carries it and every recorded path, so an
+onboard that leaves `LEVEL` out keeps the level rather than dropping it.
+
+Each is written once, before the write to hilt, so a run that fails at hilt cannot leave hilt with a
+level central has no record of. Running again with the same value records nothing new but sends
+the node set, every path and the level to hilt again, which is how such a run is repaired. A
+different value for a recorded Piri or region stops the run, and changing one means deleting its parameter deliberately
+first. `make reset-apps` leaves both alone, because they describe where the hardware sits.
+
+Before it writes to hilt, the run checks that every Piri recorded for a region with a level has a
+path with an entry at that index, and names the ones that do not. To give an onboarded region a
+level, onboard each of its Piri again with its `PIRI_PATH` and no `LEVEL`, which only records the
+path, then once more with `LEVEL`. The plan lists the recorded paths and level, and every write
+to hilt names the paths and level it sends.
+
 ### When it refuses
 
-Two conditions stop the run, and both need a decision rather than a retry.
+Two conditions stop the run, and both need a decision rather than a retry. A recorded path or
+level that differs from the request, or a level some Piri's path does not reach, also stops it; see
+[Failure domains](#failure-domains).
 
 **hilt has the Ingot registered for a different region.** hilt raises the same "already registered"
 error whether the DID is held for this region or another one, and it ships no command to move a
