@@ -128,9 +128,9 @@ with the platform roots, and `scripts/check-appliance-regions.sh` does the same
 when `live_machines` disagrees with the machines of the `appliances` maps.
 
 The appliance rules on series every machine of a node sends (the reconcile
-stamp, cAdvisor, OpenBao's log, host CPU and memory) group by `filone_machine`
-as well as the node, so a standby's series cannot stand in for the active
-machine's. "Appliance OpenBao snapshot is stale" stays per node, because only
+stamp, cAdvisor, OpenBao's log, host CPU, memory and filesystems) group by
+`filone_machine` as well as the node, so a standby's series cannot stand in for
+the active machine's. "Appliance OpenBao snapshot is stale" stays per node, because only
 the active machine takes snapshots. "Appliance ZFS pool health is not
 reporting" checks the pool state and report per machine, but its "reconciles
 but sends neither" case per node, because a node's pool sits on one machine

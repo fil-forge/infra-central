@@ -1623,11 +1623,9 @@ resource "grafana_rule_group" "appliance" {
   # 40% of the total volume size. The one threshold in this file that was agreed
   # rather than chosen here (FIL-1209).
   #
-  # Grouped by node as well as region: two boxes in one stage and region share
-  # service_name, and no label on those series separates them today -- Alloy
-  # sets instance to the node name too. Grouping by appliance, region and node
-  # together means the groups split as soon as one of them carries a per-box
-  # value, with no edit here. An instant query, so no reduce stage.
+  # Grouped per machine: a node's machines share appliance, region and node,
+  # and filone_machine tells them apart, so a full disk names the machine it
+  # is on. An instant query, so no reduce stage.
   #
   # for = 15m is chosen, not specified: a filesystem crossing 40% is not an event
   # that needs a one-minute response.
@@ -1647,8 +1645,8 @@ resource "grafana_rule_group" "appliance" {
     exec_err_state = "Error"
 
     annotations = {
-      summary          = "{{ $labels.appliance }} has less than 40% free on {{ $labels.mountpoint }}"
-      description      = "{{ $labels.node }} is below 40% free on {{ $labels.mountpoint }}. Each node's filesystems and their sizes are in infra-nodes' docs/RUNBOOK.md, \"3. The node's host\"."
+      summary          = "{{ $labels.appliance }}{{ with $labels.filone_machine }} machine {{ . }}{{ end }} has less than 40% free on {{ $labels.mountpoint }}"
+      description      = "{{ $labels.node }}{{ with $labels.filone_machine }} machine {{ . }}{{ end }} is below 40% free on {{ $labels.mountpoint }}. Each node's filesystems and their sizes are in infra-nodes' docs/RUNBOOK.md, \"3. The node's host\"."
       runbook_url      = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#when-something-is-wrong"
       dashboard_url    = "${local.regions_dashboard}&viewPanel=8"
       __dashboardUid__ = "forge-regions"
@@ -1681,7 +1679,7 @@ resource "grafana_rule_group" "appliance" {
         range      = false
         intervalMs = 1000
         expr       = <<-PROMQL
-          min by (appliance, region, node, mountpoint) (
+          min by (appliance, region, node, filone_machine, mountpoint) (
             node_filesystem_avail_bytes{${local.filesystem_matcher}}
             / node_filesystem_size_bytes{${local.filesystem_matcher}}
           )
@@ -3953,8 +3951,8 @@ resource "grafana_rule_group" "appliance" {
     exec_err_state = "Error"
 
     annotations = {
-      summary          = "{{ $labels.appliance }} has less than 10% free on Ingot's volume"
-      description      = "{{ $labels.node }} is below 10% free on {{ $labels.mountpoint }}, which holds only Ingot's cache. Ingot's byte budget is sized to stay under this line, so the budget has outgrown the volume; writes fail when it fills."
+      summary          = "{{ $labels.appliance }}{{ with $labels.filone_machine }} machine {{ . }}{{ end }} has less than 10% free on Ingot's volume"
+      description      = "{{ $labels.node }}{{ with $labels.filone_machine }} machine {{ . }}{{ end }} is below 10% free on {{ $labels.mountpoint }}, which holds only Ingot's cache. Ingot's byte budget is sized to stay under this line, so the budget has outgrown the volume; writes fail when it fills."
       runbook_url      = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#when-something-is-wrong"
       dashboard_url    = "${local.regions_dashboard}&viewPanel=8"
       __dashboardUid__ = "forge-regions"
@@ -3987,7 +3985,7 @@ resource "grafana_rule_group" "appliance" {
         range      = false
         intervalMs = 1000
         expr       = <<-PROMQL
-          min by (appliance, region, node, mountpoint) (
+          min by (appliance, region, node, filone_machine, mountpoint) (
             node_filesystem_avail_bytes{${local.ingot_volume_matcher}}
             / node_filesystem_size_bytes{${local.ingot_volume_matcher}}
           )
