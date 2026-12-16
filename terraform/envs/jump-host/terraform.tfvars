@@ -17,6 +17,5 @@ ssh_public_keys = [
   "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJNH6zY38uwUI2H+Qf8ZVboGuXt+8RpMWY3LYtB2Oil8 felipe",
 ]
 destination_cidrs = ["162.43.174.98/32"] # the appliances the jump host relays to
-# Ramo forwards 22 on that address to prod-ramo (fil-one-1) and 2222 to
-# prod-ramo-b (fil-one-4).
+# Port 22 on that address reaches fil-one-1, and port 2222 reaches fil-one-4.
 destination_ports = [22, 2222]

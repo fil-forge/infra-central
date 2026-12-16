@@ -73,8 +73,8 @@ encrypted connection through and never holds a key for the appliance.
 `HostName` under `appliance` has to be the address listed in `destination_cidrs`, not a DNS name,
 and `Port` has to be one listed in `destination_ports`: the jump host forwards only to the exact
 address and port pairs it was given, and refuses others with "administratively prohibited: open
-failed". The Ramo address carries two machines, `prod-ramo` on port 22 and `prod-ramo-b` on port
-2222, so the second one needs `Port 2222` in its entry. Check the appliance's host key
+failed". The appliance address carries two machines, fil-one-1 on port 22 and fil-one-4 on port
+2222, so the entry for fil-one-4 needs `Port 2222`. Check the appliance's host key
 fingerprint with its provider before accepting it the first time.
 
 `ssh forge-jump` on its own logs in and exits at once, since the jump host gives no shell.
