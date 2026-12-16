@@ -34,7 +34,7 @@
         "spec": {
           "id": 1,
           "title": "Appliance health",
-          "description": "One row per appliance region. Each cell is a sparkline over the dashboard time range; the number beside it is the reduction: Status and Reconcile age = last value, CPU / Memory / Requests = mean, Disk and 5xx = max (worst filesystem, worst minute). Reconcile age turns red past 15 minutes, which is when the node has stopped reconciling. Status counts how many of the region's two scrapes answered, the host exporter and Caddy: the word is the state now (up = both, partial = one, down = neither) and the grey bars are the same count across the window, full height for both, half for one, a stub for neither. A notch in the bars is an incident, and its position is when. The bar colour is constant and means nothing. Requests and 5xx read no data rather than zero when the Caddy scrape is dark. Click a region to open its tab.",
+          "description": "One row per machine of each appliance region. Each cell is a sparkline over the dashboard time range; the number beside it is the reduction: Status and Reconcile age = last value, CPU / Memory / Requests = mean, Disk and 5xx = max (worst filesystem, worst minute). Reconcile age turns red past 15 minutes, which is when the machine has stopped reconciling. Status is the share of the machine's scrapes that answered, the host exporter and, on a machine that runs it, Caddy: the word is the state now (up = all, partial = some, down = none) and the grey bars are the same share across the window, full height for all, a stub for none. A notch in the bars is an incident, and its position is when. The bar colour is constant and means nothing. Requests and 5xx read no data rather than zero when the Caddy scrape is dark, and stay empty on a machine without Caddy, such as a standby. Click a region to open its tab.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -53,10 +53,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "min by (region) (\n  sum by (region, node) (\n    up{service_name=~\"appliance-.*-(host|caddy)\", appliance=~\"$stage-.*\", region=~\"($region)\"}\n  )\n)\n",
+                        "expr": "label_join(\n  avg by (region, filone_machine) (\n    up{service_name=~\"appliance-.*-(host|caddy)\", appliance=~\"$stage-.*\", region=~\"($region)\"}\n  ),\n  \"row\", \" / \", \"region\", \"filone_machine\"\n)\n",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{region}}",
+                        "legendFormat": "{{row}}",
                         "range": true
                       }
                     },
@@ -77,10 +77,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "max by (region) (\n  time()\n  - deploy_last_success_timestamp{project=\"reconcile\", service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}\n)",
+                        "expr": "max by (row) (\n  label_join(\n    (\n      max by (region, filone_machine) (\n        time()\n        - deploy_last_success_timestamp{project=\"reconcile\", service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}\n      )\n    ),\n    \"row\", \" / \", \"region\", \"filone_machine\"\n  )\n)\n",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{region}}",
+                        "legendFormat": "{{row}}",
                         "range": true
                       }
                     },
@@ -101,10 +101,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "1 - avg by (region) (\n  rate(node_cpu_seconds_total{mode=\"idle\", service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}[5m])\n)",
+                        "expr": "max by (row) (\n  label_join(\n    (\n      1 - avg by (region, filone_machine) (\n        rate(node_cpu_seconds_total{mode=\"idle\", service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}[5m])\n      )\n    ),\n    \"row\", \" / \", \"region\", \"filone_machine\"\n  )\n)\n",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{region}}",
+                        "legendFormat": "{{row}}",
                         "range": true
                       }
                     },
@@ -125,10 +125,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "max by (region) (\n  1 - (\n    node_memory_MemAvailable_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}\n    + (\n      clamp_min(node_zfs_arc_size{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"} - node_zfs_arc_c_min{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}, 0)\n      or node_memory_MemAvailable_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"} * 0\n    )\n  )\n    / node_memory_MemTotal_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}\n)",
+                        "expr": "max by (row) (\n  label_join(\n    (\n      max by (region, filone_machine) (\n        1 - (\n          node_memory_MemAvailable_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}\n          + (\n            clamp_min(node_zfs_arc_size{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"} - node_zfs_arc_c_min{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}, 0)\n            or node_memory_MemAvailable_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"} * 0\n          )\n        )\n          / node_memory_MemTotal_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}\n      )\n    ),\n    \"row\", \" / \", \"region\", \"filone_machine\"\n  )\n)\n",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{region}}",
+                        "legendFormat": "{{row}}",
                         "range": true
                       }
                     },
@@ -149,10 +149,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "max by (region) (\n  1 - node_filesystem_avail_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", fstype!~\"tmpfs|vfat|squashfs|overlay|fuse.rclone\", mountpoint!~\"/boot.*\"}\n    / node_filesystem_size_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", fstype!~\"tmpfs|vfat|squashfs|overlay|fuse.rclone\", mountpoint!~\"/boot.*\"}\n)",
+                        "expr": "max by (row) (\n  label_join(\n    (\n      max by (region, filone_machine) (\n        1 - node_filesystem_avail_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", fstype!~\"tmpfs|vfat|squashfs|overlay|fuse.rclone\", mountpoint!~\"/boot.*\"}\n          / node_filesystem_size_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", fstype!~\"tmpfs|vfat|squashfs|overlay|fuse.rclone\", mountpoint!~\"/boot.*\"}\n      )\n    ),\n    \"row\", \" / \", \"region\", \"filone_machine\"\n  )\n)\n",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{region}}",
+                        "legendFormat": "{{row}}",
                         "range": true
                       }
                     },
@@ -173,10 +173,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "sum by (region) (\n  rate(caddy_http_request_duration_seconds_count{service_name=~\"appliance-.*-caddy\", appliance=~\"$stage-.*\", region=~\"($region)\"}[5m])\n) * 60",
+                        "expr": "max by (row) (\n  label_join(\n    (\n      sum by (region, filone_machine) (\n        rate(caddy_http_request_duration_seconds_count{service_name=~\"appliance-.*-caddy\", appliance=~\"$stage-.*\", region=~\"($region)\"}[5m])\n      ) * 60\n    ),\n    \"row\", \" / \", \"region\", \"filone_machine\"\n  )\n)\n",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{region}}",
+                        "legendFormat": "{{row}}",
                         "range": true
                       }
                     },
@@ -197,10 +197,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "sum by (region) (\n  rate(caddy_http_request_duration_seconds_count{service_name=~\"appliance-.*-caddy\", appliance=~\"$stage-.*\", region=~\"($region)\", code=~\"5..\"}[5m])\n) * 60\nor\nsum by (region) (\n  rate(caddy_http_request_duration_seconds_count{service_name=~\"appliance-.*-caddy\", appliance=~\"$stage-.*\", region=~\"($region)\"}[5m])\n) * 0",
+                        "expr": "max by (row) (\n  label_join(\n    (\n      sum by (region, filone_machine) (\n        rate(caddy_http_request_duration_seconds_count{service_name=~\"appliance-.*-caddy\", appliance=~\"$stage-.*\", region=~\"($region)\", code=~\"5..\"}[5m])\n      ) * 60\n      or\n      sum by (region, filone_machine) (\n        rate(caddy_http_request_duration_seconds_count{service_name=~\"appliance-.*-caddy\", appliance=~\"$stage-.*\", region=~\"($region)\"}[5m])\n      ) * 0\n    ),\n    \"row\", \" / \", \"region\", \"filone_machine\"\n  )\n)\n",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{region}}",
+                        "legendFormat": "{{row}}",
                         "range": true
                       }
                     },
@@ -244,7 +244,7 @@
                   "group": "joinByField",
                   "spec": {
                     "options": {
-                      "byField": "region",
+                      "byField": "row",
                       "mode": "outerTabular"
                     }
                   }
@@ -254,17 +254,20 @@
                   "group": "organize",
                   "spec": {
                     "options": {
-                      "excludeByName": {},
+                      "excludeByName": {
+                        "row": true
+                      },
                       "includeByName": {},
                       "indexByName": {
-                        "Trend #A": 1,
-                        "Trend #B": 2,
-                        "Trend #C": 3,
-                        "Trend #D": 4,
-                        "Trend #E": 5,
-                        "Trend #F": 6,
-                        "Trend #G": 7,
-                        "region": 0
+                        "region": 0,
+                        "filone_machine": 1,
+                        "Trend #A": 2,
+                        "Trend #B": 3,
+                        "Trend #C": 4,
+                        "Trend #D": 5,
+                        "Trend #E": 6,
+                        "Trend #F": 7,
+                        "Trend #G": 8
                       },
                       "renameByName": {
                         "Trend #A": "Status",
@@ -274,7 +277,8 @@
                         "Trend #E": "Disk",
                         "Trend #F": "Requests/min",
                         "Trend #G": "5xx/min",
-                        "region": "Region"
+                        "region": "Region",
+                        "filone_machine": "Machine"
                       }
                     }
                   }
@@ -354,6 +358,22 @@
                   {
                     "matcher": {
                       "id": "byName",
+                      "options": "filone_machine"
+                    },
+                    "properties": [
+                      {
+                        "id": "custom.width",
+                        "value": 90
+                      },
+                      {
+                        "id": "custom.align",
+                        "value": "left"
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
                       "options": "Trend #A"
                     },
                     "properties": [
@@ -376,11 +396,11 @@
                       },
                       {
                         "id": "min",
-                        "value": -0.2
+                        "value": -0.1
                       },
                       {
                         "id": "max",
-                        "value": 2
+                        "value": 1
                       },
                       {
                         "id": "color",
@@ -400,17 +420,24 @@
                                 "text": "down"
                               },
                               "1": {
-                                "color": "orange",
-                                "index": 1,
-                                "text": "partial"
-                              },
-                              "2": {
                                 "color": "green",
                                 "index": 2,
                                 "text": "up"
                               }
                             },
                             "type": "value"
+                          },
+                          {
+                            "options": {
+                              "from": 0.001,
+                              "to": 0.999,
+                              "result": {
+                                "color": "orange",
+                                "index": 1,
+                                "text": "partial"
+                              }
+                            },
+                            "type": "range"
                           }
                         ]
                       }
@@ -1120,10 +1147,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "time() - deploy_last_success_timestamp{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", project=~\"apps|platform|reconcile\"}",
+                        "expr": "time() - deploy_last_success_timestamp{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\", project=~\"apps|platform|reconcile\"}",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{project}} @ {{node}}",
+                        "legendFormat": "{{project}} @ {{node}}/{{filone_machine}}",
                         "range": true
                       }
                     },
@@ -1622,10 +1649,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "label_replace(\n  label_replace(\n    max by (node, instance, service_name) (\n      present_over_time(container_cpu_usage_seconds_total{service_name=~\"appliance-$stage-.*\", service_name!~\".*-postgres-init\", region=~\"($region)\"}[5m])\n    )\n    or\n    max by (node, instance, service_name) (\n      present_over_time(container_cpu_usage_seconds_total{service_name=~\"appliance-$stage-.*\", service_name!~\".*-postgres-init\", region=~\"($region)\"}[24h])\n    ) * 0,\n    \"container\", \"$1\", \"service_name\", \"appliance-$stage-$region-(.+)\"\n  ),\n  \"container\", \"$1\", \"instance\", \"[^/]+/[^/]+/(.+)\"\n)",
+                        "expr": "label_replace(\n  label_replace(\n    max by (node, filone_machine, instance, service_name) (\n      present_over_time(container_cpu_usage_seconds_total{service_name=~\"appliance-$stage-.*\", service_name!~\".*-postgres-init\", region=~\"($region)\", filone_machine=~\"($machine)\"}[5m])\n    )\n    or\n    max by (node, filone_machine, instance, service_name) (\n      present_over_time(container_cpu_usage_seconds_total{service_name=~\"appliance-$stage-.*\", service_name!~\".*-postgres-init\", region=~\"($region)\", filone_machine=~\"($machine)\"}[24h])\n    ) * 0,\n    \"container\", \"$1\", \"service_name\", \"appliance-$stage-$region-(.+)\"\n  ),\n  \"container\", \"$1\", \"instance\", \"[^/]+/[^/]+/(.+)\"\n)",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{container}} @ {{node}}",
+                        "legendFormat": "{{container}} @ {{node}}/{{filone_machine}}",
                         "range": true
                       }
                     },
@@ -1737,10 +1764,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "up{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}",
+                        "expr": "up{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\"}",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "host @ {{node}}",
+                        "legendFormat": "host @ {{node}}/{{filone_machine}}",
                         "range": true
                       }
                     },
@@ -1761,10 +1788,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "up{service_name=~\"appliance-.*-caddy\", appliance=~\"$stage-.*\", region=~\"($region)\"}",
+                        "expr": "up{service_name=~\"appliance-.*-caddy\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\"}",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "caddy @ {{node}}",
+                        "legendFormat": "caddy @ {{node}}/{{filone_machine}}",
                         "range": true
                       }
                     },
@@ -1856,8 +1883,8 @@
         "kind": "Panel",
         "spec": {
           "id": 4,
-          "title": "CPU",
-          "description": "Share of a core spent in each non-idle mode, averaged across cores. Stacked, so the top of the stack is total CPU busy.",
+          "title": "CPU, machine $machine",
+          "description": "Share of a core spent in each non-idle mode, averaged across cores. Stacked, so the top of the stack is total CPU busy. The panel repeats once per machine, so each stack is one machine's.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -1876,7 +1903,7 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "avg by (mode) (\n  rate(node_cpu_seconds_total{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", mode!=\"idle\"}[5m])\n)",
+                        "expr": "avg by (filone_machine, mode) (\n  rate(node_cpu_seconds_total{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\", mode!=\"idle\"}[5m])\n)",
                         "format": "time_series",
                         "instant": false,
                         "legendFormat": "{{mode}}",
@@ -1995,10 +2022,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "1 - (\n  node_memory_MemAvailable_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}\n  + (\n    clamp_min(node_zfs_arc_size{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"} - node_zfs_arc_c_min{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}, 0)\n    or node_memory_MemAvailable_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"} * 0\n  )\n)\n  / node_memory_MemTotal_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}",
+                        "expr": "1 - (\n  node_memory_MemAvailable_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\"}\n  + (\n    clamp_min(node_zfs_arc_size{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\"} - node_zfs_arc_c_min{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\"}, 0)\n    or node_memory_MemAvailable_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\"} * 0\n  )\n)\n  / node_memory_MemTotal_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\"}",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{node}}",
+                        "legendFormat": "{{node}}/{{filone_machine}}",
                         "range": true
                       }
                     },
@@ -2119,10 +2146,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "node_load1{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}",
+                        "expr": "node_load1{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\"}",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "1m",
+                        "legendFormat": "{{filone_machine}} 1m",
                         "range": true
                       }
                     },
@@ -2143,10 +2170,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "node_load5{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}",
+                        "expr": "node_load5{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\"}",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "5m",
+                        "legendFormat": "{{filone_machine}} 5m",
                         "range": true
                       }
                     },
@@ -2167,10 +2194,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "node_load15{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}",
+                        "expr": "node_load15{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\"}",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "15m",
+                        "legendFormat": "{{filone_machine}} 15m",
                         "range": true
                       }
                     },
@@ -2284,10 +2311,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "sum by (device) (\n  rate(node_disk_read_bytes_total{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}[5m])\n)",
+                        "expr": "sum by (filone_machine, device) (\n  rate(node_disk_read_bytes_total{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\"}[5m])\n)",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{device}} read",
+                        "legendFormat": "{{filone_machine}} {{device}} read",
                         "range": true
                       }
                     },
@@ -2308,10 +2335,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "sum by (device) (\n  rate(node_disk_written_bytes_total{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}[5m])\n)",
+                        "expr": "sum by (filone_machine, device) (\n  rate(node_disk_written_bytes_total{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\"}[5m])\n)",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{device}} write",
+                        "legendFormat": "{{filone_machine}} {{device}} write",
                         "range": true
                       }
                     },
@@ -2426,10 +2453,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "1 - node_filesystem_avail_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", fstype!~\"tmpfs|vfat|squashfs|overlay|fuse.rclone\", mountpoint!~\"/boot.*\"}\n  / node_filesystem_size_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", fstype!~\"tmpfs|vfat|squashfs|overlay|fuse.rclone\", mountpoint!~\"/boot.*\"}",
+                        "expr": "1 - node_filesystem_avail_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\", fstype!~\"tmpfs|vfat|squashfs|overlay|fuse.rclone\", mountpoint!~\"/boot.*\"}\n  / node_filesystem_size_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\", fstype!~\"tmpfs|vfat|squashfs|overlay|fuse.rclone\", mountpoint!~\"/boot.*\"}",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{mountpoint}}",
+                        "legendFormat": "{{filone_machine}} {{mountpoint}}",
                         "range": true
                       }
                     },
@@ -2550,10 +2577,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "1 - node_filesystem_files_free{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", fstype!~\"tmpfs|vfat|squashfs|overlay|fuse.rclone\", mountpoint!~\"/boot.*\"}\n  / node_filesystem_files{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", fstype!~\"tmpfs|vfat|squashfs|overlay|fuse.rclone\", mountpoint!~\"/boot.*\"}",
+                        "expr": "1 - node_filesystem_files_free{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\", fstype!~\"tmpfs|vfat|squashfs|overlay|fuse.rclone\", mountpoint!~\"/boot.*\"}\n  / node_filesystem_files{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\", fstype!~\"tmpfs|vfat|squashfs|overlay|fuse.rclone\", mountpoint!~\"/boot.*\"}",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{mountpoint}}",
+                        "legendFormat": "{{filone_machine}} {{mountpoint}}",
                         "range": true
                       }
                     },
@@ -6707,6 +6734,11 @@
                                   "element": {
                                     "kind": "ElementReference",
                                     "name": "panel-4"
+                                  },
+                                  "repeat": {
+                                    "mode": "variable",
+                                    "value": "machine",
+                                    "direction": "v"
                                   }
                                 }
                               },
@@ -7314,6 +7346,44 @@
           "multi": true,
           "includeAll": true,
           "allowCustomValue": true
+        }
+      },
+      {
+        "kind": "QueryVariable",
+        "spec": {
+          "name": "machine",
+          "current": {
+            "text": "All",
+            "value": [
+              "$__all"
+            ]
+          },
+          "label": "Machine",
+          "hide": "dontHide",
+          "refresh": "onTimeRangeChanged",
+          "skipUrlSync": false,
+          "query": {
+            "kind": "DataQuery",
+            "group": "prometheus",
+            "version": "v0",
+            "datasource": {
+              "name": "grafanacloud-prom"
+            },
+            "spec": {
+              "qryType": 5,
+              "query": "label_values(up{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}, filone_machine)",
+              "refId": "PrometheusVariableQueryEditor-VariableQuery"
+            }
+          },
+          "regex": "",
+          "regexApplyTo": "value",
+          "sort": "alphabeticalAsc",
+          "definition": "label_values(up{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}, filone_machine)",
+          "options": [],
+          "multi": true,
+          "includeAll": true,
+          "allowCustomValue": true,
+          "allValue": ".*"
         }
       }
     ],

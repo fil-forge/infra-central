@@ -38,6 +38,21 @@ variable "live_appliances" {
   }
 }
 
+variable "live_machines" {
+  description = "The machines of the live appliances that report, as <stage>-<region>/<machine>, where <machine> is the letter in the stage's appliances map and in the filone_machine label of every series the machine sends. \"Appliance has stopped reporting\" watches each one, so every listed machine is expected to report. scripts/check-appliance-regions.sh fails the build when this disagrees with the machines of the platform roots' appliances maps."
+  type        = list(string)
+
+  validation {
+    condition     = alltrue([for machine in var.live_machines : can(regex("^[a-z0-9-]+/[a-z]$", machine))])
+    error_message = "Each live_machines entry is <stage>-<region>/<machine>, with the machine a single lowercase letter."
+  }
+
+  validation {
+    condition     = toset([for machine in var.live_machines : split("/", machine)[0]]) == toset(var.live_appliances)
+    error_message = "live_machines must name at least one machine of every live appliance, and no appliance that is not live."
+  }
+}
+
 variable "appliance_backup_stages" {
   description = "Stages whose appliances push backups to central, the alert_stages whose platform root sets appliance_backups. Every appliance in one of them is expected to report its OpenBao snapshot stamp. scripts/check-backup-stages.sh fails the build when this disagrees with the platform roots."
   type        = list(string)
@@ -106,13 +121,16 @@ locals {
   # state and report there is itself a fault.
   zfs_pool_appliances = "prod-us-east-2|staging-eu-central-3"
 
-  # One clause per live appliance, each returning a series only while that
-  # appliance's reconcile stamp is missing. absent_over_time keeps the labels of
-  # the equality matchers and nothing else, so label_replace adds the region
-  # that the summary and the dashboard link read.
+  # One clause per live machine, each returning a series only while that
+  # machine's reconcile stamp is missing. Per machine rather than per appliance
+  # because every machine of a node stamps a reconcile, so one machine's stamp
+  # would hide another going dark. absent_over_time keeps the labels of the
+  # equality matchers and nothing else, so appliance and filone_machine come
+  # through and label_replace adds the region that the summary and the
+  # dashboard link read.
   stopped_reporting_expr = join("\nor\n", [
-    for appliance in var.live_appliances :
-    "label_replace(absent_over_time(deploy_last_success_timestamp{project=\"reconcile\", appliance=\"${appliance}\", service_name=~\"appliance-.*-host\"}[15m]), \"region\", \"${trimprefix(appliance, "${split("-", appliance)[0]}-")}\", \"\", \"\")"
+    for machine in var.live_machines :
+    "label_replace(absent_over_time(deploy_last_success_timestamp{project=\"reconcile\", appliance=\"${split("/", machine)[0]}\", filone_machine=\"${split("/", machine)[1]}\", service_name=~\"appliance-.*-host\"}[15m]), \"region\", \"${trimprefix(split("/", machine)[0], "${split("-", machine)[0]}-")}\", \"\", \"\")"
   ])
 
   # The live appliances in the stages that push backups, each of which owes an
@@ -1508,19 +1526,21 @@ resource "grafana_rule_group" "appliance" {
   # reconciling", at the end of this group.
   #
   # Absence is the signal, so there is no value to compare: the expression
-  # returns 1 for each listed appliance with no reconcile stamp in the last 15
+  # returns 1 for each listed machine with no reconcile stamp in the last 15
   # minutes, and the threshold stage is `gt 0`.
   #
-  # The appliances watched are the live_appliances list, which
+  # The machines watched are the live_machines list, which
   # scripts/check-appliance-regions.sh keeps in step with each stage's
-  # appliance_regions. A listed appliance alerts from the moment it has no data,
-  # whether it has never reported or stopped long ago, and keeps alerting until
-  # it reports or leaves the list. A retired appliance stops reporting exactly
-  # as a dead one does; retiring a region removes it from the list in the same
-  # commit, so its node going dark never fires this. A new region alerts from
-  # about 25 minutes after the apply that lists it until its node first reports.
+  # appliances map. Each machine alerts on its own, by its filone_machine label,
+  # so a standby's stamp does not hide the active machine going dark. A listed
+  # machine alerts from the moment it has no data, whether it has never reported
+  # or stopped long ago, and keeps alerting until it reports or leaves the list.
+  # A retired appliance stops reporting exactly as a dead one does; retiring a
+  # region removes its machines from the list in the same commit, so its node
+  # going dark never fires this. A new machine alerts from about 25 minutes
+  # after the apply that lists it until it first reports.
   #
-  # Recovery is a no-data event: once every listed appliance reports, every
+  # Recovery is a no-data event: once every listed machine reports, every
   # clause is empty, and no_data_state = OK turns that into Normal. An instant
   # query, so no reduce stage: a range query reduced with `last` would keep the
   # last point it fired on for the window's length after the node came back.
@@ -1535,8 +1555,8 @@ resource "grafana_rule_group" "appliance" {
     exec_err_state = "Alerting"
 
     annotations = {
-      summary          = "{{ $labels.appliance }} has stopped reporting"
-      description      = "Nothing from this node's host exporter has arrived for fifteen minutes. Either the node is down or unreachable, or its host exporter or Alloy has stopped, and the dashboards can no longer tell which."
+      summary          = "{{ $labels.appliance }} machine {{ $labels.filone_machine }} has stopped reporting"
+      description      = "Nothing from this machine's host exporter has arrived for fifteen minutes. Either the machine is down or unreachable, or its host exporter or Alloy has stopped, and the dashboards can no longer tell which."
       runbook_url      = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#when-something-is-wrong"
       dashboard_url    = "${local.regions_dashboard}&viewPanel=13"
       __dashboardUid__ = "forge-regions"
@@ -1567,7 +1587,7 @@ resource "grafana_rule_group" "appliance" {
         refId        = "A"
         instant      = true
         range        = false
-        legendFormat = "{{appliance}}"
+        legendFormat = "{{appliance}}/{{filone_machine}}"
         expr         = local.stopped_reporting_expr
       }))
     }
@@ -2996,7 +3016,7 @@ resource "grafana_rule_group" "appliance" {
     exec_err_state = "Alerting"
 
     annotations = {
-      summary          = "{{ $labels.region }} ({{ $labels.node }}) has stopped reconciling"
+      summary          = "{{ $labels.region }} ({{ $labels.node }}) machine {{ $labels.filone_machine }} has stopped reconciling"
       description      = "The node is still reporting, but its reconcile stamp is more than fifteen minutes old. The timer runs every five, so the node has stopped applying deploys: it keeps serving what it already runs, and new releases and config do not reach it."
       runbook_url      = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#when-something-is-wrong"
       dashboard_url    = "${local.regions_dashboard}&viewPanel=13"
@@ -3030,7 +3050,7 @@ resource "grafana_rule_group" "appliance" {
         range        = false
         legendFormat = "{{appliance}}"
         expr         = <<-PROMQL
-          max by (node, region, appliance) (
+          max by (node, region, appliance, filone_machine) (
             time() - deploy_last_success_timestamp{project="reconcile", ${local.appliance_matcher}}
           ) > 900
         PROMQL
@@ -4848,9 +4868,11 @@ resource "grafana_rule_group" "appliance" {
   #   which every reporting node sends, stands in for the missing sources
   #   there. "Appliance has stopped reporting" covers a node that sends no
   #   stamp either.
-  # Both sources join on node, region and appliance. zfs_pool_state_expr sets
-  # node and region on staging's machine A, whose pool state comes without
-  # them.
+  # The first three cases join the two sources per machine, on node, region,
+  # appliance and filone_machine. The fourth is per node: a node keeps its pool
+  # on one machine (staging's A), and its other machines reconcile without one.
+  # zfs_pool_state_expr sets node and region on staging's machine A, whose pool
+  # state comes without them.
   # A warning: the pool itself is probably fine, and on-call can read its
   # state on the host with `zpool status -x`.
   #
@@ -4865,7 +4887,7 @@ resource "grafana_rule_group" "appliance" {
     is_paused      = !contains(var.live_appliances, "prod-us-east-2")
 
     annotations = {
-      summary     = "The ZFS pool's health on {{ $labels.node }} is not reaching Grafana"
+      summary     = "The ZFS pool's health on {{ $labels.node }}{{ with $labels.filone_machine }} machine {{ . }}{{ end }} is not reaching Grafana"
       description = "Either zfs_pool.prom is missing or 30 minutes old (filone-pool-health.timer stopped or was never enabled; `systemctl list-timers filone-pool-health.timer` and `journalctl -u filone-pool-health.service` say why), or the report arrives without node_zfs_zpool_state (Alloy's zfs collector is failing; `docker logs filone-platform-alloy-1` on prod, `journalctl -u alloy` on staging's machine A), or the node reconciles but sends neither (check both). Until fixed, `zpool status -x` on the host shows the pool's state."
       runbook_url = local.appliance_runbook
     }
@@ -4897,21 +4919,21 @@ resource "grafana_rule_group" "appliance" {
         legendFormat = "{{appliance}}"
         expr         = <<-PROMQL
           (
-            max by (node, region, appliance) (
+            max by (node, region, appliance, filone_machine) (
               time() - node_textfile_mtime_seconds{${local.zfs_pool_report_matcher}}
             ) > 1800
           )
           or
           (
-            count by (node, region, appliance) (${format(local.zfs_pool_state_expr, "")})
-            unless on (node, region, appliance)
-            count by (node, region, appliance) (node_textfile_mtime_seconds{${local.zfs_pool_report_matcher}})
+            count by (node, region, appliance, filone_machine) (${format(local.zfs_pool_state_expr, "")})
+            unless on (node, region, appliance, filone_machine)
+            count by (node, region, appliance, filone_machine) (node_textfile_mtime_seconds{${local.zfs_pool_report_matcher}})
           )
           or
           (
-            count by (node, region, appliance) (node_textfile_mtime_seconds{${local.zfs_pool_report_matcher}})
-            unless on (node, region, appliance)
-            count by (node, region, appliance) (${format(local.zfs_pool_state_expr, "")})
+            count by (node, region, appliance, filone_machine) (node_textfile_mtime_seconds{${local.zfs_pool_report_matcher}})
+            unless on (node, region, appliance, filone_machine)
+            count by (node, region, appliance, filone_machine) (${format(local.zfs_pool_state_expr, "")})
           )
           or
           (
@@ -5074,11 +5096,17 @@ resource "grafana_rule_group" "appliance_containers" {
   # Where cAdvisor does not run every clause is absent, so the rule is silent
   # rather than firing for every container.
   #
-  # Known blind spot: a node whose cAdvisor dies is deliberately not watched by
-  # this rule (see the `and on (node)` gate). "Appliance has stopped reporting"
-  # reads the deploy stamp rather than cAdvisor, so it does not notice a live
-  # node with a dead scrape either; the next rule, on the scrape's own health,
-  # is what covers it.
+  # Grouped and gated by machine as well as node. The machines of one node run
+  # containers with the same service_name and instance, so grouped by node
+  # alone a standby's OpenBao would hold the 5m side populated while the active
+  # machine's had stopped, and a live machine's cAdvisor would hold the gate
+  # open for a sibling whose scrape had died.
+  #
+  # Known blind spot: a machine whose cAdvisor dies is deliberately not watched
+  # by this rule (see the `and on (node, filone_machine)` gate). "Appliance has
+  # stopped reporting" reads the deploy stamp rather than cAdvisor, so it does
+  # not notice a live machine with a dead scrape either; the next rule, on the
+  # scrape's own health, is what covers it.
   rule {
     name           = "Appliance container is not running"
     condition      = "C"
@@ -5087,7 +5115,7 @@ resource "grafana_rule_group" "appliance_containers" {
     exec_err_state = "Alerting"
 
     annotations = {
-      summary          = "{{ $labels.service_name }} ({{ $labels.instance }}) is not running on {{ $labels.node }}"
+      summary          = "{{ $labels.service_name }} ({{ $labels.instance }}) is not running on {{ $labels.node }} machine {{ $labels.filone_machine }}"
       description      = "cAdvisor reported this container within the last day and not within the last five minutes, so it has stopped. Container logs: {service_name=\"{{ $labels.service_name }}\"}."
       runbook_url      = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#when-something-is-wrong"
       dashboard_url    = "${local.regions_dashboard}&viewPanel=21"
@@ -5131,16 +5159,16 @@ resource "grafana_rule_group" "appliance_containers" {
             # service_name and differ only in instance (<stage>/<region>/piri-<n>);
             # without it one Piri down while another runs would stay quiet.
             # Every other container carries the node as its instance.
-            max by (node, region, appliance, instance, service_name) (
+            max by (node, region, appliance, filone_machine, instance, service_name) (
               present_over_time(container_cpu_usage_seconds_total{${local.container_matcher}}[24h])
             )
             unless
             # Recovery clears the alert as soon as one sample lands in this window.
-            max by (node, region, appliance, instance, service_name) (
+            max by (node, region, appliance, filone_machine, instance, service_name) (
               present_over_time(container_cpu_usage_seconds_total{${local.container_matcher}}[5m])
             )
           )
-          # Gate: only alert on a node cAdvisor is still reporting from. Without
+          # Gate: only alert on a machine cAdvisor is still reporting from. Without
           # it, a scrape that dies after a container has reported leaves the 24h
           # side present and the 5m side empty, and every watched container on
           # that node pages at once. no_data_state does not help -- the stale 24h
@@ -5149,8 +5177,8 @@ resource "grafana_rule_group" "appliance_containers" {
           # and Sophon among them), so the gate holds while cAdvisor lives even
           # with every watched container down, and goes false the moment the
           # scrape does.
-          and on (node)
-          max by (node) (
+          and on (node, filone_machine)
+          max by (node, filone_machine) (
             present_over_time(container_cpu_usage_seconds_total{job="cadvisor"}[5m])
           )
         PROMQL
@@ -5241,35 +5269,24 @@ resource "grafana_rule_group" "appliance_containers" {
   # still shows in its site's responses, which "Appliance site is failing most
   # requests" pages on.
   #
-  # Grouped by region and node as well as appliance, though today all three
-  # say the same thing. `appliance` is <stage>-<region>, set through external
-  # labels on remote_write, and region is a function of it. node is the node's
-  # name in infra-nodes, staging/eu-central-3 for this appliance, which the
-  # host's own Alloy sets as a literal rather than from FILONE_NODE. It names a
-  # stage and a region, never a machine. So the three partition identically: one group per appliance,
-  # however this is written.
+  # Grouped by machine as well as appliance, region and node. `appliance` is
+  # <stage>-<region> and node is staging/eu-central-3 or the like: all three
+  # name a stage and a region, and every machine of a node shares them. The
+  # filone_machine label (a, b, set through each machine's Alloy external
+  # labels; node_uname_info's own machine label holds the CPU architecture) is
+  # what tells the machines apart. Without it the `unless` in the second branch
+  # would let a live sibling hold the 5m side populated and mask a dead
+  # cAdvisor, and a dead machine's host scrape would pass the gate on its
+  # sibling's.
   #
   # region is in the grouping because the dashboard link below reads
   # $labels.region, and an annotation can only read a label the query emits;
   # without it the link carried the literal <no value>. node is in it because
-  # the rule beside this one groups by it, and because the grouping separates
-  # boxes as soon as any of the three carries a per-box value, with no edit
-  # here. Neither splits a group, so neither changes when this fires.
+  # the rule beside this one groups by it.
   #
-  # None of the three tells two boxes in one region apart today: none of
-  # their values names more than a stage and a region. Which label should
-  # name a box is still being settled, so this states the gap rather than
-  # anticipating the fix. Until one of them carries a per-box value, the
-  # `unless` in the second branch below would let a live sibling hold the
-  # 5m side populated and mask a dead cAdvisor. The first branch still
-  # catches a target that fails rather than vanishes: `up == bool 0` maxes
-  # to 1 across the pair.
-  #
-  # The gate stays joined on appliance. Moving it to node would mean `on
-  # (node)` and `max by (node)` together, as the rule beside this one does;
-  # `on (node)` alone would find no node label on the right-hand side, match
-  # nothing, and leave this rule silently Normal. It is left as it is because
-  # changing it is not this change's job.
+  # The gate joins on appliance and machine, and its `max by` names the same
+  # two. A join label missing from the right-hand side would match nothing and
+  # leave this rule silently Normal.
   rule {
     name           = "Appliance container telemetry has stopped"
     condition      = "C"
@@ -5278,7 +5295,7 @@ resource "grafana_rule_group" "appliance_containers" {
     exec_err_state = "Alerting"
 
     annotations = {
-      summary          = "cAdvisor has stopped reporting on {{ $labels.appliance }}"
+      summary          = "cAdvisor has stopped reporting on {{ $labels.appliance }} machine {{ $labels.filone_machine }}"
       description      = "No container metrics are arriving from this appliance, so nothing is watching its containers: \"Appliance container is not running\" gates itself off while cAdvisor is dark and will not fire however many containers stop. Treat this as the containers being unwatched rather than as a missing graph."
       runbook_url      = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#when-something-is-wrong"
       dashboard_url    = "${local.regions_dashboard}&viewPanel=21"
@@ -5310,25 +5327,25 @@ resource "grafana_rule_group" "appliance_containers" {
         refId        = "A"
         instant      = false
         range        = true
-        legendFormat = "{{appliance}}"
+        legendFormat = "{{appliance}}/{{filone_machine}}"
         expr         = <<-PROMQL
           (
-            max by (appliance, region, node) (
+            max by (appliance, region, node, filone_machine) (
               up{${local.cadvisor_matcher}} == bool 0
             )
             or
             (
-              max by (appliance, region, node) (
+              max by (appliance, region, node, filone_machine) (
                 present_over_time(up{${local.cadvisor_matcher}}[24h])
               )
               unless
-              max by (appliance, region, node) (
+              max by (appliance, region, node, filone_machine) (
                 present_over_time(up{${local.cadvisor_matcher}}[5m])
               )
             )
           )
-          and on (appliance)
-          max by (appliance) (
+          and on (appliance, filone_machine)
+          max by (appliance, filone_machine) (
             present_over_time(up{${local.appliance_matcher}}[5m])
           )
         PROMQL
@@ -5439,7 +5456,7 @@ resource "grafana_rule_group" "appliance_outages" {
     exec_err_state = "Error"
 
     annotations = {
-      summary     = "OpenBao on {{ $labels.node }} ({{ $labels.region }}) is sealed and failing to unseal"
+      summary     = "OpenBao on {{ $labels.node }} ({{ $labels.region }}) machine {{ $labels.filone_machine }} is sealed and failing to unseal"
       description = "OpenBao has been logging \"failed to unseal core\" for two minutes. It unseals through the transit key at Central, so the seal token has expired or been revoked, the transit key is missing, or Central is unreachable from the node; if the error asks whether the server is initialized, provisioning stopped before `bao operator init`. Nothing on the node can read its secrets until it unseals. Read the error in `docker logs filone-openbao`, then follow the expired unseal token runbook."
       runbook_url = "https://github.com/fil-forge/infra-nodes/blob/main/docs/runbook/recover-expired-unseal-token.md"
     }
@@ -5471,7 +5488,7 @@ resource "grafana_rule_group" "appliance_outages" {
         intervalMs    = 1000
         maxDataPoints = 43200
         expr          = <<-LOGQL
-          sum by (appliance, region, node) (
+          sum by (appliance, region, node, filone_machine) (
             count_over_time(
               {${local.openbao_log_matcher}}
                 |= "failed to unseal core"
