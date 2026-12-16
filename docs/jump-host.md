@@ -11,11 +11,11 @@ appliance.
 | Instance | `t4g.nano`, Amazon Linux 2023 on arm64, IMDSv2 only, encrypted gp3 root volume |
 | Network | its own VPC (`10.22.0.0/24`) with one public subnet; the Elastic IP is its only public address |
 | Inbound | SSH on port 22 from anywhere (`ssh_ingress_cidrs`), public-key logins as `jump` only, with the keys in `ssh_public_keys` |
-| SSH access | each key may only forward TCP to an address in `destination_cidrs` on `destination_port`; no shell, agent, X11 or reverse forwarding |
+| SSH access | each key may only forward TCP to an address in `destination_cidrs` on a port in `destination_ports`; no shell, agent, X11 or reverse forwarding |
 | SSH checks | after first boot's initial start, sshd starts only once a script confirms its effective settings are the relay-only ones |
 | Host key | an ed25519 key made by Terraform and kept in state, so it survives a replacement |
 | Repairs | SSM Session Manager, which gives a shell when SSH does not; EC2 Instance Connect is removed |
-| Outbound | SSH to `destination_cidrs` on `destination_port` (22 by default) only; HTTPS anywhere, for SSM and dnf |
+| Outbound | SSH to `destination_cidrs` on `destination_ports` (22 by default) only; HTTPS anywhere, for SSM and dnf |
 | Updates | dnf-automatic installs each new Amazon Linux release's updates; the host reboots at 04:00 UTC when one needs it |
 | Instance role | the five SSM agent actions Session Manager needs, and nothing else |
 | Cost | about $7.40 a month at on-demand list prices |
@@ -70,8 +70,11 @@ appliance's provider set up there. Both logins use keys on your laptop, so your 
 `ssh_public_keys` and in the appliance user's `authorized_keys`. The jump host only passes the
 encrypted connection through and never holds a key for the appliance.
 
-`HostName` under `appliance` has to be the address listed in `destination_cidrs`, not a DNS name:
-the jump host forwards only to the exact addresses it was given. Check the appliance's host key
+`HostName` under `appliance` has to be the address listed in `destination_cidrs`, not a DNS name,
+and `Port` has to be one listed in `destination_ports`: the jump host forwards only to the exact
+address and port pairs it was given, and refuses others with "administratively prohibited: open
+failed". The Ramo address carries two machines, `prod-ramo` on port 22 and `prod-ramo-b` on port
+2222, so the second one needs `Port 2222` in its entry. Check the appliance's host key
 fingerprint with its provider before accepting it the first time.
 
 `ssh forge-jump` on its own logs in and exits at once, since the jump host gives no shell.
@@ -88,7 +91,7 @@ sudo less /var/log/cloud-init-output.log
 ## Changing it
 
 The keys, the destinations and the sshd settings are all written at first boot, so a change to
-`ssh_public_keys`, `destination_cidrs` or `destination_port` replaces the instance. The new
+`ssh_public_keys`, `destination_cidrs` or `destination_ports` replaces the instance. The new
 instance keeps the Elastic IP and the host key, so operators change nothing and see the jump host
 gone for a minute or two. The plan shows the instance's user data as a sensitive value, because it
 carries the host key; check the key list in `terraform.tfvars` rather than in the plan.
