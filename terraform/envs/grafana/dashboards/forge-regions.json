@@ -1883,8 +1883,8 @@
         "kind": "Panel",
         "spec": {
           "id": 4,
-          "title": "CPU",
-          "description": "Share of a core spent in each non-idle mode, averaged across cores. Stacked, so the top of the stack is total CPU busy.",
+          "title": "CPU, machine $machine",
+          "description": "Share of a core spent in each non-idle mode, averaged across cores. Stacked, so the top of the stack is total CPU busy. The panel repeats once per machine, so each stack is one machine's.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -1906,7 +1906,7 @@
                         "expr": "avg by (filone_machine, mode) (\n  rate(node_cpu_seconds_total{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\", mode!=\"idle\"}[5m])\n)",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{filone_machine}} {{mode}}",
+                        "legendFormat": "{{mode}}",
                         "range": true
                       }
                     },
@@ -6734,6 +6734,11 @@
                                   "element": {
                                     "kind": "ElementReference",
                                     "name": "panel-4"
+                                  },
+                                  "repeat": {
+                                    "mode": "variable",
+                                    "value": "machine",
+                                    "direction": "v"
                                   }
                                 }
                               },
