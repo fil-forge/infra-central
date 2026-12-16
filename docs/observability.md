@@ -113,13 +113,28 @@ The rules that read absence, "Appliance has stopped reporting" and "Appliance
 OpenBao snapshot is stale", watch only the live appliances listed in
 `live_appliances`: every `<stage>-<region>` in the alert stages'
 `appliances`. A retired appliance and a dead one both stop reporting,
-and the list is what tells them apart. A listed appliance with no data alerts
-until it reports or leaves the list, including a new region whose node is not
-up yet. The snapshot rule further keeps to the
+and the list is what tells them apart. "Appliance has stopped reporting" goes
+further and watches each machine in `live_machines`, as
+`<stage>-<region>/<machine>`, by the `filone_machine` label that machine's Alloy
+sets. It is not `machine`, which `node_uname_info` already uses for the CPU
+architecture.
+`live_machines` lists every machine of the `appliances` maps, so a listed
+machine with no data alerts until it reports or leaves the list, including a
+machine added to a map before it is built. The snapshot rule further keeps to the
 stages in `appliance_backup_stages`, the alert stages whose platform root sets
 `appliance_backups`. `scripts/check-appliance-regions.sh` and
 `scripts/check-backup-stages.sh` fail `make check` when either list disagrees
-with the platform roots.
+with the platform roots, and `scripts/check-appliance-regions.sh` does the same
+when `live_machines` disagrees with the machines of the `appliances` maps.
+
+The appliance rules on series every machine of a node sends (the reconcile
+stamp, cAdvisor, OpenBao's log, host CPU, memory and filesystems) group by
+`filone_machine` as well as the node, so a standby's series cannot stand in for
+the active machine's. "Appliance OpenBao snapshot is stale" stays per node, because only
+the active machine takes snapshots. "Appliance ZFS pool health is not
+reporting" checks the pool state and report per machine, but its "reconciles
+but sends neither" case per node, because a node's pool sits on one machine
+(staging's A) and its other machines have none.
 
 "Service has no healthy hosts" reads absence too, without a list. A Central
 service with no tasks has no registered targets, and CloudWatch then stops
@@ -194,6 +209,10 @@ added to `ingot_volume_mountpoint_regex` in `terraform/envs/grafana/alerts.tf`.
 | Appliance container is not running                   | Forge Regions containers | cAdvisor, staging             | FIL-1163 |
 | OpenBao cannot unseal                                | Forge Regions outages    | OpenBao's logs, Loki          | FIL-1164 |
 | Appliance site is failing most requests              | Forge Regions outages    | Caddy                         | FIL-1164 |
+| OpenBao peer certificate expires within 30 days      | Forge OpenBao peers      | OpenBao peer report           | sc-1544  |
+| OpenBao peer does not serve the pinned certificate   | Forge OpenBao peers      | OpenBao peer report           | sc-1544  |
+| OpenBao Raft does not have exactly one voter         | Forge OpenBao peers      | OpenBao peer report           | sc-1544  |
+| OpenBao peer report is missing                       | Forge OpenBao peers      | OpenBao peer report, stamp    | sc-1544  |
 | Central service CPU high                             | Forge capacity           | ECS, CloudWatch               | FIL-1214 |
 | Central service memory high                          | Forge capacity           | ECS, CloudWatch               | FIL-1214 |
 | Central database CPU high                            | Forge capacity           | RDS, CloudWatch               | FIL-1214 |
@@ -222,6 +241,15 @@ ARC series falls back to `MemAvailable` alone.
 sees: free memory plus the ARC has stayed below the ARC's cap (`node_zfs_arc_c_max`) for an hour,
 so processes and the kernel use more than the budget the cap was sized on. A host without the ARC
 series returns nothing, so the rule never fires there.
+
+The three "Appliance ZFS pool" rules watch prod/us-east-2's pool `data` and staging's machine A's
+pool `sp-pool`. The two nodes ship the same signals with different labels. A's
+`node_zfs_zpool_state` comes from the host's own Alloy, without `service_name` or `node`, so the
+rules select it by `appliance` and derive `node` and `region` from that label. The pool report's
+`file` label is `/metrics/zfs_pool.prom` on prod and the host path
+`/mnt/data/fil-one/control/state/metrics/zfs_pool.prom` on A, so the rules match any path ending in
+`zfs_pool.prom`. "Appliance ZFS pool health is not reporting" also fires for either appliance when
+it reconciles but sends neither the pool state nor the report.
 
 "Piri's Prove task has not run in 1.5 proving periods" stays paused until Piri's Curio dependency
 parses `PiecesAddedV2` events (FIL-1222). Until then every Prove run fails with "no subpiece found".

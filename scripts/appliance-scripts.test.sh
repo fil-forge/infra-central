@@ -152,7 +152,8 @@ platform_tfvars "$tree" any-stage 'appliances = {
   any-region = "203.0.113.7"
 }'
 grafana_tfvars "$tree" 'alert_stages = ["any-stage"]
-live_appliances = ["any-stage-any-region"]'
+live_appliances = ["any-stage-any-region"]
+live_machines = ["any-stage-any-region/a"]'
 status=0
 out="$(cd "$tree" && scripts/check-appliance-regions.sh 2>&1)" || status=$?
 expect "region check refuses a region mapped to an address" 1 "$status" "$out" "something other than its machines"
@@ -161,7 +162,8 @@ expect "region check refuses a region mapped to an address" 1 "$status" "$out" "
 tree="$(new_tree)"
 platform_tfvars "$tree" any-stage "$machines"
 grafana_tfvars "$tree" 'alert_stages = ["any-stage"]
-live_appliances = ["any-stage-any-region", "any-stage-other-region"]'
+live_appliances = ["any-stage-any-region", "any-stage-other-region"]
+live_machines = ["any-stage-any-region/a", "any-stage-any-region/b", "any-stage-other-region/a"]'
 status=0
 out="$(cd "$tree" && scripts/check-appliance-regions.sh 2>&1)" || status=$?
 expect "region check counts a region with machines once" 0 "$status" "$out" ""
@@ -171,17 +173,44 @@ tree="$(new_tree)"
 platform_tfvars "$tree" any-stage "$two_appliances"
 platform_tfvars "$tree" other-stage 'appliances = {}'
 grafana_tfvars "$tree" 'alert_stages = ["any-stage", "other-stage"]
-live_appliances = ["any-stage-any-region", "any-stage-other-region"]'
+live_appliances = ["any-stage-any-region", "any-stage-other-region"]
+live_machines = ["any-stage-any-region/a", "any-stage-other-region/a"]'
 status=0
 out="$(cd "$tree" && scripts/check-appliance-regions.sh 2>&1)" || status=$?
 expect "region check passes when live_appliances names every appliance" 0 "$status" "$out" ""
 
 # check-appliance-regions: an appliance missing from live_appliances fails.
 grafana_tfvars "$tree" 'alert_stages = ["any-stage", "other-stage"]
-live_appliances = ["any-stage-any-region"]'
+live_appliances = ["any-stage-any-region"]
+live_machines = ["any-stage-any-region/a"]'
 status=0
 out="$(cd "$tree" && scripts/check-appliance-regions.sh 2>&1)" || status=$?
 expect "region check fails when live_appliances misses an appliance" 1 "$status" "$out" "any-stage-other-region"
+
+# check-appliance-regions: a machine missing from live_machines fails.
+tree="$(new_tree)"
+platform_tfvars "$tree" any-stage "$machines"
+grafana_tfvars "$tree" 'alert_stages = ["any-stage"]
+live_appliances = ["any-stage-any-region", "any-stage-other-region"]
+live_machines = ["any-stage-any-region/a", "any-stage-other-region/a"]'
+status=0
+out="$(cd "$tree" && scripts/check-appliance-regions.sh 2>&1)" || status=$?
+expect "region check fails when live_machines misses a machine" 1 "$status" "$out" "Edit live_machines"
+
+# check-appliance-regions: a machine no appliances map lists fails.
+grafana_tfvars "$tree" 'alert_stages = ["any-stage"]
+live_appliances = ["any-stage-any-region", "any-stage-other-region"]
+live_machines = ["any-stage-any-region/a", "any-stage-any-region/b", "any-stage-other-region/a", "any-stage-other-region/c"]'
+status=0
+out="$(cd "$tree" && scripts/check-appliance-regions.sh 2>&1)" || status=$?
+expect "region check fails when live_machines names an unknown machine" 1 "$status" "$out" "any-stage-other-region/c"
+
+# check-appliance-regions: a grafana root without live_machines fails.
+grafana_tfvars "$tree" 'alert_stages = ["any-stage"]
+live_appliances = ["any-stage-any-region", "any-stage-other-region"]'
+status=0
+out="$(cd "$tree" && scripts/check-appliance-regions.sh 2>&1)" || status=$?
+expect "region check fails when live_machines is missing" 1 "$status" "$out" "could not read live_machines"
 
 # backup_check_tree <retention line> — a tree whose stage any-stage sets the
 # given appliance_backups line in its platform main.tf, with a stub aws that
