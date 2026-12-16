@@ -25,8 +25,11 @@ locals {
   # instance keeps replicas apart: the Piris on one node share a service_name
   # and differ only in instance (<stage>/<region>/piri-<n>). Every other
   # container carries the node as its instance, so it adds nothing for them.
-  container_group = "appliance, region, node, instance, service_name"
-  host_group      = "appliance, region, node"
+  # filone_machine keeps the machines of one node apart: they share every other
+  # label, and averaged together an idle standby would hide a busy active
+  # machine.
+  container_group = "appliance, region, node, filone_machine, instance, service_name"
+  host_group      = "appliance, region, node, filone_machine"
 
   central_labels = {
     team_name = "forge"
@@ -135,7 +138,7 @@ locals {
       threshold = 0.85
       labels    = local.appliance_labels
       annotations = {
-        summary          = "{{ $labels.service_name }} ({{ $labels.instance }}) on {{ $labels.node }} is above 85% of its memory limit"
+        summary          = "{{ $labels.service_name }} ({{ $labels.instance }}) on {{ $labels.node }} machine {{ $labels.filone_machine }} is above 85% of its memory limit"
         description      = "The container's working set has been above 85% of its mem_limit for fifteen minutes. A container that reaches its limit is killed. Raise mem_limit in the node's Compose file."
         runbook_url      = local.appliance_runbook
         dashboard_url    = "${local.regions_dashboard}&viewPanel=21"
@@ -157,7 +160,7 @@ locals {
       threshold = 0.8
       labels    = local.appliance_labels
       annotations = {
-        summary          = "{{ $labels.service_name }} ({{ $labels.instance }}) on {{ $labels.node }} is above 80% of its CPU limit"
+        summary          = "{{ $labels.service_name }} ({{ $labels.instance }}) on {{ $labels.node }} machine {{ $labels.filone_machine }} is above 80% of its CPU limit"
         description      = "The container has used more than 80% of its cpus limit for fifteen minutes. At the limit it is throttled and slows down. Raise cpus in the node's Compose file."
         runbook_url      = local.appliance_runbook
         dashboard_url    = "${local.regions_dashboard}&viewPanel=21"
@@ -181,7 +184,7 @@ locals {
       threshold = 0.1
       labels    = local.appliance_labels
       annotations = {
-        summary          = "{{ $labels.appliance }} has less than 10% of its memory available"
+        summary          = "{{ $labels.appliance }} machine {{ $labels.filone_machine }} has less than 10% of its memory available"
         description      = "{{ $labels.node }} has had less than 10% of its memory available for fifteen minutes, so its containers are close to being killed. The ZFS ARC above its minimum counts as available, since ZFS shrinks it under pressure; `/proc/spl/kstat/zfs/arcstats` on the host shows its size. ${local.shared_host_note}"
         runbook_url      = local.appliance_runbook
         dashboard_url    = "${local.regions_dashboard}&viewPanel=5"
@@ -222,7 +225,7 @@ locals {
       threshold = 0
       labels    = merge(local.appliance_labels, { severity = "warning" })
       annotations = {
-        summary          = "Memory use outside the ZFS cache on {{ $labels.appliance }} has grown into the space reserved for the cache"
+        summary          = "Memory use outside the ZFS cache on {{ $labels.appliance }} machine {{ $labels.filone_machine }} has grown into the space reserved for the cache"
         description      = "For an hour, free memory plus the ZFS ARC on {{ $labels.node }} has been smaller than the ARC's cap, so other memory use has pushed the cache below it and more reads go to disk. The cap was sized on the memory budget in infra-nodes `docs/decisions/2026-11-prod-us-east-2.md`. Check which containers grew (the Containers panel, or `docker stats` on the host), then rein them in or lower the cap."
         runbook_url      = local.appliance_runbook
         dashboard_url    = "${local.regions_dashboard}&viewPanel=5"
@@ -246,7 +249,7 @@ locals {
       threshold = 0.9
       labels    = local.appliance_labels
       annotations = {
-        summary          = "{{ $labels.appliance }} is above 90% CPU"
+        summary          = "{{ $labels.appliance }} machine {{ $labels.filone_machine }} is above 90% CPU"
         description      = "{{ $labels.node }} has been more than 90% busy for thirty minutes, so its containers are competing for CPU. ${local.shared_host_note}"
         runbook_url      = local.appliance_runbook
         dashboard_url    = "${local.regions_dashboard}&viewPanel=4"

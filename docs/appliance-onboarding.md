@@ -58,11 +58,13 @@ exist in AWS, such as staging's `eu-central-3`. A production appliance carries a
 AWS region name, as `prod/us-east-2` does. In every stage it has to match the node's Ingot `region:`
 config and what clients sign with, or requests fail without naming the cause.
 
-Add `<stage>-<region>` to `live_appliances` in
+Add `<stage>-<region>` to `live_appliances`, and `<stage>-<region>/a` to `live_machines`, in
 `terraform/envs/grafana/terraform.tfvars` in the same commit; `make check` fails until you do.
-"Appliance has stopped reporting" reads that list and pages for the new region from about 25
-minutes after the grafana apply until its node first reports, so bring the node up promptly or
-silence the rule for that appliance.
+"Appliance has stopped reporting" reads `live_machines` and pages for the new machine from about
+25 minutes after the grafana apply until it first reports, so bring the node up promptly or
+silence the rule for that appliance. A later machine of the region, such as a standby `b`, goes on
+`live_machines` in the commit that adds it to `appliances`, and pages the same way until it first
+reports.
 
 The apply creates the transit key `appliance-unseal-eu-central-3` and a policy of the same name
 granting `update` on exactly that key's encrypt and decrypt paths. It also creates the IAM user
@@ -553,7 +555,7 @@ retired_appliance_regions = ["pilot-mad", "eu-central-3"]
 
 The plan refuses a label that is in both.
 
-Remove `<stage>-<region>` from `live_appliances` in
+Remove `<stage>-<region>` from `live_appliances`, and its machines from `live_machines`, in
 `terraform/envs/grafana/terraform.tfvars` in the same commit; `make check` fails until you do.
 Metrics cannot tell a retired appliance from a dead one, since both stop reporting, so that list is
 what keeps "Appliance has stopped reporting" from paging when the retired node goes dark.
