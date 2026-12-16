@@ -81,6 +81,31 @@ locals {
   # alert rule has no template variables of its own.
   appliance_matcher = "appliance=~\"(${local.stages})-.*\", service_name=~\"appliance-.*-host\""
 
+  # Every appliance's node_zfs_zpool_state, with node and region on each
+  # series. appliance_matcher cannot be reused. On staging's machine A the
+  # FilOne host series, those with service_name and node, have no zfs
+  # collector, so the pool state comes only from the host owner's own
+  # exporter, which carries appliance and filone_machine but neither
+  # service_name nor node (infra-nodes docs/observability.md says why A ships
+  # every host series twice). The selector therefore matches on appliance
+  # alone. job would not narrow it: integrations/unix is the default job of
+  # Alloy's unix exporter, and both copies carry it. node and region follow
+  # from appliance, as <stage>/<region> and <region>, so label_replace sets
+  # them on every series; prod-us-east-2's own values are the same, and a
+  # second copy of a node's state merges into the first under max or count
+  # by node. Format it with the selector's extra matchers, or "" for none.
+  zfs_pool_state_expr = "label_replace(label_replace(node_zfs_zpool_state{appliance=~\"(${local.stages})-.*\"%s}, \"node\", \"$1/$2\", \"appliance\", \"([^-]+)-(.+)\"), \"region\", \"$2\", \"appliance\", \"([^-]+)-(.+)\")"
+
+  # The pool report's textfile series. The file label is the path the
+  # collector reads: /metrics/zfs_pool.prom inside prod-us-east-2's Alloy
+  # container, /mnt/data/fil-one/control/state/metrics/zfs_pool.prom on
+  # staging's machine A.
+  zfs_pool_report_matcher = "${local.appliance_matcher}, file=~\".*/zfs_pool[.]prom\""
+
+  # The appliances that keep their state on a ZFS pool, so a missing pool
+  # state and report there is itself a fault.
+  zfs_pool_appliances = "prod-us-east-2|staging-eu-central-3"
+
   # One clause per live appliance, each returning a series only while that
   # appliance's reconcile stamp is missing. absent_over_time keeps the labels of
   # the equality matchers and nothing else, so label_replace adds the region
@@ -4622,13 +4647,16 @@ resource "grafana_rule_group" "appliance" {
   }
 
   # The appliance's ZFS pool. prod/us-east-2 keeps all its state on one pool,
-  # a mirror of two drives. One drive failing leaves the pool DEGRADED and
-  # every container serving, so nothing else says it happened, and a second
-  # failure loses the pool (infra-nodes docs/decisions/2026-11-ist1-appliance-
-  # storage.md, "Left to the node's deployment"). The state comes from the node
-  # exporter's zfs collector as node_zfs_zpool_state, 1 for the state the pool
-  # is in; what the last scrub found comes from the node's textfile report
-  # (infra-nodes docs/observability.md, "The ZFS pool").
+  # data, a mirror of two drives. One drive failing leaves the pool DEGRADED
+  # and every container serving, so nothing else says it happened, and a
+  # second failure loses the pool (infra-nodes docs/decisions/2026-11-ist1-
+  # appliance-storage.md, "Left to the node's deployment"). Staging's machine
+  # A keeps the Piris and OpenBao on sp-pool, a raidz2 of 24 disks, which
+  # survives two failed disks and loses the pool on the third. The state comes
+  # from the node exporter's zfs collector as node_zfs_zpool_state, 1 for the
+  # state the pool is in, read through zfs_pool_state_expr; what the last scrub
+  # found comes from the node's textfile report (infra-nodes
+  # docs/observability.md, "The ZFS pool").
   #
   # Critical: on-call has to get the drive replaced before the second one goes.
   # `for` is 5m so a device that drops and returns within one evaluation does
@@ -4651,7 +4679,7 @@ resource "grafana_rule_group" "appliance" {
 
     annotations = {
       summary     = "ZFS pool {{ $labels.zpool }} on {{ $labels.node }} is {{ $labels.state }}"
-      description = "The pool is not ONLINE. On a mirror, DEGRADED means one drive has failed or gone missing and the node is running on the other; a second failure loses the pool. `zpool status -x {{ $labels.zpool }}` on the host names the drive. Get it replaced, then `zpool replace`; the alert clears when the resilver finishes."
+      description = "The pool is not ONLINE. On a mirror, DEGRADED means one drive has failed or gone missing and the node is running on the other; a second failure loses the pool. On a raidz2 it means one or two disks are gone; a third failure loses the pool. `zpool status -x {{ $labels.zpool }}` on the host names the drive. Get it replaced, then `zpool replace`; the alert clears when the resilver finishes."
       runbook_url = local.appliance_runbook
     }
 
@@ -4682,7 +4710,7 @@ resource "grafana_rule_group" "appliance" {
         intervalMs = 1000
         expr       = <<-PROMQL
           max by (appliance, region, node, zpool, state) (
-            node_zfs_zpool_state{${local.appliance_matcher}, state!="online"}
+            ${format(local.zfs_pool_state_expr, ", state!=\"online\"")}
           )
         PROMQL
       }))
@@ -4814,16 +4842,20 @@ resource "grafana_rule_group" "appliance" {
   # - The node sends the report but no pool state: the zfs collector is
   #   failing, and the "not online" rule above has nothing to read, so a
   #   degraded pool would not page.
-  # - prod-us-east-2 reconciles but sends neither: the rollout that ships both
-  #   was missed or both collectors are off. That appliance is the one these
-  #   rules expect a pool on, so its reconcile stamp, which every reporting
-  #   node sends, stands in for the missing sources there. "Appliance has stopped reporting" covers a
-  #   node that sends no stamp either.
+  # - An appliance in zfs_pool_appliances reconciles but sends neither: the
+  #   rollout that ships both was missed or both collectors are off. Those are
+  #   the appliances these rules expect a pool on, so their reconcile stamp,
+  #   which every reporting node sends, stands in for the missing sources
+  #   there. "Appliance has stopped reporting" covers a node that sends no
+  #   stamp either.
+  # Both sources join on node, region and appliance. zfs_pool_state_expr sets
+  # node and region on staging's machine A, whose pool state comes without
+  # them.
   # A warning: the pool itself is probably fine, and on-call can read its
   # state on the host with `zpool status -x`.
   #
   # no_data_state is OK: a healthy node fails every branch, and a node
-  # without ZFS has neither source and is not prod-us-east-2.
+  # without ZFS has neither source and is not in zfs_pool_appliances.
   rule {
     name           = "Appliance ZFS pool health is not reporting"
     condition      = "B"
@@ -4834,7 +4866,7 @@ resource "grafana_rule_group" "appliance" {
 
     annotations = {
       summary     = "The ZFS pool's health on {{ $labels.node }} is not reaching Grafana"
-      description = "Either zfs_pool.prom is missing or 30 minutes old (filone-pool-health.timer stopped or was never enabled; `systemctl list-timers filone-pool-health.timer` and `journalctl -u filone-pool-health.service` say why), or the report arrives without node_zfs_zpool_state (Alloy's zfs collector is failing; `docker logs filone-platform-alloy-1`), or the node reconciles but sends neither (check both). Until fixed, `zpool status -x` on the host shows the pool's state."
+      description = "Either zfs_pool.prom is missing or 30 minutes old (filone-pool-health.timer stopped or was never enabled; `systemctl list-timers filone-pool-health.timer` and `journalctl -u filone-pool-health.service` say why), or the report arrives without node_zfs_zpool_state (Alloy's zfs collector is failing; `docker logs filone-platform-alloy-1` on prod, `journalctl -u alloy` on staging's machine A), or the node reconciles but sends neither (check both). Until fixed, `zpool status -x` on the host shows the pool's state."
       runbook_url = local.appliance_runbook
     }
 
@@ -4866,28 +4898,28 @@ resource "grafana_rule_group" "appliance" {
         expr         = <<-PROMQL
           (
             max by (node, region, appliance) (
-              time() - node_textfile_mtime_seconds{${local.appliance_matcher}, file="/metrics/zfs_pool.prom"}
+              time() - node_textfile_mtime_seconds{${local.zfs_pool_report_matcher}}
             ) > 1800
           )
           or
           (
-            count by (node, region, appliance) (node_zfs_zpool_state{${local.appliance_matcher}})
+            count by (node, region, appliance) (${format(local.zfs_pool_state_expr, "")})
             unless on (node, region, appliance)
-            count by (node, region, appliance) (node_textfile_mtime_seconds{${local.appliance_matcher}, file="/metrics/zfs_pool.prom"})
+            count by (node, region, appliance) (node_textfile_mtime_seconds{${local.zfs_pool_report_matcher}})
           )
           or
           (
-            count by (node, region, appliance) (node_textfile_mtime_seconds{${local.appliance_matcher}, file="/metrics/zfs_pool.prom"})
+            count by (node, region, appliance) (node_textfile_mtime_seconds{${local.zfs_pool_report_matcher}})
             unless on (node, region, appliance)
-            count by (node, region, appliance) (node_zfs_zpool_state{${local.appliance_matcher}})
+            count by (node, region, appliance) (${format(local.zfs_pool_state_expr, "")})
           )
           or
           (
-            count by (node, region, appliance) (deploy_last_success_timestamp{project="reconcile", appliance="prod-us-east-2", service_name=~"appliance-.*-host"})
+            count by (node, region, appliance) (deploy_last_success_timestamp{project="reconcile", appliance=~"${local.zfs_pool_appliances}", service_name=~"appliance-.*-host"})
             unless on (node, region, appliance)
-            count by (node, region, appliance) (node_zfs_zpool_state{${local.appliance_matcher}})
+            count by (node, region, appliance) (${format(local.zfs_pool_state_expr, "")})
             unless on (node, region, appliance)
-            count by (node, region, appliance) (node_textfile_mtime_seconds{${local.appliance_matcher}, file="/metrics/zfs_pool.prom"})
+            count by (node, region, appliance) (node_textfile_mtime_seconds{${local.zfs_pool_report_matcher}})
           )
         PROMQL
       }))
