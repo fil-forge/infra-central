@@ -44,11 +44,7 @@ locals {
     severity  = "critical"
   }
 
-  # An appliance rule links to its own section of infra-nodes' runbook when it
-  # has one, as "${local.appliance_runbook_page}#<anchor>", and to the general
-  # section otherwise.
-  appliance_runbook_page = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md"
-  appliance_runbook      = "${local.appliance_runbook_page}#when-something-is-wrong"
+  appliance_runbook = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#when-something-is-wrong"
 
   # The host is shared with the provider's own workloads, so its load may not
   # be ours. Said in both host rules' descriptions.

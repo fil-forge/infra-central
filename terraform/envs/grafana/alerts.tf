@@ -3274,9 +3274,10 @@ resource "grafana_rule_group" "appliance" {
   # acquires over 15 minutes. Waits during a burst are expected, so require
   # this rolling share to stay above a tenth for 30 minutes before warning
   # about accepts and PDP tasks queueing for connections and slowing each
-  # other down. The fix is a bigger pool_max_conns,
-  # within what Postgres's max_connections leaves for the other services on
-  # the host.
+  # other down. A bigger pool_max_conns helps only when Piri's CPU is not the
+  # limit, which infra-nodes' runbook section for this alert shows how to tell,
+  # and it comes out of what Postgres's max_connections leaves for the other
+  # services on the host.
   #
   # Grouped by instance as well as node, like the Piri-wide proving rules: each
   # Piri has its own pool, and summing a node's Piris together would let two
@@ -3295,8 +3296,8 @@ resource "grafana_rule_group" "appliance" {
 
     annotations = {
       summary          = "Piri {{ $labels.instance }} has had a 15-minute rolling Postgres acquire wait share above 10% for 30 minutes"
-      description      = "blob/accept and the PDP tasks are queueing for connections from Piri's PDP Postgres pool, so each slows the other down and an accept can time out waiting. Raise pool_max_conns on the Piri's Postgres URL in infra-nodes, keeping the Piris' pools plus Ingot's within Postgres's max_connections, and re-run init so the new URL reaches the node. The mean wait panel beside this one says how long the queueing is costing."
-      runbook_url      = "${local.appliance_runbook_page}#piri-postgres-pool-is-saturated"
+      description      = "blob/accept and the PDP tasks are queueing for connections from Piri's PDP Postgres pool, so each slows the other down and an accept can time out waiting. Compare Piri's CPU with its limit first: if the waits rise and fall with CPU near the limit, CPU is the bottleneck and a bigger pool will not help. If the waits stay high while Piri is well below its limit, raise pool_max_conns on the Piri's Postgres URL in infra-nodes, keeping the Piris' pools plus Ingot's within Postgres's max_connections, and re-run init so the new URL reaches the node. The mean wait panel beside this one says how long the queueing is costing."
+      runbook_url      = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#piri-postgres-pool-is-saturated"
       dashboard_url    = "${local.regions_dashboard}&viewPanel=31"
       __dashboardUid__ = "forge-regions"
       __panelId__      = "31"
