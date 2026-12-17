@@ -3275,9 +3275,9 @@ resource "grafana_rule_group" "appliance" {
   # this rolling share to stay above a tenth for 30 minutes before warning
   # about accepts and PDP tasks queueing for connections and slowing each
   # other down. A bigger pool_max_conns helps only when Piri's CPU is not the
-  # limit, which infra-nodes' runbook section for this alert shows how to tell,
-  # and it comes out of what Postgres's max_connections leaves for the other
-  # services on the host.
+  # limit; infra-nodes' runbook section for this alert shows how to tell. A
+  # bigger pool also comes out of what Postgres's max_connections leaves for
+  # the other services on the host.
   #
   # Grouped by instance as well as node, like the Piri-wide proving rules: each
   # Piri has its own pool, and summing a node's Piris together would let two

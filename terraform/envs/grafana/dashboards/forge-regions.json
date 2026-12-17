@@ -4343,7 +4343,7 @@
         "spec": {
           "id": 31,
           "title": "Piri Postgres pool: acquires that waited",
-          "description": "Share of connection acquires from each Piri's PDP pool that waited because no connection was free, over 5 minutes. Every PDP task and every blob/accept shares this pool, sized by pool_max_conns on the Postgres URL. Occasional waits during a burst are fine; a sustained share above the line (a tenth) means accepts and tasks are queueing for the pool. A bigger pool_max_conns helps only when Piri's CPU is not the limit; the runbook section for this alert says how to tell.",
+          "description": "Share of connection acquires from each Piri's PDP pool that waited because no connection was free, over 5 minutes. Every PDP task and every blob/accept shares this pool, sized by pool_max_conns on the Postgres URL. Occasional waits during a burst are fine; a sustained share above the line (a tenth) means accepts and tasks are queueing for the pool. A bigger pool_max_conns helps only when Piri's CPU is not the limit; infra-nodes' runbook section 'Piri Postgres pool is saturated' says how to tell.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
