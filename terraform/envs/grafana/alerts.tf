@@ -5083,11 +5083,13 @@ resource "grafana_rule_group" "appliance" {
   # During an upload burst faster than the cap the age climbs and falls again
   # once the burst has drained. With the queue served oldest first, a burst
   # of length T arriving at k times the cap's rate peaks at about T*(k-1).
-  # Prod's bursts last up to 2.5 hours (2026-12-15, 09:25 to 11:50 UTC), so
-  # six hours is reached only by a cap below about a third of the burst's
-  # ingest rate, or by one that cannot drain between bursts. Either way
-  # aggregation and proving fall hours behind uploads: a warning. `for` is
-  # 30m so the peak of one heavy burst does not fire on its own.
+  # Prod has seen a 2.5-hour burst (2026-12-15, 09:25 to 11:50 UTC) and an
+  # import that held a steady 4.5 blobs/s for over six hours (2026-12-18
+  # from 00:30 UTC). Six hours past the delay takes a cap below about a third
+  # of the rate for the first, and below half of it for the second, or a cap
+  # that cannot drain between bursts. Either way aggregation and proving fall
+  # hours behind uploads: a warning. `for` is 30m so the peak of one heavy
+  # burst does not fire on its own.
   #
   # Grouped by instance as well as node: max_tasks and the queue are per
   # Piri, like the claims rule above.
