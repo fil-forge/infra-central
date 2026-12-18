@@ -136,6 +136,12 @@ reporting" checks the pool state and report per machine, but its "reconciles
 but sends neither" case per node, because a node's pool sits on one machine
 (staging's A) and its other machines have none.
 
+The two import TLS rules watch only the appliances in
+`appliance_import_tls_appliances`, the live appliances that run the import
+service, and are paused while it is empty. An appliance joins the list once
+its node has written its first `import_certs.prom`, since the not-reporting rule
+fires for a listed appliance without one.
+
 "Service has no healthy hosts" reads absence too, without a list. A Central
 service with no tasks has no registered targets, and CloudWatch then stops
 publishing `HealthyHostCount` for its target group instead of reporting 0. So
@@ -218,6 +224,8 @@ added to `ingot_volume_mountpoint_regex` in `terraform/envs/grafana/alerts.tf`.
 | Ingot is not receiving revocations                   | Forge Regions            | Hilt's and Ingot's logs, Loki | FIL-1646 |
 | Ingot catalog shipping has stalled                   | Forge Regions            | Ingot's metrics               | FIL-1596 |
 | Ingot is not reporting usage                         | Forge Regions            | Ingot's metrics               |          |
+| Appliance import TLS cert expires within 30 days     | Forge Regions            | node textfile report          |          |
+| Appliance import TLS expiry is not reporting         | Forge Regions            | node textfile, deploy stamp   |          |
 | Appliance OpenBao snapshot is stale                  | Forge Regions            | snapshot stamp                | FIL-1745 |
 | Appliance container is not running                   | Forge Regions containers | cAdvisor, staging             | FIL-1163 |
 | OpenBao cannot unseal                                | Forge Regions outages    | OpenBao's logs, Loki          | FIL-1164 |

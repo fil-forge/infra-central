@@ -59,6 +59,17 @@ variable "appliance_backup_stages" {
   default     = []
 }
 
+variable "appliance_import_tls_appliances" {
+  description = "The live appliances that run the import service, as <stage>-<region> appliance labels. Each is expected to write import_certs.prom, the expiry of the import service's mutual TLS certificates, and the two import TLS rules watch it. Add an appliance once its first import_certs.prom has reported, since the not-reporting rule fires for a listed appliance without one; remove it in the change that takes the import service off. Empty pauses both rules."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for appliance in var.appliance_import_tls_appliances : contains(var.live_appliances, appliance)])
+    error_message = "Every appliance in appliance_import_tls_appliances must be in live_appliances."
+  }
+}
+
 variable "prometheus_datasource_uid" {
   description = "UID of the grafanacloud-prom data source. Alert rules address a data source by uid where a dashboard can use its name. It is in the URL of the data source's settings page, and it is not a secret."
   type        = string
@@ -143,6 +154,10 @@ locals {
     if contains(var.appliance_backup_stages, split("-", appliance)[0])
   ]
   backup_appliance_matcher = "appliance=~\"(${join("|", local.backup_appliances)})\", service_name=~\"appliance-.*-host\""
+
+  # The appliances that run the import service, which the import TLS rules
+  # watch. Empty matches no appliance, and both rules are paused then.
+  import_tls_appliance_matcher = "appliance=~\"(${join("|", var.appliance_import_tls_appliances)})\", service_name=~\"appliance-.*-host\""
 
   # The load balancer publishes each metric three times: once per availability
   # zone, once per target group and once for the whole balancer. The two extra
@@ -5066,6 +5081,208 @@ resource "grafana_rule_group" "appliance" {
           query     = { params = ["B"] }
           reducer   = { type = "last", params = [] }
           evaluator = { type = "gt", params = [1800] }
+        }]
+      })
+    }
+  }
+
+  # The two import TLS rules watch the appliances in
+  # appliance_import_tls_appliances and are paused while it is empty. The
+  # import service on the appliance takes captures over mutual TLS: its server
+  # certificate and each capture box's client certificate come from the
+  # appliance's OpenBao PKI engine, and the CAs it trusts are that engine's
+  # and, during a switch of CA, the one it replaces. The node writes each
+  # one's expiry to the textfile report import_certs.prom as
+  # import_tls_not_after_timestamp, labelled cert (ca, server or client) and
+  # name (the common name). Box certificates last 180 days, so one can run out
+  # unnoticed while its box keeps running.
+  #
+  # Both rules exist whatever the list holds and are paused rather than left
+  # out, so that the rules after them keep their uids when it changes.
+
+  # A certificate the import service uses expires within 30 days, or has
+  # expired. An expired server certificate or CA stops every capture box from
+  # connecting; an expired box certificate stops that box. Thirty days leaves
+  # time to reissue and reinstall a box. One instance per certificate, so a
+  # second one entering the window notifies on its own.
+  #
+  # A warning: nothing has failed yet.
+  #
+  # no_data_state is OK: an appliance with no report is the next rule's.
+  rule {
+    name           = "Appliance import TLS cert expires within 30 days"
+    condition      = "B"
+    for            = "10m"
+    no_data_state  = "OK"
+    exec_err_state = "Error"
+    is_paused      = length(var.appliance_import_tls_appliances) == 0
+
+    annotations = {
+      summary     = "The import service's {{ $labels.cert }} certificate {{ $labels.name }} on {{ $labels.appliance }} ({{ $labels.node }}) expires within 30 days or has expired"
+      description = "When the server certificate or the CA expires, no capture box can connect; when a box's client certificate expires, that box cannot. `import_tls_not_after_timestamp{appliance=\"{{ $labels.appliance }}\"}` in Explore lists every certificate with its expiry. A server certificate is reissued with `scripts/host/import-ca.sh server` and goes live at the next deploy-import.sh. A client certificate is signed from the box's CSR with `scripts/host/import-ca.sh sign`, which takes the separate issuer token, and is installed on the box. A CA is not reissued: a new CA has to be trusted alongside the old one while the server and every box move to certificates the new one signs, as the import service's runbook in infra-nodes describes."
+      runbook_url = local.appliance_runbook
+    }
+
+    labels = {
+      team_name = "forge"
+      component = "appliance"
+      stage     = local.appliance_stage_label
+      severity  = "warning"
+    }
+
+    notification_settings {
+      policy = local.forge_policy
+    }
+
+    data {
+      ref_id         = "A"
+      datasource_uid = var.prometheus_datasource_uid
+
+      relative_time_range {
+        from = 600
+        to   = 0
+      }
+
+      model = jsonencode(merge(local.query_defaults, {
+        refId        = "A"
+        instant      = true
+        range        = false
+        legendFormat = "{{appliance}} {{cert}} {{name}}"
+        expr         = <<-PROMQL
+          min by (node, region, appliance, cert, name) (
+            import_tls_not_after_timestamp{${local.import_tls_appliance_matcher}} - time()
+          )
+        PROMQL
+      }))
+    }
+
+    data {
+      ref_id         = "B"
+      query_type     = "expression"
+      datasource_uid = "__expr__"
+
+      relative_time_range {
+        from = 0
+        to   = 0
+      }
+
+      model = jsonencode({
+        refId         = "B"
+        type          = "threshold"
+        expression    = "A"
+        datasource    = { type = "__expr__", uid = "__expr__" }
+        intervalMs    = 1000
+        maxDataPoints = 43200
+        conditions = [{
+          type      = "query"
+          operator  = { type = "and" }
+          query     = { params = ["B"] }
+          reducer   = { type = "last", params = [] }
+          evaluator = { type = "lt", params = [2592000] }
+        }]
+      })
+    }
+  }
+
+  # The import TLS expiry report is not reaching Grafana from a listed
+  # appliance, so the rule above cannot see a certificate running out. Same
+  # shape as "Appliance ZFS pool health is not reporting". Three cases:
+  # - The report has stopped moving. filone-import-certs.timer runs every
+  #   fifteen minutes; ninety without a write is six missed runs.
+  # - The report arrives without the server certificate's series. The exporter
+  #   still writes a fresh file when server.pem and client-ca.pem have not
+  #   been rendered, as after a reboot before deploy-import.sh runs, so the
+  #   age check passes and the rule above has nothing to read.
+  # - The appliance reconciles but has never sent the report.
+  #
+  # A warning: the certificates are probably fine.
+  #
+  # no_data_state is OK: a healthy node fails every branch. "Appliance has
+  # stopped reporting" covers a node that sends no reconcile stamp either.
+  rule {
+    name           = "Appliance import TLS expiry is not reporting"
+    condition      = "B"
+    for            = "10m"
+    no_data_state  = "OK"
+    exec_err_state = "Error"
+    is_paused      = length(var.appliance_import_tls_appliances) == 0
+
+    annotations = {
+      summary     = "The import service's certificate expiry on {{ $labels.node }} is not reaching Grafana"
+      description = "Either import_certs.prom is missing or over 90 minutes old (filone-import-certs.timer stopped, fails or was never enabled; `systemctl list-timers filone-import-certs.timer` and `journalctl -u filone-import-certs.service` say why), or it has no server certificate series (the import service's server.pem and client-ca.pem have not been rendered; deploy-import.sh renders them). Until fixed, the rule that warns of an expiring import service certificate cannot fire."
+      runbook_url = local.appliance_runbook
+    }
+
+    labels = {
+      team_name = "forge"
+      component = "appliance"
+      stage     = local.appliance_stage_label
+      severity  = "warning"
+    }
+
+    notification_settings {
+      policy = local.forge_policy
+    }
+
+    data {
+      ref_id         = "A"
+      datasource_uid = var.prometheus_datasource_uid
+
+      relative_time_range {
+        from = 600
+        to   = 0
+      }
+
+      model = jsonencode(merge(local.query_defaults, {
+        refId        = "A"
+        instant      = true
+        range        = false
+        legendFormat = "{{appliance}}"
+        expr         = <<-PROMQL
+          (
+            max by (node, region, appliance) (
+              time() - node_textfile_mtime_seconds{${local.import_tls_appliance_matcher}, file="/metrics/import_certs.prom"}
+            ) > 5400
+          )
+          or
+          (
+            count by (node, region, appliance) (node_textfile_mtime_seconds{${local.import_tls_appliance_matcher}, file="/metrics/import_certs.prom"})
+            unless on (node, region, appliance)
+            count by (node, region, appliance) (import_tls_not_after_timestamp{${local.import_tls_appliance_matcher}, cert="server"})
+          )
+          or
+          (
+            count by (node, region, appliance) (deploy_last_success_timestamp{project="reconcile", ${local.import_tls_appliance_matcher}})
+            unless on (node, region, appliance)
+            count by (node, region, appliance) (node_textfile_mtime_seconds{${local.import_tls_appliance_matcher}, file="/metrics/import_certs.prom"})
+          )
+        PROMQL
+      }))
+    }
+
+    data {
+      ref_id         = "B"
+      query_type     = "expression"
+      datasource_uid = "__expr__"
+
+      relative_time_range {
+        from = 0
+        to   = 0
+      }
+
+      model = jsonencode({
+        refId         = "B"
+        type          = "threshold"
+        expression    = "A"
+        datasource    = { type = "__expr__", uid = "__expr__" }
+        intervalMs    = 1000
+        maxDataPoints = 43200
+        conditions = [{
+          type      = "query"
+          operator  = { type = "and" }
+          query     = { params = ["B"] }
+          reducer   = { type = "last", params = [] }
+          evaluator = { type = "gt", params = [0] }
         }]
       })
     }
