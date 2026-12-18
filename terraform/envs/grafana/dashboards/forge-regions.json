@@ -4131,7 +4131,7 @@
         "spec": {
           "id": 50,
           "title": "Piri CommP tasks",
-          "description": "CommP tasks per node: claimed blobs are those whose task is running or waiting for a slot, and max tasks is the node's pdp.aggregation.commp.max_tasks cap, sized from the container's CPU quota. Claimed at or above the cap means CommP is running at full concurrency and new due blobs wait unclaimed, which shows on the CommP queue panel as due blobs.",
+          "description": "CommP tasks per Piri: claimed blobs are those whose task is running or waiting for a slot, and max tasks is that Piri's pdp.aggregation.commp.max_tasks cap, sized from the container's CPU quota. Claimed at or above the cap means CommP is running at full concurrency and new due blobs wait unclaimed, which shows on the CommP queue panel as due blobs.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -4150,10 +4150,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "max by (node) (piri_pdp_commp_claimed_blobs{job=\"forge/piri\", appliance=~\"$stage-.*\", region=~\"($region)\"})",
+                        "expr": "max by (instance) (piri_pdp_commp_claimed_blobs{job=\"forge/piri\", appliance=~\"$stage-.*\", region=~\"($region)\"})",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{node}} claimed",
+                        "legendFormat": "{{instance}} claimed",
                         "range": true
                       }
                     },
@@ -4174,10 +4174,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "max by (node) (piri_pdp_commp_max_tasks{job=\"forge/piri\", appliance=~\"$stage-.*\", region=~\"($region)\"})",
+                        "expr": "max by (instance) (piri_pdp_commp_max_tasks{job=\"forge/piri\", appliance=~\"$stage-.*\", region=~\"($region)\"})",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{node}} max tasks",
+                        "legendFormat": "{{instance}} max tasks",
                         "range": true
                       }
                     },
@@ -4269,7 +4269,7 @@
         "spec": {
           "id": 51,
           "title": "Piri CommP lag",
-          "description": "How long past pdp.aggregation.commp.delay the oldest blob in each CommP stage has been, per node. Claimed is the oldest blob whose CommP task is running or waiting for a slot; due is the oldest one no task has claimed yet. While the max_tasks cap keeps up, claimed stays around one CommP's duration and due near zero. During an upload burst larger than the cap both climb and then fall once the burst drains; a claimed age that keeps growing after the burst means the cap is below the node's ingest rate.",
+          "description": "How long past pdp.aggregation.commp.delay the oldest blob in each CommP stage has been, per Piri. Claimed is the oldest blob whose CommP task is running or waiting for a slot; due is the oldest one no task has claimed yet. While the max_tasks cap keeps up, claimed stays around one CommP's duration and due near zero. During an upload burst larger than the cap both climb and then fall once the burst drains; a claimed age that keeps growing after the burst means the cap is below that Piri's ingest rate.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -4288,10 +4288,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "max by (node) (piri_pdp_commp_claimed_blobs_oldest_seconds{job=\"forge/piri\", appliance=~\"$stage-.*\", region=~\"($region)\"})",
+                        "expr": "max by (instance) (piri_pdp_commp_claimed_blobs_oldest_seconds{job=\"forge/piri\", appliance=~\"$stage-.*\", region=~\"($region)\"})",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{node}} claimed",
+                        "legendFormat": "{{instance}} claimed",
                         "range": true
                       }
                     },
@@ -4312,10 +4312,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "max by (node) (piri_pdp_commp_due_blobs_oldest_seconds{job=\"forge/piri\", appliance=~\"$stage-.*\", region=~\"($region)\"})",
+                        "expr": "max by (instance) (piri_pdp_commp_due_blobs_oldest_seconds{job=\"forge/piri\", appliance=~\"$stage-.*\", region=~\"($region)\"})",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{node}} due",
+                        "legendFormat": "{{instance}} due",
                         "range": true
                       }
                     },
