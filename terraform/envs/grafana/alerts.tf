@@ -1920,10 +1920,13 @@ resource "grafana_rule_group" "appliance" {
 
   # Ingot's local blob storage stays over its own budget. The threshold is the
   # budget itself, local_blob_max_bytes, which each node sets; this rule chooses
-  # no number. Ingot's sweeper evicts cached bodies every 30s to stay under it,
-  # so usage that stays over means what is left is what it may not evict:
-  # writes in progress, more of them than the budget holds (fil-forge/ingot's
-  # README, "Local disk").
+  # no number. Every 30s Ingot's sweeper evicts cached bodies, oldest first,
+  # down to 90% of the budget, within a 30s time limit (fil-forge/ingot's
+  # README, "Local disk"). Usage stays over for one of two reasons, and Ingot
+  # logs a different line for each: ingest outruns eviction while evictable
+  # bodies remain, as on prod/us-east-2 on 2026-12-17/18, or nothing is left
+  # to evict. A full cache fails no upload: Ingot drops a local copy it cannot
+  # write and the upload to Piri goes on.
   #
   # A node with no budget publishes 0, which `> 0` drops, so it produces no
   # series and no_data_state = OK keeps it quiet. for = 15m is chosen: a burst
@@ -1938,7 +1941,7 @@ resource "grafana_rule_group" "appliance" {
 
     annotations = {
       summary          = "Ingot on {{ $labels.appliance }} ({{ $labels.node }}) is over its local disk budget"
-      description      = "Ingot's cache has held more than local_blob_max_bytes for fifteen minutes. The sweeper cannot evict what is left: writes in progress, which together outgrow the budget."
+      description      = "Ingot's cache has held more than local_blob_max_bytes for fifteen minutes. Every 30 seconds Ingot evicts cached bodies, oldest first, down to 90% of the budget, within a 30-second time limit. Ingot's logs say which of two causes holds; each line is logged once per episode, so search from when usage first passed the budget. 'local blob budget pass reached its time limit while still over budget': ingest outruns eviction, and evictable bodies remain. 'local blob storage is over budget with nothing left to evict': what remains is writes in progress, files Ingot could not remove, or orphans younger than local_blob_orphan_age. Uploads do not fail: Ingot drops a local copy it cannot write, and the upload to Piri goes on with the body uncached. On prod/us-east-2 the hard limit is the ZFS quota on data/fil-one/ingot/blobs."
       dashboard_url    = "${local.regions_dashboard}&viewPanel=17"
       __dashboardUid__ = "forge-regions"
       __panelId__      = "17"
