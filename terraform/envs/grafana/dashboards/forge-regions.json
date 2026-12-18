@@ -3879,7 +3879,7 @@
         "spec": {
           "id": 28,
           "title": "Piri CommP queue",
-          "description": "Accepted blobs at the entry of Piri's aggregation pipeline, per node. Held blobs are waiting out pdp.aggregation.commp.delay (one hour by default) before their CommP is computed, so the line tracks the ingest rate times the delay. Due blobs are past the delay with no CommP task yet. The task engine claims them within a poll while a CommP slot is free, so this line sits near zero outside upload bursts and rises while CommP runs at its max_tasks cap; one that keeps rising after a burst, with CommP below its cap, means claims have stopped.",
+          "description": "Accepted blobs at the entry of Piri's aggregation pipeline, per Piri. Held blobs are waiting out pdp.aggregation.commp.delay (one hour by default) before their CommP is computed, so the line tracks the ingest rate times the delay. Due blobs are past the delay with no CommP task yet. The task engine claims them within a poll while a CommP slot is free, so this line sits near zero outside upload bursts and rises while CommP runs at its max_tasks cap; one that keeps rising after a burst, with CommP below its cap, means claims have stopped.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -3898,10 +3898,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "max by (node) (piri_pdp_commp_held_blobs{job=\"forge/piri\", appliance=~\"$stage-.*\", region=~\"($region)\"})",
+                        "expr": "max by (instance) (piri_pdp_commp_held_blobs{job=\"forge/piri\", appliance=~\"$stage-.*\", region=~\"($region)\"})",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{node}} held",
+                        "legendFormat": "{{instance}} held",
                         "range": true
                       }
                     },
@@ -3922,10 +3922,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "max by (node) (piri_pdp_commp_due_blobs{job=\"forge/piri\", appliance=~\"$stage-.*\", region=~\"($region)\"})",
+                        "expr": "max by (instance) (piri_pdp_commp_due_blobs{job=\"forge/piri\", appliance=~\"$stage-.*\", region=~\"($region)\"})",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{node}} due",
+                        "legendFormat": "{{instance}} due",
                         "range": true
                       }
                     },
