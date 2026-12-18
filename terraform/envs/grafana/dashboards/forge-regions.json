@@ -6234,7 +6234,7 @@
         "spec": {
           "id": 45,
           "title": "Ingot failed requests by S3 operation",
-          "description": "S3 requests per second that ended in a 4xx or 5xx outcome, by operation. A CompleteMultipartUpload that fails after its keepalive response started answers HTTP 200 but counts here, so these can exceed Caddy's error counts.",
+          "description": "S3 requests per second that ended in a 4xx or 5xx outcome, by operation. A 5xx also names its reason: the S3 error code, the step that failed (blob_allocate, blob_put, blob_accept, forge_read), or postgres, canceled, timeout, panic or other. A 5xx from an Ingot older than fil-forge/ingot#546 has no reason. A CompleteMultipartUpload that fails after its keepalive response started answers HTTP 200 but counts here, so these can exceed Caddy's error counts.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -6253,10 +6253,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "sum by (action, status_class) (rate(ingot_s3_requests_total{service_name=~\"appliance-.*-ingot\", appliance=~\"$stage-.*\", region=~\"($region)\", status_class=~\"4xx|5xx\"}[5m]))",
+                        "expr": "sum by (action, status_class, reason) (rate(ingot_s3_requests_total{service_name=~\"appliance-.*-ingot\", appliance=~\"$stage-.*\", region=~\"($region)\", status_class=~\"4xx|5xx\"}[5m]))",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{action}} {{status_class}}",
+                        "legendFormat": "{{action}} {{status_class}} {{reason}}",
                         "range": true
                       }
                     },
