@@ -133,9 +133,9 @@ locals {
   caddy_cert_critical_fraction = 0.08
 
   # The report file's series, as the zfs rules select theirs: the file label
-  # is the path the collector reads, /metrics/caddy_certs.prom inside prod's
-  # Alloy container and under the control volume's state/metrics on staging's
-  # machine A.
+  # is the path the collector reads: /metrics/caddy_certs.prom inside a compose
+  # Alloy container, and under the control volume's state/metrics on a machine
+  # whose Alloy runs on the host.
   caddy_cert_report_matcher = "${local.appliance_matcher}, file=~\".*/caddy_certs[.]prom\""
 
   # One clause per machine in caddy_cert_machines, returning a series only
