@@ -81,11 +81,10 @@ resource "grafana_rule_group" "appliance_caddy_certs" {
         }
 
         model = jsonencode(merge(local.query_defaults, {
-          refId        = "A"
-          instant      = true
-          range        = false
-          legendFormat = "{{appliance}}/{{filone_machine}} {{host}}"
-          expr         = rule.value.expr
+          refId   = "A"
+          instant = true
+          range   = false
+          expr    = rule.value.expr
         }))
       }
 
@@ -121,8 +120,8 @@ resource "grafana_rule_group" "appliance_caddy_certs" {
 
 locals {
   # Labels that identify one site on one machine. The textfile series have the
-  # machine's own labels and the host; the aggregation drops the rest, which
-  # keeps a machine's series that Alloy ships twice from alerting twice.
+  # machine's own labels and the host; the aggregation drops the rest, so two
+  # series that differ only in a label left out here make one alert.
   caddy_cert_by = "appliance, region, node, filone_machine, host"
 
   # The fraction of a certificate's lifetime left below which each expiry rule
@@ -180,19 +179,19 @@ locals {
       severity = "warning"
       annotations = {
         summary     = "Caddy on {{ $labels.appliance }} machine {{ $labels.filone_machine }} has not renewed the certificate for {{ $labels.host }}"
-        description = "The certificate this machine's Caddy serves for {{ $labels.host }} has a quarter of its lifetime or less left, which is a twelfth of its lifetime past the point where Caddy starts renewing, so renewal has been failing. Caddy keeps retrying for up to 30 days, but nothing else will say it is failing. The ACME errors are in Caddy's log: `{service_name=~\"appliance-.*-caddy\"} | json | level=\"error\" | logger =~ \"tls.(obtain|renew).*\"` in Loki. If the challenge for this site has to reach Caddy through another machine, check that machine too."
+        description = "The certificate this machine's Caddy serves for {{ $labels.host }} has a quarter of its lifetime or less left, which is a twelfth of its lifetime past the point where Caddy starts renewing, so renewal has been failing. Caddy keeps retrying for up to 30 days, but nothing else will say it is failing. The ACME errors are in Caddy's log: `{service_name=~\"appliance-.*-caddy\"} | json | level=\"error\" | logger =~ \"tls.(obtain|renew).*|tls.maintenance\"` in Loki. If the challenge for this site has to reach Caddy through another machine, check that machine too."
       }
       expr = format(local.caddy_cert_expiry_expr, local.caddy_cert_warning_fraction)
     },
     {
-      # Critical: a week from expiry is the last working week for a fix, and
-      # clients fail TLS from the day it passes.
+      # Critical: the last stretch for a fix, and clients fail TLS from the day
+      # it passes. The warning above keeps firing alongside it.
       name     = "Caddy certificate is about to expire"
       for      = "30m"
       severity = "critical"
       annotations = {
         summary     = "The certificate Caddy on {{ $labels.appliance }} machine {{ $labels.filone_machine }} serves for {{ $labels.host }} is about to expire"
-        description = "Less than about a week of the certificate's lifetime is left, or it has expired. When it expires, clients stop being able to connect to {{ $labels.host }}. Renewal has been failing for weeks. Caddy's ACME errors say why: `{service_name=~\"appliance-.*-caddy\"} | json | level=\"error\" | logger =~ \"tls.(obtain|renew).*\"` in Loki."
+        description = "Less than 8% of the certificate's lifetime is left, about a week of 90 days, or it has expired. When it expires, clients stop being able to connect to {{ $labels.host }}. Renewal has been failing for most of its window. Caddy's ACME errors say why: `{service_name=~\"appliance-.*-caddy\"} | json | level=\"error\" | logger =~ \"tls.(obtain|renew).*|tls.maintenance\"` in Loki."
       }
       expr = format(local.caddy_cert_expiry_expr, local.caddy_cert_critical_fraction)
     },
