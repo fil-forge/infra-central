@@ -23,6 +23,11 @@
 # every rule sets no_data_state = OK, and each comparison uses `bool` or a
 # filter as the peer group's rules do, for the threshold stage's `gt 0`.
 #
+# The metrics come from infra-nodes, so a change there has to reach the nodes, and
+# the firewall report timer be enabled on each machine of the peer link, before
+# this applies; otherwise "OpenBao firewall report is missing or stale" fires
+# for every one of them.
+#
 # Its own group and file, so adding these rules moves no rule in another
 # group: the provider keeps a rule's uid by its position in its group's list.
 resource "grafana_rule_group" "appliance_deploys" {
@@ -140,7 +145,7 @@ locals {
       severity = "warning"
       annotations = {
         summary     = "{{ $labels.region }} ({{ $labels.node }}) machine {{ $labels.filone_machine }}: the reconcile pass failed in {{ $labels.phase }}"
-        description = "The latest reconcile pass failed in the {{ $labels.phase }} phase, and so has the one before it. The node keeps what it already runs; this deploy is not reaching it. Read why in Loki: {node=\"{{ $labels.node }}\", unit=\"filone-reconcile.service\"} |= \"the reconcile pass failed in\" shows the pass, and the lines before it say what failed. The phases are listed in infra-nodes docs/observability.md, \"A failed pass\"."
+        description = "The latest reconcile pass failed in the {{ $labels.phase }} phase, and the failure has lasted at least two passes. The node keeps what it already runs; this deploy is not reaching it. Read why in Loki: {node=\"{{ $labels.node }}\", unit=\"filone-reconcile.service\"} |= \"the reconcile pass failed in\" shows the pass, and the lines before it say what failed. The phases are listed in infra-nodes docs/observability.md, \"A failed pass\"."
       }
       expr = <<-PROMQL
         max by (appliance, region, node, filone_machine, phase) (

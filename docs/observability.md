@@ -229,7 +229,7 @@ added to `ingot_volume_mountpoint_regex` in `terraform/envs/grafana/alerts.tf`.
 | OpenBao peer report is missing                       | Forge OpenBao peers      | OpenBao peer report, stamp    | sc-1544  |
 | Appliance deploy pass failed                         | Forge appliance deploys  | deploy failure report         |          |
 | OpenBao peer firewall is not in the expected state   | Forge appliance deploys  | OpenBao firewall report       |          |
-| OpenBao firewall report is missing or stale          | Forge appliance deploys  | OpenBao firewall report, stamp |         |
+| OpenBao firewall report is missing or stale          | Forge appliance deploys  | firewall report, stamp        |          |
 | Central service CPU high                             | Forge capacity           | ECS, CloudWatch               | FIL-1214 |
 | Central service memory high                          | Forge capacity           | ECS, CloudWatch               | FIL-1214 |
 | Central database CPU high                            | Forge capacity           | RDS, CloudWatch               | FIL-1214 |
