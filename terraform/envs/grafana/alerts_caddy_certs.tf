@@ -179,7 +179,7 @@ locals {
       severity = "warning"
       annotations = {
         summary     = "Caddy on {{ $labels.appliance }} machine {{ $labels.filone_machine }} has not renewed the certificate for {{ $labels.host }}"
-        description = "The certificate this machine's Caddy serves for {{ $labels.host }} has a quarter of its lifetime or less left, which is a twelfth of its lifetime past the point where Caddy starts renewing, so renewal has been failing. Caddy keeps retrying for up to 30 days, but nothing else will say it is failing. The ACME errors are in Caddy's log: `{service_name=~\"appliance-.*-caddy\"} | json | level=\"error\" | logger =~ \"tls.(obtain|renew).*|tls.maintenance\"` in Loki. If the challenge for this site has to reach Caddy through another machine, check that machine too."
+        description = "The certificate this machine's Caddy serves for {{ $labels.host }} has a quarter of its lifetime or less left, which is a twelfth of its lifetime past the point where Caddy starts renewing, so renewal has been failing. Caddy keeps retrying for up to 30 days, but nothing else will say it is failing. The ACME errors are in Caddy's log: `{service_name=~\"appliance-.*-caddy\"} | json | level=\"error\" | logger =~ \"tls.(obtain|renew).*|tls.cache.maintenance\"` in Loki. If the challenge for this site has to reach Caddy through another machine, check that machine too."
       }
       expr = format(local.caddy_cert_expiry_expr, local.caddy_cert_warning_fraction)
     },
@@ -191,7 +191,7 @@ locals {
       severity = "critical"
       annotations = {
         summary     = "The certificate Caddy on {{ $labels.appliance }} machine {{ $labels.filone_machine }} serves for {{ $labels.host }} is about to expire"
-        description = "Less than 8% of the certificate's lifetime is left, about a week of 90 days, or it has expired. When it expires, clients stop being able to connect to {{ $labels.host }}. Renewal has been failing for most of its window. Caddy's ACME errors say why: `{service_name=~\"appliance-.*-caddy\"} | json | level=\"error\" | logger =~ \"tls.(obtain|renew).*|tls.maintenance\"` in Loki."
+        description = "Less than 8% of the certificate's lifetime is left, about a week of 90 days, or it has expired. When it expires, clients stop being able to connect to {{ $labels.host }}. Renewal has been failing for most of its window. Caddy's ACME errors say why: `{service_name=~\"appliance-.*-caddy\"} | json | level=\"error\" | logger =~ \"tls.(obtain|renew).*|tls.cache.maintenance\"` in Loki."
       }
       expr = format(local.caddy_cert_expiry_expr, local.caddy_cert_critical_fraction)
     },
