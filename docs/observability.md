@@ -227,6 +227,9 @@ added to `ingot_volume_mountpoint_regex` in `terraform/envs/grafana/alerts.tf`.
 | OpenBao peer does not serve the pinned certificate   | Forge OpenBao peers      | OpenBao peer report           | sc-1544  |
 | OpenBao Raft does not have exactly one voter         | Forge OpenBao peers      | OpenBao peer report           | sc-1544  |
 | OpenBao peer report is missing                       | Forge OpenBao peers      | OpenBao peer report, stamp    | sc-1544  |
+| Appliance deploy pass failed                         | Forge appliance deploys  | deploy failure report         |          |
+| OpenBao peer firewall is not in the expected state   | Forge appliance deploys  | OpenBao firewall report       |          |
+| OpenBao firewall report is missing or stale          | Forge appliance deploys  | OpenBao firewall report, stamp |         |
 | Central service CPU high                             | Forge capacity           | ECS, CloudWatch               | FIL-1214 |
 | Central service memory high                          | Forge capacity           | ECS, CloudWatch               | FIL-1214 |
 | Central database CPU high                            | Forge capacity           | RDS, CloudWatch               | FIL-1214 |
@@ -340,7 +343,8 @@ live here.
 - **Alerts** go in the rule group whose evaluation interval and no-data handling fit; the
   appliance has three. The groups are in `terraform/envs/grafana/`: most in `alerts.tf`, the
   capacity, database and FWSS proxy groups in `alerts_capacity.tf`, `alerts_database.tf` and
-  `alerts_fwss.tf`. Each rule needs:
+  `alerts_fwss.tf`, and the deploy and OpenBao firewall rules in `alerts_appliance_deploys.tf`. Each
+  rule needs:
   - `team_name = "forge"` and a `component` (`central`, `appliance` or `usage`);
   - a `severity` chosen by the severity definitions above;
   - `stage` when it watches a stage. A Central rule gets it from its query's labels, from a label
