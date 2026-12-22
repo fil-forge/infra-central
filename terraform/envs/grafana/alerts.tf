@@ -1920,10 +1920,13 @@ resource "grafana_rule_group" "appliance" {
 
   # Ingot's local blob storage stays over its own budget. The threshold is the
   # budget itself, local_blob_max_bytes, which each node sets; this rule chooses
-  # no number. Ingot's sweeper evicts cached bodies every 30s to stay under it,
-  # so usage that stays over means what is left is what it may not evict:
-  # writes in progress, more of them than the budget holds (fil-forge/ingot's
-  # README, "Local disk").
+  # no number. Every 30s Ingot's sweeper evicts cached bodies, oldest first,
+  # down to 90% of the budget, within a 30s time limit (fil-forge/ingot's
+  # README, "Local disk"). Usage stays over for one of two reasons, and Ingot
+  # logs a different line for each: ingest outruns eviction while evictable
+  # bodies remain, as on prod/us-east-2 on 2026-12-17/18, or nothing is left
+  # to evict. A full cache fails no upload: Ingot drops a local copy it cannot
+  # write and the upload to Piri goes on.
   #
   # A node with no budget publishes 0, which `> 0` drops, so it produces no
   # series and no_data_state = OK keeps it quiet. for = 15m is chosen: a burst
@@ -1938,7 +1941,7 @@ resource "grafana_rule_group" "appliance" {
 
     annotations = {
       summary          = "Ingot on {{ $labels.appliance }} ({{ $labels.node }}) is over its local disk budget"
-      description      = "Ingot's cache has held more than local_blob_max_bytes for fifteen minutes. The sweeper cannot evict what is left: writes in progress, which together outgrow the budget."
+      description      = "Ingot's cache has held more than local_blob_max_bytes for fifteen minutes. Every 30 seconds Ingot evicts cached bodies, oldest first, down to 90% of the budget, within a 30-second time limit. Ingot's logs say which of two causes holds; each line is logged once per episode, so search from when usage first passed the budget. 'local blob budget pass reached its time limit while still over budget': ingest outruns eviction, and evictable bodies remain. 'local blob storage is over budget with nothing left to evict': what remains is writes in progress, files Ingot could not remove, or orphans younger than local_blob_orphan_age. Uploads do not fail: Ingot drops a local copy it cannot write, and the upload to Piri goes on with the body uncached. On prod/us-east-2 the hard limit is the ZFS quota on data/fil-one/ingot/blobs."
       runbook_url      = local.appliance_runbook
       dashboard_url    = "${local.regions_dashboard}&viewPanel=17"
       __dashboardUid__ = "forge-regions"
@@ -3178,11 +3181,14 @@ resource "grafana_rule_group" "appliance" {
   # Piri holds each accepted blob for pdp.aggregation.commp.delay before a
   # CommP task may claim it, so a blob deleted soon after upload costs no
   # CommP and no on-chain root. Once past the delay a blob is claimed by the
-  # task engine's next poll, seconds later, so the age of the oldest due blob
-  # stays near zero. Ten minutes past due is the task engine down, or every
-  # poll finding other work first; CommP itself being slow does not show here,
-  # since a claimed blob leaves the gauge. The blob stays retrievable, and
-  # nothing is lost while it waits: a warning. `for` is 10m on top of the
+  # task engine's next poll, seconds later, while one of the node's
+  # pdp.aggregation.commp.max_tasks CommP slots is free, so outside upload
+  # bursts the age of the oldest due blob stays near zero. Ten minutes past
+  # due is the task engine down, every poll finding other work first, or
+  # CommP running at its max_tasks cap for ten minutes during a long upload
+  # burst. The last one drains once the burst ends; "Piri CommP is not
+  # keeping up" covers a cap too low to drain. The blob stays retrievable,
+  # and nothing is lost while it waits: a warning. `for` is 10m on top of the
   # threshold's ten minutes, so a single slow poll does not page.
   #
   # Grouped by instance as well as node, like the Piri-wide proving rules: each
@@ -3200,7 +3206,7 @@ resource "grafana_rule_group" "appliance" {
 
     annotations = {
       summary          = "Piri {{ $labels.instance }} has blobs past the CommP delay that no CommP task has claimed for over 10 minutes"
-      description      = "Accepted blobs are past pdp.aggregation.commp.delay and no PDPCommP task is picking them up, so they are not entering aggregation or being proven. The task engine claims due blobs on every poll, so check that Piri's harmonytask engine is running and not saturated: `piri status` in the Piri container, and the PDPCommP task's logs. Setting the delay to 0 does not help; the claims themselves have stopped."
+      description      = "Accepted blobs are past pdp.aggregation.commp.delay and no PDPCommP task is picking them up, so they are not entering aggregation or being proven. The task engine claims due blobs on every poll while a CommP slot is free. First compare piri_pdp_commp_claimed_blobs with piri_pdp_commp_max_tasks on the CommP tasks panel: if CommP is at its cap during an upload burst, this is a backlog, and piri_pdp_commp_claimed_blobs_oldest_seconds should fall after the burst ends; if it keeps growing, raise pdp.aggregation.commp.max_tasks or the container's CPU limit. If CommP is below its cap, check that Piri's harmonytask engine is running and not saturated: `piri status` in the Piri container, and the PDPCommP task's logs. Setting the delay to 0 does not help either way."
       runbook_url      = local.appliance_runbook
       dashboard_url    = "${local.regions_dashboard}&viewPanel=28"
       __dashboardUid__ = "forge-regions"
@@ -5074,6 +5080,105 @@ resource "grafana_rule_group" "appliance" {
           query     = { params = ["B"] }
           reducer   = { type = "last", params = [] }
           evaluator = { type = "gt", params = [1800] }
+        }]
+      })
+    }
+  }
+
+  # Piri runs at most pdp.aggregation.commp.max_tasks CommP tasks at once,
+  # sized from the container's CPU quota. Claimed blobs are those whose CommP
+  # task is running or waiting for a slot, claimed oldest first, and their
+  # oldest age is how far past the CommP delay the head of that queue is.
+  # While the cap keeps up it stays near one CommP's duration.
+  #
+  # During an upload burst faster than the cap the age climbs and falls again
+  # once the burst has drained. With the queue served oldest first, a burst
+  # of length T arriving at k times the cap's rate peaks at about T*(k-1).
+  # Prod has seen a 2.5-hour burst (2026-12-15, 09:25 to 11:50 UTC) and an
+  # import that held a steady 4.5 blobs/s for over six hours (2026-12-18
+  # from 00:30 UTC). Six hours past the delay takes a cap below about a third
+  # of the rate for the first, and below half of it for the second, or a cap
+  # that cannot drain between bursts. Either way aggregation and proving fall
+  # hours behind uploads: a warning. `for` is 30m so the peak of one heavy
+  # burst does not fire on its own.
+  #
+  # Grouped by instance as well as node: max_tasks and the queue are per
+  # Piri, like the claims rule above.
+  #
+  # no_data_state is OK: Piris from before the cap do not export the metric,
+  # and "Appliance has stopped reporting" covers a silent node.
+  rule {
+    name           = "Piri CommP is not keeping up"
+    condition      = "B"
+    for            = "30m"
+    no_data_state  = "OK"
+    exec_err_state = "Error"
+
+    annotations = {
+      summary          = "Piri {{ $labels.instance }} has had a CommP task waiting over 6 hours past the CommP delay"
+      description      = "The oldest blob whose CommP task is running or waiting for a slot has been past pdp.aggregation.commp.delay for over 6 hours, so aggregation and proving are that far behind uploads. A normal upload burst drains in less. Compare piri_pdp_commp_claimed_blobs with piri_pdp_commp_max_tasks on the CommP tasks panel. At the cap, with the age still growing after the burst, the cap is below the node's ingest rate: raise pdp.aggregation.commp.max_tasks or the container's CPU limit in infra-nodes. Below the cap, CommP tasks are failing or stuck: check the PDPCommP task's logs and `piri status` in the Piri container."
+      runbook_url      = local.appliance_runbook
+      dashboard_url    = "${local.regions_dashboard}&viewPanel=51"
+      __dashboardUid__ = "forge-regions"
+      __panelId__      = "51"
+    }
+
+    labels = {
+      team_name = "forge"
+      component = "appliance"
+      stage     = local.appliance_stage_label
+      severity  = "warning"
+    }
+
+    notification_settings {
+      policy = local.forge_policy
+    }
+
+    data {
+      ref_id         = "A"
+      datasource_uid = var.prometheus_datasource_uid
+
+      relative_time_range {
+        from = 600
+        to   = 0
+      }
+
+      model = jsonencode(merge(local.query_defaults, {
+        refId      = "A"
+        instant    = true
+        range      = false
+        intervalMs = 1000
+        expr       = <<-PROMQL
+          max by (appliance, region, node, instance) (
+            piri_pdp_commp_claimed_blobs_oldest_seconds{${local.piri_metric_matcher}}
+          )
+        PROMQL
+      }))
+    }
+
+    data {
+      ref_id         = "B"
+      query_type     = "expression"
+      datasource_uid = "__expr__"
+
+      relative_time_range {
+        from = 0
+        to   = 0
+      }
+
+      model = jsonencode({
+        refId         = "B"
+        type          = "threshold"
+        expression    = "A"
+        datasource    = { type = "__expr__", uid = "__expr__" }
+        intervalMs    = 1000
+        maxDataPoints = 43200
+        conditions = [{
+          type      = "query"
+          operator  = { type = "and" }
+          query     = { params = ["B"] }
+          reducer   = { type = "last", params = [] }
+          evaluator = { type = "gt", params = [21600] }
         }]
       })
     }

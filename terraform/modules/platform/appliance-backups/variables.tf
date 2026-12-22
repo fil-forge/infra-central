@@ -3,7 +3,7 @@ variable "stage" {
 }
 
 variable "account_id" {
-  description = "Makes the bucket name globally unique."
+  description = "The account holding the bucket."
   type        = string
 }
 
