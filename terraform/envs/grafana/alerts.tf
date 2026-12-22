@@ -5193,6 +5193,91 @@ resource "grafana_rule_group" "appliance" {
       })
     }
   }
+
+  # Piri pays for every PDP transaction from its owner wallet. On 2026-12-21
+  # prod's ran out: AddRoots stopped for 25 hours and a proof was missed.
+  #
+  # Prod spent 0.27 to 0.49 FIL an hour on 2026-12-22, so 20 FIL is about two
+  # to three days' notice: a warning. A fixed balance rather than a forecast,
+  # because an empty wallet's balance is flat and a forecast of it never
+  # reaches zero. Raise the threshold if the spend grows.
+  #
+  # no_data_state is OK: Piri leaves the metric out when it cannot read the
+  # balance, which the chain RPC rules cover, and "Appliance has stopped
+  # reporting" covers a silent node.
+  rule {
+    name           = "Piri's owner wallet is low on FIL"
+    condition      = "B"
+    for            = "15m"
+    no_data_state  = "OK"
+    exec_err_state = "Error"
+
+    annotations = {
+      summary     = "The owner wallet of Piri {{ $labels.instance }} holds under 20 FIL"
+      description = "This wallet pays for every PDP transaction Piri sends. When it runs out, Piri stops adding pieces on chain and stops proving. Send FIL to {{ $labels.address }}, after checking it against the owner wallet address in the node's OpenBao as the runbook describes. Act the same or the next working day, sooner if the balance is close to zero."
+      runbook_url = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#piris-owner-wallet-is-low-on-fil"
+    }
+
+    labels = {
+      team_name = "forge"
+      component = "appliance"
+      stage     = local.appliance_stage_label
+      severity  = "warning"
+    }
+
+    notification_settings {
+      policy = local.forge_policy
+    }
+
+    data {
+      ref_id         = "A"
+      datasource_uid = var.prometheus_datasource_uid
+
+      relative_time_range {
+        from = 600
+        to   = 0
+      }
+
+      model = jsonencode(merge(local.query_defaults, {
+        refId      = "A"
+        instant    = true
+        range      = false
+        intervalMs = 1000
+        expr       = <<-PROMQL
+          min by (appliance, region, node, instance, address) (
+            piri_pdp_worker_balance_fil_FIL{${local.piri_metric_matcher}}
+          )
+        PROMQL
+      }))
+    }
+
+    data {
+      ref_id         = "B"
+      query_type     = "expression"
+      datasource_uid = "__expr__"
+
+      relative_time_range {
+        from = 0
+        to   = 0
+      }
+
+      model = jsonencode({
+        refId         = "B"
+        type          = "threshold"
+        expression    = "A"
+        datasource    = { type = "__expr__", uid = "__expr__" }
+        intervalMs    = 1000
+        maxDataPoints = 43200
+        conditions = [{
+          type      = "query"
+          operator  = { type = "and" }
+          query     = { params = ["B"] }
+          reducer   = { type = "last", params = [] }
+          evaluator = { type = "lt", params = [20] }
+        }]
+      })
+    }
+  }
 }
 
 # The Postgres WAL archive, on the appliances in
