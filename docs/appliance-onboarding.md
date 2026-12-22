@@ -58,11 +58,13 @@ exist in AWS, such as staging's `eu-central-3`. A production appliance carries a
 AWS region name, as `prod/us-east-2` does. In every stage it has to match the node's Ingot `region:`
 config and what clients sign with, or requests fail without naming the cause.
 
-Add `<stage>-<region>` to `live_appliances` in
+Add `<stage>-<region>` to `live_appliances`, and `<stage>-<region>/a` to `live_machines`, in
 `terraform/envs/grafana/terraform.tfvars` in the same commit; `make check` fails until you do.
-"Appliance has stopped reporting" reads that list and pages for the new region from about 25
-minutes after the grafana apply until its node first reports, so bring the node up promptly or
-silence the rule for that appliance.
+"Appliance has stopped reporting" reads `live_machines` and pages for the new machine from about
+25 minutes after the grafana apply until it first reports, so bring the node up promptly or
+silence the rule for that appliance. A later machine of the region, such as a standby `b`, goes on
+`live_machines` in the commit that adds it to `appliances`, and pages the same way until it first
+reports.
 
 The apply creates the transit key `appliance-unseal-eu-central-3` and a policy of the same name
 granting `update` on exactly that key's encrypt and decrypt paths. It also creates the IAM user
@@ -195,7 +197,9 @@ has. Any live unseal token for the region unseals any of the region's snapshots,
 snapshot's root key is wrapped by `appliance-unseal-<region>`, the transit key all of the region's
 machines share. Never raise that key's
 `min_decryption_version` while the backup bucket still holds a snapshot wrapped by an older
-version, which is 35 days on staging, or those snapshots stop restoring. The first, read-only round
+version, which it does until a day after the snapshot's retention ends (7 days on staging, 35 on
+prod; a staging snapshot written before staging moved from 35 days to 7 keeps 35), or those
+snapshots stop restoring. The first, read-only round
 of `make mint-appliance-credentials` prints the key's latest version and the oldest version it still
 decrypts, and warns when that is above 1. Run it and answer anything but `mint` at its prompt to
 check the key without minting anything. The node side is in infra-nodes'
@@ -307,9 +311,10 @@ following:
   a key that cannot write fails during provisioning. The bucket's lifecycle removes that object
   with the backups.
 - WAL-G writes under `WALG_S3_PREFIX=s3://<bucket>/<region>/postgres`. Leave `S3_RETENTION_PERIOD`
-  unset, so the bucket's 35-day compliance lock applies. The key can read back only the timeline
-  history files under that prefix, which WAL-G checks before overwriting one, and can delete
-  nothing.
+  unset, so the bucket's compliance lock applies for the stage's `retention_days`. The key can read
+  back only two kinds of file under that prefix: the timeline history files WAL-G checks before
+  overwriting one, and the base backup stop sentinels it checks for before a base backup. It can
+  delete nothing.
 - Set `S3_ENABLE_VERSIONING=disabled` for WAL-G. Left unset, WAL-G asks S3 whether the bucket is
   versioned, and the key is not allowed to ask. A versioned bucket would switch WAL-G to listing
   object versions, which the key cannot do either. The bucket's lock and lifecycle rules still apply.
@@ -330,8 +335,10 @@ scripts/check-appliance-backup-access.sh staging eu-central-3
 ```
 
 It creates a temporary second key on the region's user, tries every allowed and every refused call,
-reads back the lock and lifecycle configuration, and deletes the key. Each run leaves a few small
-locked objects under `<region>/check/` that expire after 36 days.
+reads back the lock and lifecycle configuration, and deletes the key. It expects the lock and the
+expiry to be the stage's `retention_days`, read from its platform root, unless `--retention-days`
+names another. Each run leaves a few small locked objects under `<region>/check/` that are gone a
+day after that retention ends.
 
 ## Admitting the node to the signing service
 
@@ -416,9 +423,46 @@ the node reissued reaches sprue: when infra-nodes adds a command to it, run `key
 `onboarding-request.sh` on the node, and onboard again with the new proof. A rerun without
 `PIRI_PROOF` leaves sprue's copy alone.
 
+### Failure domains
+
+A region that stores erasure-coded stripes needs hilt to know where each Piri sits and which level
+of that placement its stripes are spread across. Two optional variables carry them:
+
+```bash
+make onboard-appliance STAGE=staging REGION=eu-central-3 \
+  PIRI_DID=did:web:piri-3.eu-central-3.staging.fil-forge.com \
+  PIRI_URL=https://piri-3.eu-central-3.staging.fil-forge.com \
+  PIRI_PATH=eu-central-3,<site>,piri-3,pool-0 LEVEL=2
+```
+
+- `PIRI_PATH` is the Piri's failure domain path, comma-separated and widest first: region, site,
+  enclosure, disk.
+- `LEVEL` is the index into each path that stripes are spread across: `2` is the enclosure. A region
+  without a level stores no stripes, and hilt is sent no paths and no level, as before.
+
+hilt stores neither and its provider list returns neither, and every node write replaces the whole
+set, so central records both in SSM beside the Piri DIDs: each path under
+`appliance/<region>/failure-domain/<piri host>`, and the level under `appliance/<region>/spread-level`.
+Once a region has a level, every later write to hilt carries it and every recorded path, so an
+onboard that leaves `LEVEL` out keeps the level rather than dropping it.
+
+Each is written once, before the write to hilt, so a run that fails at hilt cannot leave hilt with a
+level central has no record of. Running again with the same value records nothing new but sends
+the node set, every path and the level to hilt again, which is how such a run is repaired. A
+different value for a recorded Piri or region stops the run, and changing one means deleting its parameter deliberately
+first. `make reset-apps` leaves both alone, because they describe where the hardware sits.
+
+Before it writes to hilt, the run checks that every Piri recorded for a region with a level has a
+path with an entry at that index, and names the ones that do not. To give an onboarded region a
+level, onboard each of its Piri again with its `PIRI_PATH` and no `LEVEL`, which only records the
+path, then once more with `LEVEL`. The plan lists the recorded paths and level, and every write
+to hilt names the paths and level it sends.
+
 ### When it refuses
 
-Two conditions stop the run, and both need a decision rather than a retry.
+Two conditions stop the run, and both need a decision rather than a retry. A recorded path or
+level that differs from the request, or a level some Piri's path does not reach, also stops it; see
+[Failure domains](#failure-domains).
 
 **hilt has the Ingot registered for a different region.** hilt raises the same "already registered"
 error whether the DID is held for this region or another one, and it ships no command to move a
@@ -511,7 +555,7 @@ retired_appliance_regions = ["pilot-mad", "eu-central-3"]
 
 The plan refuses a label that is in both.
 
-Remove `<stage>-<region>` from `live_appliances` in
+Remove `<stage>-<region>` from `live_appliances`, and its machines from `live_machines`, in
 `terraform/envs/grafana/terraform.tfvars` in the same commit; `make check` fails until you do.
 Metrics cannot tell a retired appliance from a dead one, since both stop reporting, so that list is
 what keeps "Appliance has stopped reporting" from paging when the retired node goes dark.
@@ -523,8 +567,8 @@ again, and everything on its disks stays encrypted with a key that no longer exi
 
 The same apply deletes the region's backup writer user and its access key, so
 the node stops writing backups within seconds, even while it keeps running. The backups it already
-wrote stay locked and expire on schedule, 36 days after each was written; nothing can remove them
-sooner.
+wrote stay locked and expire on schedule, a day after their retention ends (8 days after each was
+written on staging, 36 on prod); nothing can remove them sooner.
 
 An apply that fails partway has revoked the tokens and left the key standing, which is what brings
 the region back to the next apply to finish the rest. Read what the phase reported rather than

@@ -1,5 +1,12 @@
 # FWSS operations run from an upstream release, and the fork takes only the localdev image's release merges
 
+> **Update 2026-12-10:** [2026-12-fwss-forge-builds.md](2026-12-fwss-forge-builds.md) lets Forge run
+> a Forge build of an upstream release for a limited time, recorded in `fwss/forge-builds.json`. Its
+> first use sets the add-pieces and piece-removal fees to zero on v1.7.0. Passages below that say
+> Forge carries no contract changes, or that every module comes from an upstream tag, describe the
+> rule before that record. The fork holds those builds on branches of their own; its `main` still
+> takes only release merges.
+
 Forge's FilecoinWarmStorageService (FWSS) proxies are deployed, upgraded and configured from this
 repository, using FilOzone/filecoin-services checked out at the release tag `fwss/upstream.env`
 pins. [fil-forge/filecoin-services](https://github.com/fil-forge/filecoin-services), the fork Forge

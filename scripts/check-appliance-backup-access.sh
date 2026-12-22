@@ -10,25 +10,33 @@
 #
 # Every run leaves a few small objects under <region>/check/ and
 # <region>/postgres/check/. They are locked in compliance mode like any backup,
-# so nothing can delete them early; they expire 36 days after the run.
+# so nothing can delete them early; they are gone a day after the stage's
+# retention ends.
 #
 # Usage:
 #   scripts/check-appliance-backup-access.sh staging eu-central-3
 #
 # Options:
-#   --retention-days  the lock the bucket should apply  (default: 35)
+#   --retention-days  the lock the bucket should apply  (default: the stage's
+#                     appliance_backups retention_days, read from its platform
+#                     root)
 #
 # Prerequisites:
 #   - administrator credentials for the account holding the stage
+#   - an AWS CLI v2 recent enough to send put-object --if-none-match
 #   - the region's writer user, created by the apply from appliances
 set -euo pipefail
 
-RETENTION_DAYS=35
+RETENTION_DAYS=""
 positional=()
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --retention-days) RETENTION_DAYS="$2"; shift 2 ;;
+    --retention-days)
+      if [ $# -lt 2 ] || [ -z "$2" ]; then
+        echo "--retention-days needs a number of days" >&2; exit 2
+      fi
+      RETENTION_DAYS="$2"; shift 2 ;;
     -h|--help)
       awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"
       exit 0 ;;
@@ -40,6 +48,23 @@ done
 [ "${#positional[@]}" -eq 2 ] || { echo "usage: $0 <stage> <region>" >&2; exit 2; }
 STAGE="${positional[0]}"
 REGION="${positional[1]}"
+
+# The stage's platform root sets the retention on one line, as
+# `appliance_backups = { retention_days = N }`, and the lock and lifecycle rules
+# follow it, so that is the default to expect.
+if [ -z "$RETENTION_DAYS" ]; then
+  root="$(dirname "$0")/../terraform/envs/${STAGE}/platform"
+  RETENTION_DAYS="$(sed -nE 's/^[[:space:]]*appliance_backups[[:space:]]*=[[:space:]]*\{[[:space:]]*retention_days[[:space:]]*=[[:space:]]*([0-9]+)[[:space:]]*\}.*/\1/p' \
+    "$root"/*.tf 2>/dev/null | head -n 1 || true)"
+  if [ -z "$RETENTION_DAYS" ]; then
+    echo "could not read appliance_backups retention_days from $root; pass --retention-days" >&2
+    exit 2
+  fi
+fi
+if ! [[ "$RETENTION_DAYS" =~ ^[1-9][0-9]*$ ]]; then
+  echo "--retention-days must be a whole number of days, at least 1: $RETENTION_DAYS" >&2
+  exit 2
+fi
 
 command -v aws >/dev/null || { echo "ERROR: aws CLI not found in PATH" >&2; exit 1; }
 command -v jq  >/dev/null || { echo "ERROR: jq not found in PATH" >&2; exit 1; }
@@ -70,8 +95,9 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
 
 echo "=== Check the ${REGION} backup writer on ${STAGE} ==="
-echo "  Bucket:  $BUCKET"
-echo "  Writer:  $WRITER"
+echo "  Bucket:     $BUCKET"
+echo "  Writer:     $WRITER"
+echo "  Retention:  $RETENTION_DAYS days"
 echo
 
 # --- 1. A temporary key for the writer --------------------------------------
@@ -135,11 +161,30 @@ printf 'backup check %s\n' "$STAMP" >"$WORK/body"
 # for that reason instead of the one under test.
 put() {
   as_writer s3api put-object --bucket "$BUCKET" --key "$1" --body "$WORK/body" \
-    --checksum-algorithm CRC32 --output json
+    --checksum-algorithm CRC32 --output json "${@:2}"
+}
+
+# expect_not_found <key> <why> — a get of a key that does not exist answers 404.
+# S3 answers 404 only to a caller holding ListBucket and 403 otherwise, and WAL-G
+# treats a 403 as fatal, so this checks that the prefix-conditioned ListBucket
+# is enough. <why> says what would fail on a 403.
+expect_not_found() {
+  local name="get missing $1 returns 404" out
+  if out="$(as_writer s3api get-object --bucket "$BUCKET" --key "$1" "$WORK/missing" 2>&1)"; then
+    fail "$name" "the object exists"
+  elif grep -q 'NoSuchKey' <<<"$out"; then
+    pass "$name"
+  elif grep -q 'AccessDenied' <<<"$out"; then
+    fail "$name" "got 403, so $2; if the get above passed, the s3:prefix condition on ListBucket does not cover this read"
+  else
+    fail "$name" "$(head -1 <<<"$out")"
+  fi
 }
 
 object="$REGION/check/$STAMP"
 history="$REGION/postgres/check/$STAMP.history"
+reservation="$REGION/postgres/check/backup_reservations/basebackups_005/$STAMP.json"
+sentinel="$REGION/postgres/check/basebackups_005/base_${STAMP}_backup_stop_sentinel.json"
 
 # --- 2. What the writer must be able to do ----------------------------------
 
@@ -168,18 +213,25 @@ expect_ok "put $history" put "$history"
 expect_ok "get $history" as_writer s3api get-object --bucket "$BUCKET" --key "$history" "$WORK/history"
 
 # WAL-G reads a history file before uploading one, and treats 404 as "not there
-# yet". Without ListBucket S3 answers 403 instead, which WAL-G treats as fatal,
-# so this is the check that the prefix-conditioned ListBucket is enough.
-missing="$REGION/postgres/check/missing.history"
-if out="$(as_writer s3api get-object --bucket "$BUCKET" --key "$missing" "$WORK/missing" 2>&1)"; then
-  fail "get missing $missing returns 404" "the object exists"
-elif grep -q 'NoSuchKey' <<<"$out"; then
-  pass "get missing $missing returns 404"
-elif grep -q 'AccessDenied' <<<"$out"; then
-  fail "get missing $missing returns 404" "got 403, so WAL-G would fail on its first history upload; the s3:prefix condition on ListBucket does not cover this read"
+# yet".
+expect_not_found "$REGION/postgres/check/missing.history" \
+  "WAL-G would fail on its first history upload"
+
+# Before a base backup, WAL-G reserves the backup's name with a put that only
+# succeeds where nothing is stored yet, and then checks whether the backup's
+# stop sentinel exists.
+expect_ok "put $reservation if absent" put "$reservation" --if-none-match '*'
+if out="$(put "$reservation" --if-none-match '*' 2>&1)"; then
+  fail "put $reservation if absent, again, is refused" "succeeded, so WAL-G could reuse a backup name"
+elif grep -q 'PreconditionFailed' <<<"$out"; then
+  pass "put $reservation if absent, again, is refused"
 else
-  fail "get missing $missing returns 404" "$(head -1 <<<"$out")"
+  fail "put $reservation if absent, again, is refused" "$(head -1 <<<"$out")"
 fi
+expect_ok "put $sentinel" put "$sentinel"
+expect_ok "get $sentinel" as_writer s3api get-object --bucket "$BUCKET" --key "$sentinel" "$WORK/sentinel"
+expect_not_found "$REGION/postgres/check/basebackups_005/base_missing_backup_stop_sentinel.json" \
+  "every base backup would fail"
 
 expect_ok "list $REGION/" as_writer s3api list-objects-v2 --bucket "$BUCKET" --prefix "$REGION/" --max-items 1
 echo
@@ -252,5 +304,5 @@ unset WRITER_SECRET
 
 echo "$passed passed, $failed failed."
 echo "This run left small locked objects under $REGION/check/ and $REGION/postgres/check/;"
-echo "they expire 36 days from now and cannot be deleted before."
+echo "they expire $((RETENTION_DAYS + 1)) days from now and cannot be deleted before."
 [ "$failed" -eq 0 ]

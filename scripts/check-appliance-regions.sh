@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Fail if live_appliances in the grafana root disagrees with the
-# appliances of the alert stages' platform roots.
+# Fail if live_appliances or live_machines in the grafana root disagrees
+# with the appliances of the alert stages' platform roots.
 #
 # The rules that read absence need to know which appliances should be alive:
 # from metrics alone a retired appliance and a dead one look the same, because
@@ -9,6 +9,11 @@
 # another account. So it keeps its own list of <stage>-<region> labels, and CI
 # compares the two. A live region missing from the list goes unwatched; a
 # retired one left on it pages as a node that stopped reporting.
+#
+# live_machines, the <stage>-<region>/<machine> entries "Appliance has stopped
+# reporting" watches, must name every machine of those maps, for the same
+# reason: a machine left off goes unwatched, and one the map no longer lists
+# pages as dead.
 #
 # Reads files only: no AWS or Grafana credentials, no network.
 set -euo pipefail
@@ -33,8 +38,14 @@ if ! grep -q '^live_appliances *= *\[' "$grafana_tfvars"; then
   exit 1
 fi
 listed="$(read_list live_appliances "$grafana_tfvars" | sort)"
+if ! grep -q '^live_machines *= *\[' "$grafana_tfvars"; then
+  echo "could not read live_machines from $grafana_tfvars" >&2
+  exit 1
+fi
+listed_machines="$(read_list live_machines "$grafana_tfvars" | sort)"
 
 live=""
+machines=""
 for stage in $alert_stages; do
   tfvars="terraform/envs/$stage/platform/terraform.tfvars"
   if [ ! -f "$tfvars" ]; then
@@ -46,8 +57,20 @@ for stage in $alert_stages; do
   for region in $regions; do
     live+="$stage-$region"$'\n'
   done
+  stage_machines="$(read_appliances "$tfvars")"
+  while read -r region machine _; do
+    [ -n "$region" ] && machines+="$stage-$region/$machine"$'\n'
+  done <<<"$stage_machines"
 done
 live="$(printf '%s' "$live" | sed '/^$/d' | sort)"
+machines="$(printf '%s' "$machines" | sed '/^$/d' | sort)"
+
+if [ "$listed_machines" != "$machines" ]; then
+  printf 'live_machines in %s: %s\n' "$grafana_tfvars" "$(paste -sd' ' - <<<"$listed_machines")" >&2
+  printf 'machines of the alert stages: %s\n' "$(paste -sd' ' - <<<"$machines")" >&2
+  printf '\nEdit live_machines to match.\n' >&2
+  exit 1
+fi
 
 if [ "$listed" != "$live" ]; then
   printf 'live_appliances in %s: %s\n' "$grafana_tfvars" "$(paste -sd' ' - <<<"$listed")" >&2

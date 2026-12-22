@@ -3,8 +3,8 @@
 # The provider allowlists the Elastic IP below. Operators SSH to the jump host
 # directly, from any address, as the user jump, with a key listed in
 # ssh_public_keys. sshd lets those keys do one thing: open a TCP connection to
-# an address in destination_cidrs. There is no shell over SSH; SSM Session
-# Manager stays as the way in for repairs.
+# an address in destination_cidrs, on a port in destination_ports. There is no
+# shell over SSH; SSM Session Manager stays as the way in for repairs.
 #
 # Applied by hand from a laptop, like the bootstrap roots. No workflow plans or
 # applies it. See docs/jump-host.md for applying it and for the SSH config.
@@ -62,10 +62,15 @@ variable "destination_cidrs" {
   }
 }
 
-variable "destination_port" {
-  description = "Port the appliances' SSH daemons listen on."
-  type        = number
-  default     = 22
+variable "destination_ports" {
+  description = "Ports the appliances' SSH daemons listen on. The jump host may connect to every port listed here on every address in destination_cidrs."
+  type        = list(number)
+  default     = [22]
+
+  validation {
+    condition     = length(var.destination_ports) > 0 && alltrue([for p in var.destination_ports : p == floor(p) && p >= 1 && p <= 65535])
+    error_message = "List at least one port, each a whole number from 1 to 65535."
+  }
 }
 
 variable "ssh_ingress_cidrs" {
@@ -145,12 +150,15 @@ resource "aws_security_group" "this" {
     }
   }
 
-  egress {
-    description = "SSH to the appliances"
-    from_port   = var.destination_port
-    to_port     = var.destination_port
-    protocol    = "tcp"
-    cidr_blocks = var.destination_cidrs
+  dynamic "egress" {
+    for_each = toset(var.destination_ports)
+    content {
+      description = "SSH to the appliances"
+      from_port   = egress.value
+      to_port     = egress.value
+      protocol    = "tcp"
+      cidr_blocks = var.destination_cidrs
+    }
   }
 
   # The SSM agent's endpoints and the Amazon Linux package repositories are
@@ -233,7 +241,7 @@ locals {
   # PermitOpen names exact host:port pairs. The client asks for the
   # appliance's HostName as written in its SSH config, so that has to be the
   # address itself, not a DNS name.
-  permit_open = [for c in var.destination_cidrs : "${trimsuffix(c, "/32")}:${var.destination_port}"]
+  permit_open = [for pair in setproduct(var.destination_cidrs, var.destination_ports) : "${trimsuffix(pair[0], "/32")}:${pair[1]}"]
 
   # sshd keeps the first value it reads for a keyword, and the stock
   # sshd_config includes sshd_config.d/*.conf before its own settings, so this

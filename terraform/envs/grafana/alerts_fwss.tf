@@ -6,8 +6,8 @@
 # Each stage's fc-<stage>-fwss-watch function reads the proxy in its chain block
 # every five minutes and logs one "fwss proxy state" line, which reaches Loki
 # under the function's log group with the stage in the environment label
-# (modules/platform/provision/fwss_watch.tf). Staging and prod run calibration's
-# proxy today, so both stages alert on the same change.
+# (modules/platform/provision/fwss_watch.tf). Staging runs a calibration proxy
+# and prod a mainnet one, so a change alerts on one stage.
 #
 # Every rule is a warning. A migration can run one epoch after it is announced,
 # so a page would rarely arrive in time to stop it, and the remedy is the owner

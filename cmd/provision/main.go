@@ -127,9 +127,15 @@ type Request struct {
 	// Weights default to smelt's 100/100.
 	Weight            int `json:"weight,omitempty"`
 	ReplicationWeight int `json:"replication_weight,omitempty"`
+	// PiriPath is the Piri's failure domain path, widest first: region, site,
+	// enclosure, disk. Recorded once per Piri.
+	PiriPath []string `json:"piri_path,omitempty"`
+	// Level is the index into each path that the region's stripes are spread
+	// across. Recorded once per region; omitted, the recorded one holds.
+	Level *uint64 `json:"level,omitempty"`
 
 	// --- fund, appliance-token, appliance-backup-key, appliance-root-store,
-	// onboard, retire and reset-apps phases ---
+	// onboard, retire, reset-apps, mint-next and promote-next phases ---
 
 	// Confirm must be true before a phase signs or mints anything. Without it
 	// the phase reports its plan and stops, so no invocation moves money or
@@ -248,6 +254,11 @@ type Response struct {
 	// carry only database names and a count of secrets.
 	ResetAppsPlan   *ResetAppsPlan   `json:"reset_apps_plan,omitempty"`
 	ResetAppsResult *ResetAppsResult `json:"reset_apps_result,omitempty"`
+
+	// NextKeysPlan and NextKeysResult belong to the mint-next and
+	// promote-next phases, and carry only names and addresses.
+	NextKeysPlan   *NextKeys `json:"next_keys_plan,omitempty"`
+	NextKeysResult *NextKeys `json:"next_keys_result,omitempty"`
 }
 
 // baseLogger is the logger every invocation's default logger derives from.
@@ -314,9 +325,13 @@ func handle(ctx context.Context, req Request) (*Response, error) {
 		return deps.retirePhase(ctx, req)
 	case "reset-apps":
 		return deps.resetAppsPhase(ctx, req)
+	case "mint-next":
+		return deps.mintNextPhase(ctx, req)
+	case "promote-next":
+		return deps.promoteNextPhase(ctx, req)
 	default:
 		return nil, fmt.Errorf(
-			"unknown phase %q; want \"seed\", \"vault\", \"analyze\", \"fund\", \"appliance-token\", \"appliance-backup-key\", \"appliance-root-store\", \"onboard\", \"retire\" or \"reset-apps\"", req.Phase)
+			"unknown phase %q; want \"seed\", \"vault\", \"analyze\", \"fund\", \"appliance-token\", \"appliance-backup-key\", \"appliance-root-store\", \"onboard\", \"retire\", \"reset-apps\", \"mint-next\" or \"promote-next\"", req.Phase)
 	}
 }
 

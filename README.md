@@ -144,16 +144,19 @@ internal/fund/                the three FilecoinPay transactions
 internal/onboard/             the appliance registration writes and their verification
 internal/fwsswatch/           the FWSS proxy reads the watch logs for Grafana
 build/                        Lambda container image
-fwss/                         FWSS deployment ledger, the upstream release it pins, josuke's ledger schema,
-                              the storage terms registered on each proxy
+fwss/                         FWSS deployment ledger, the upstream release it pins, the Forge builds of a
+                              release it may run, josuke's ledger schema, the storage terms on each proxy
 scripts/compose-bump-title.sh  titles an image bump pull request after its service commit
+scripts/describe-ci-run.sh    names the workflow, branch and first-run flag of a CI run for telemetry.yml
 scripts/fund-payer.sh         invokes the fund phase, with a confirmation prompt
-scripts/fwss-checkout.sh      checks out the pinned FWSS release for josuke and the deploy scripts
+scripts/fwss-checkout.sh      checks out the FWSS build the pin selects for josuke and the deploy scripts
 scripts/fwss-deploy-env.sh    reads a new FWSS proxy's deploy inputs from upstream's proxy on the chain
 scripts/fwss-record-deploy.sh  adds a freshly deployed FWSS proxy to the ledger
 scripts/fwss-verify.sh        runs josuke verify and check on the FWSS ledger against a stage's chain
 scripts/mint-appliance-credentials.sh  issues an appliance's unseal token and backup key, wrapped
 scripts/onboard-appliance.sh  registers an appliance and returns its S3 proof
+scripts/next-keys.sh          mints the wallets' replacements and swaps them in, with a confirmation prompt
+scripts/payer-safe-batch.sh   writes the Safe batch that sets up or tops up prod's mainnet payer
 scripts/promote.sh            opens or refreshes the pull request promoting staging into prod
 scripts/retire-region.sh      removes a region's Ingot identity from hilt and SSM
 scripts/store-appliance-root-credentials.sh  keeps a second copy of an appliance's root token and recovery key
@@ -168,6 +171,8 @@ scripts/wait-services-stable.sh  waits for a cluster's ECS services to reach ste
 docs/appliance-onboarding.md  the runbook for admitting a regional appliance
 docs/fwss-upgrade.md          deploying and upgrading Forge's FWSS proxies, and registering storage terms
 docs/jump-host.md             the static-IP SSH jump host, and how to connect through it
+docs/mainnet-payer.md         the runbook for prod's mainnet payer Safe: setup and top-up batches, costs, checks
+docs/next-keys.md             replacing both wallets with keys minted ahead of a chain move
 docs/observability.md         what a stage ships to Grafana and the queries that find it
 docs/reset-apps.md            the runbook for wiping staging's app state
 docs/region-loss.md           restoring prod in the DR region: KMS replicas, SSM, appliances, key admin role
@@ -185,6 +190,7 @@ terraform/
 
 # Deployment
 .github/workflows/check-and-deploy.yml    check, then plan on a PR or apply and smoke-test on main
+.github/workflows/telemetry.yml           sends each Check and deploy run's timing to Grafana
 ```
 
 ## Stages
@@ -417,7 +423,8 @@ aws secretsmanager list-secrets --filters Key=name,Values=forge-central/staging/
 Appliance backups survive a destroy too. Each region's backups go to
 `forge-nodes-backups-<stage>-<account id>`, which is locked in
 compliance mode: S3 refuses to delete a backup, or the bucket holding it, until
-35 days after it was written, whoever asks. The bucket carries `prevent_destroy`,
+the stage's retention has passed since it was written, 35 days on prod and 7 on
+staging, whoever asks. The bucket carries `prevent_destroy`,
 so a plan that would destroy it fails first. The writer users go with the stage,
 and with them every appliance's ability to add a backup.
 
@@ -440,7 +447,7 @@ from both buckets, since `force_destroy` is off.
 - **Docker with buildx**, for `make publish`.
 - **Go and make**, for `make check` and `make test`.
 - **[ShellCheck](https://www.shellcheck.net)**, for the shell half of `make
-check`. CI pins 0.11.0, so that build is the one that decides a merge; an
+check`. CI pins 0.12.0, so that build is the one that decides a merge; an
   older local one can pass a script CI rejects.
 - **[Foundry](https://getfoundry.sh)'s `cast`**, only to read chain balances by
   hand. Nothing in the deploy path needs it.
@@ -1151,6 +1158,9 @@ delegation would no longer verify against a key that does not exist.
 Where a hardware wallet is the payer and `signing-service/signing-key` holds only
 a session key, rotating that key also needs the payer's grant moved to the new
 key: see [docs/signing-key-rotation.md](docs/signing-key-rotation.md).
+
+Replacing both wallets ahead of a move to another chain, with keys minted
+before the cutover, is in [docs/next-keys.md](docs/next-keys.md).
 
 #### Why proofs are not rewritten every apply
 

@@ -43,6 +43,11 @@
 #   --stage             stage to register with                    (default: staging)
 #   --weight            sprue scheduling weight                   (default: 100)
 #   --replication-weight  sprue replication weight                (default: 100)
+#   --piri-path         the Piri's failure domain path, comma-separated and
+#                       widest first: region,site,enclosure,disk. Recorded once
+#   --level             the path index the region's stripes are spread across
+#                       (2 = enclosure). Recorded once; omitted, the recorded
+#                       one holds, and a region without one stores no stripes
 #   --yes               skip the interactive prompt
 #
 # Prerequisites:
@@ -58,6 +63,8 @@ PROOF_FILE=""
 PROOF_OUT=""
 WEIGHT=""
 REPLICATION_WEIGHT=""
+PIRI_PATH=""
+LEVEL=""
 ASSUME_YES=false
 
 while [ $# -gt 0 ]; do
@@ -70,8 +77,10 @@ while [ $# -gt 0 ]; do
     --stage)              STAGE="$2"; shift 2 ;;
     --weight)             WEIGHT="$2"; shift 2 ;;
     --replication-weight) REPLICATION_WEIGHT="$2"; shift 2 ;;
+    --piri-path)          PIRI_PATH="$2"; shift 2 ;;
+    --level)              LEVEL="$2"; shift 2 ;;
     --yes|-y)             ASSUME_YES=true; shift ;;
-    -h|--help)            sed -n '2,47p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help)            sed -n '2,55p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *)                    echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -115,11 +124,15 @@ invoke() {
     --arg proof "$PIRI_PROOF_B64" \
     --arg weight "$WEIGHT" \
     --arg replication "$REPLICATION_WEIGHT" \
+    --arg path "$PIRI_PATH" \
+    --arg level "$LEVEL" \
     '{phase:"onboard", confirm:$confirm, region:$region, piri_did:$piri,
       piri_url:$url}
      + (if $proof       == "" then {} else {piri_proof_b64:$proof} end)
      + (if $weight      == "" then {} else {weight:($weight|tonumber)} end)
-     + (if $replication == "" then {} else {replication_weight:($replication|tonumber)} end)')"
+     + (if $replication == "" then {} else {replication_weight:($replication|tonumber)} end)
+     + (if $path        == "" then {} else {piri_path:($path|split(","))} end)
+     + (if $level       == "" then {} else {level:($level|tonumber)} end)')"
 
   out="$(mktemp)" || return 1
   trap 'rm -f "$out"' RETURN
@@ -146,6 +159,8 @@ invoke() {
 echo "=== Onboard the ${REGION} appliance with ${STAGE} ==="
 echo "  Lambda: $FUNCTION"
 echo "  Piri:   $PIRI_DID at $PIRI_URL"
+[ -z "$PIRI_PATH" ] || echo "  Path:   $PIRI_PATH"
+[ -z "$LEVEL" ]     || echo "  Level:  $LEVEL"
 echo
 
 echo "Reading sprue, hilt and the delegator (nothing is written yet)…"
@@ -163,6 +178,8 @@ jq -r '
   "  hilt region:           \(if $p.hilt_region == "" then "absent" else $p.hilt_region end)",
   "  hilt routing policy:   \(if $p.hilt_policy == "" then "none" else $p.hilt_policy end)",
   "  recorded Piri DIDs:    \(if ($p.recorded_piris | length) == 0 then "none" else ($p.recorded_piris | join(", ")) end)",
+  "  recorded paths:        \(if ($p.recorded_paths // {} | length) == 0 then "none" else ($p.recorded_paths | to_entries | map("\(.key) at \(.value | join(","))") | join("; ")) end)",
+  "  recorded level:        \($p.recorded_level // "none")",
   "",
   (if (($p.blockers // []) | length) > 0 then
      empty

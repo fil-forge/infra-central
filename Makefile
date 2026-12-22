@@ -126,6 +126,19 @@ DEPOSIT   ?= 3
 fund-payer:
 	AWS_REGION=$(AWS_REGION) scripts/fund-payer.sh --stage $(STAGE) --deposit $(DEPOSIT) $(FUND_ARGS)
 
+# Replace the signing key and the delegator's transactor with keys minted in
+# advance, inside the provision Lambda. mint-next creates the replacements and
+# prints their addresses; promote-next swaps them in and redeploys the services
+# that read them. docs/next-keys.md has the procedure.
+#
+#   make mint-next STAGE=prod
+#   make promote-next STAGE=prod
+.PHONY: mint-next promote-next
+mint-next:
+	AWS_REGION=$(AWS_REGION) scripts/next-keys.sh mint --stage $(STAGE)
+promote-next:
+	AWS_REGION=$(AWS_REGION) scripts/next-keys.sh promote --stage $(STAGE)
+
 # Mint one machine's unseal credential and, in stages that take backups, its
 # region's backup key. Each credential already held is skipped, so re-running
 # is safe. The region's transit key and backup writer must already exist, which
@@ -157,17 +170,25 @@ store-appliance-root-credentials:
 #   make onboard-appliance REGION=eu-central-3 \
 #     PIRI_DID=did:web:piri-0.eu-central-3.staging.fil-forge.com \
 #     PIRI_URL=https://piri-0.eu-central-3.staging.fil-forge.com \
-#     PIRI_PROOF=piri-proof.txt
+#     PIRI_PROOF=piri-proof.txt \
+#     PIRI_PATH=eu-central-3,<site>,piri-3,pool-0 LEVEL=2
+#
+# PIRI_PATH is the Piri's failure domain path, widest first, and LEVEL the path
+# index the region's stripes are spread across. Both are optional and recorded
+# once; docs/appliance-onboarding.md has the rules.
 PIRI_DID      ?=
 PIRI_URL      ?=
 PIRI_PROOF    ?=
+PIRI_PATH     ?=
+LEVEL         ?=
 ONBOARD_ARGS  ?=
 
 .PHONY: onboard-appliance
 onboard-appliance:
 	AWS_REGION=$(AWS_REGION) scripts/onboard-appliance.sh --stage $(STAGE) --region $(REGION) \
 	  --piri-did $(PIRI_DID) --piri-url $(PIRI_URL) \
-	  $(if $(PIRI_PROOF),--piri-proof-file $(PIRI_PROOF),) $(ONBOARD_ARGS)
+	  $(if $(PIRI_PROOF),--piri-proof-file $(PIRI_PROOF),) \
+	  $(if $(PIRI_PATH),--piri-path $(PIRI_PATH),) $(if $(LEVEL),--level $(LEVEL),) $(ONBOARD_ARGS)
 
 # Remove a region's Ingot identity from hilt and SSM, so it can be onboarded
 # again under a different DID. Run it before re-onboarding, or the onboard phase

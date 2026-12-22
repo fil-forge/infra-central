@@ -3,22 +3,26 @@
 # the signing key, which is the payer unless the stage pays from a separate
 # wallet such as a hardware wallet. A separate payer is not checked here.
 #
-# The addresses, the chain endpoint and the contracts come from the stage's
-# platform outputs. The payment token's symbol and decimals come from the token
-# contract: USDFC has 18, axlUSDC has 6.
+# The chain endpoint and the contracts come from the stage's platform outputs.
+# The addresses come from SSM, where the seed phase publishes them and
+# promote-next overwrites them; the platform's wallet_addresses output keeps the
+# old ones after a promotion until the seed phase runs again. The payment
+# token's symbol and decimals come from the token contract: USDFC has 18,
+# axlUSDC has 6.
 #
 # Usage:
 #   scripts/check-prod-wallet-balances.sh [stage]   (default: prod)
 #
 # Prerequisites:
-#   - Foundry's cast, jq, bc and tofu
-#   - AWS credentials that can read the stage's Terraform state, and
+#   - Foundry's cast, jq, bc, tofu and aws
+#   - AWS credentials that can read the stage's Terraform state and its SSM
+#     parameters, and
 #     terraform/envs/<stage>/platform initialised with `tofu init`
 set -euo pipefail
 
 STAGE=${1:-prod}
 
-for tool in cast jq bc tofu; do
+for tool in cast jq bc tofu aws; do
   command -v "$tool" >/dev/null || { echo "$tool is required." >&2; exit 1; }
 done
 
@@ -38,8 +42,19 @@ output() {
 RPC_URL=$(output .platform.value.chain.rpc_url)
 FILECOIN_PAY=$(output .platform.value.chain.contracts.filecoin_pay)
 TOKEN=$(output .platform.value.chain.contracts.usdfc_token)
-SIGNING_KEY=$(output '.wallet_addresses.value["signing-service/signing-key"]')
-DELEGATOR=$(output '.wallet_addresses.value["delegator/transactor-key"]')
+# address <service>/<key> — the address the stage publishes for a wallet.
+# Every stage runs in us-east-2.
+address() {
+  local value
+  value=$(aws ssm get-parameter --region us-east-2 \
+    --name "/forge-central/$STAGE/$1.address" \
+    --query Parameter.Value --output text)
+  [[ "$value" =~ ^0x[0-9a-fA-F]{40}$ ]] || { echo "/forge-central/$STAGE/$1.address holds '$value', not an address." >&2; exit 1; }
+  printf '%s\n' "$value"
+}
+
+SIGNING_KEY=$(address signing-service/signing-key)
+DELEGATOR=$(address delegator/transactor-key)
 
 main() {
   SYMBOL=$(cast call "$TOKEN" 'symbol()(string)' --rpc-url "$RPC_URL" | tr -d '"')

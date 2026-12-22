@@ -44,5 +44,34 @@
                 "block": 4316649
             }
         ]
+    },
+    {
+        "chain": 314,
+        "proxy": "0xE1Ee0a4c050db89882Feabffd421085084BbDe4e",
+        "terms": [
+            {
+                "id": "0x0000000000000000000000000000000000000000000000000000000000000000",
+                "token": "0x80B98d3aa09ffff255c3ba4A241111Ff1262F045",
+                "tokenDecimals": 18,
+                "salt": "0x0000000000000000000000000000000000000000000000000000000000000000",
+                "pricePerTiBPerMonth": "2500000000000000000",
+                "enabled": true,
+                "registeredBy": "initializer",
+                "tx": "0x1a3ffa62cbf63b93ecff7d6aeb2a634b41bc777ba689370be65d555249645590",
+                "block": 6619979
+            },
+            {
+                "id": "0x39ff8622ce536fab3f350aad305483707b714419cf8c312e44addbde8a343e16",
+                "token": "0xEB466342C4d449BC9f53A865D5Cb90586f405215",
+                "tokenDecimals": 6,
+                "salt": "0xa3f700d758af240ebfa3d466fa299db533ee5dd3160b7f05e1457975bd3e7741",
+                "pricePerTiBPerMonth": "4250607",
+                "enabled": true,
+                "registeredBy": "registerStorageTerms",
+                "approvedBy": "0xF1520Cb7b4EF6deD9177cF9Fb4f939a2618F3B11",
+                "tx": "0x6216d699979142a2475e36984f0cefca0162164eab9b7dc1e6c020f6dabff541",
+                "block": 6620319
+            }
+        ]
     }
 ]

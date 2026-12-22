@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/fil-forge/ucantone/did"
@@ -58,6 +59,8 @@ func (d *deps) onboardPhase(ctx context.Context, req Request) (*Response, error)
 		PiriProof:         piriProof,
 		Weight:            intOrDefault(req.Weight, defaultWeight),
 		ReplicationWeight: intOrDefault(req.ReplicationWeight, defaultReplicationWeight),
+		PiriPath:          req.PiriPath,
+		Level:             req.Level,
 	}
 
 	if err := d.requireProvisionedRegion(ctx, req.Region); err != nil {
@@ -171,6 +174,13 @@ func validateOnboardRequest(req Request) error {
 	}
 	if len(missing) > 0 {
 		return fmt.Errorf("the onboard phase needs %v; all of it comes from the appliance", missing)
+	}
+
+	// A path is recorded comma-separated, so an entry may not hold a comma.
+	if req.PiriPath != nil && slices.ContainsFunc(req.PiriPath, func(entry string) bool {
+		return entry == "" || strings.Contains(entry, ",")
+	}) {
+		return fmt.Errorf("piri_path %q: every entry has to be non-empty and hold no comma", req.PiriPath)
 	}
 
 	host, err := piriParameterName(req.PiriDID)

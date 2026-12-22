@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Tests for the scripts that read `appliances` from the platform tfvars:
-# mint-appliance-credentials.sh and check-appliance-regions.sh. Each case runs
+# Tests for the scripts that read the platform roots: mint-appliance-credentials.sh
+# and check-appliance-regions.sh, which read `appliances` from the tfvars, and
+# check-appliance-backup-access.sh, which reads `appliance_backups`. Each case runs
 # the real script in a scratch copy of the repo layout, with a stub `aws` that
 # records its calls and fails, so nothing reaches AWS. A case that needs the
 # Lambda to answer writes bin/response.json, which the stub returns as the
@@ -17,7 +18,8 @@ new_tree() {
   local tree
   tree="$(mktemp -d)"
   mkdir -p "$tree/scripts/lib" "$tree/bin" "$tree/terraform/envs/grafana"
-  cp "$here/mint-appliance-credentials.sh" "$here/check-appliance-regions.sh" "$tree/scripts/"
+  cp "$here/mint-appliance-credentials.sh" "$here/check-appliance-regions.sh" \
+    "$here/check-appliance-backup-access.sh" "$tree/scripts/"
   cp "$here/lib/appliances.sh" "$tree/scripts/lib/"
   cat >"$tree/bin/aws" <<'EOF'
 #!/usr/bin/env bash
@@ -150,7 +152,8 @@ platform_tfvars "$tree" any-stage 'appliances = {
   any-region = "203.0.113.7"
 }'
 grafana_tfvars "$tree" 'alert_stages = ["any-stage"]
-live_appliances = ["any-stage-any-region"]'
+live_appliances = ["any-stage-any-region"]
+live_machines = ["any-stage-any-region/a"]'
 status=0
 out="$(cd "$tree" && scripts/check-appliance-regions.sh 2>&1)" || status=$?
 expect "region check refuses a region mapped to an address" 1 "$status" "$out" "something other than its machines"
@@ -159,7 +162,8 @@ expect "region check refuses a region mapped to an address" 1 "$status" "$out" "
 tree="$(new_tree)"
 platform_tfvars "$tree" any-stage "$machines"
 grafana_tfvars "$tree" 'alert_stages = ["any-stage"]
-live_appliances = ["any-stage-any-region", "any-stage-other-region"]'
+live_appliances = ["any-stage-any-region", "any-stage-other-region"]
+live_machines = ["any-stage-any-region/a", "any-stage-any-region/b", "any-stage-other-region/a"]'
 status=0
 out="$(cd "$tree" && scripts/check-appliance-regions.sh 2>&1)" || status=$?
 expect "region check counts a region with machines once" 0 "$status" "$out" ""
@@ -169,16 +173,104 @@ tree="$(new_tree)"
 platform_tfvars "$tree" any-stage "$two_appliances"
 platform_tfvars "$tree" other-stage 'appliances = {}'
 grafana_tfvars "$tree" 'alert_stages = ["any-stage", "other-stage"]
-live_appliances = ["any-stage-any-region", "any-stage-other-region"]'
+live_appliances = ["any-stage-any-region", "any-stage-other-region"]
+live_machines = ["any-stage-any-region/a", "any-stage-other-region/a"]'
 status=0
 out="$(cd "$tree" && scripts/check-appliance-regions.sh 2>&1)" || status=$?
 expect "region check passes when live_appliances names every appliance" 0 "$status" "$out" ""
 
 # check-appliance-regions: an appliance missing from live_appliances fails.
 grafana_tfvars "$tree" 'alert_stages = ["any-stage", "other-stage"]
-live_appliances = ["any-stage-any-region"]'
+live_appliances = ["any-stage-any-region"]
+live_machines = ["any-stage-any-region/a"]'
 status=0
 out="$(cd "$tree" && scripts/check-appliance-regions.sh 2>&1)" || status=$?
 expect "region check fails when live_appliances misses an appliance" 1 "$status" "$out" "any-stage-other-region"
+
+# check-appliance-regions: a machine missing from live_machines fails.
+tree="$(new_tree)"
+platform_tfvars "$tree" any-stage "$machines"
+grafana_tfvars "$tree" 'alert_stages = ["any-stage"]
+live_appliances = ["any-stage-any-region", "any-stage-other-region"]
+live_machines = ["any-stage-any-region/a", "any-stage-other-region/a"]'
+status=0
+out="$(cd "$tree" && scripts/check-appliance-regions.sh 2>&1)" || status=$?
+expect "region check fails when live_machines misses a machine" 1 "$status" "$out" "Edit live_machines"
+
+# check-appliance-regions: a machine no appliances map lists fails.
+grafana_tfvars "$tree" 'alert_stages = ["any-stage"]
+live_appliances = ["any-stage-any-region", "any-stage-other-region"]
+live_machines = ["any-stage-any-region/a", "any-stage-any-region/b", "any-stage-other-region/a", "any-stage-other-region/c"]'
+status=0
+out="$(cd "$tree" && scripts/check-appliance-regions.sh 2>&1)" || status=$?
+expect "region check fails when live_machines names an unknown machine" 1 "$status" "$out" "any-stage-other-region/c"
+
+# check-appliance-regions: a grafana root without live_machines fails.
+grafana_tfvars "$tree" 'alert_stages = ["any-stage"]
+live_appliances = ["any-stage-any-region", "any-stage-other-region"]'
+status=0
+out="$(cd "$tree" && scripts/check-appliance-regions.sh 2>&1)" || status=$?
+expect "region check fails when live_machines is missing" 1 "$status" "$out" "could not read live_machines"
+
+# backup_check_tree <retention line> — a tree whose stage any-stage sets the
+# given appliance_backups line in its platform main.tf, with a stub aws that
+# answers the caller-identity call and refuses everything else, so the access
+# check stops at its first IAM call, after it has printed its retention.
+backup_check_tree() {
+  local tree
+  tree="$(new_tree)"
+  mkdir -p "$tree/terraform/envs/any-stage/platform"
+  printf 'module "platform" {\n  %s\n}\n' "$1" >"$tree/terraform/envs/any-stage/platform/main.tf"
+  cat >"$tree/bin/aws" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >>"$(dirname "$0")/aws-calls"
+[ "$1 $2" = "sts get-caller-identity" ] && { echo 000000000000; exit 0; }
+exit 1
+EOF
+  chmod +x "$tree/bin/aws"
+  echo "$tree"
+}
+
+# check-appliance-backup-access: the retention comes from the stage's platform root.
+tree="$(backup_check_tree 'appliance_backups = { retention_days = 7 }')"
+status=0
+out="$(PATH="$tree/bin:$PATH" "$tree/scripts/check-appliance-backup-access.sh" any-stage any-region 2>&1)" || status=$?
+expect "backup check expects the retention its stage's platform root sets" 1 "$status" "$out" "Retention:  7 days"
+
+# check-appliance-backup-access: --retention-days overrides the platform root.
+status=0
+out="$(PATH="$tree/bin:$PATH" "$tree/scripts/check-appliance-backup-access.sh" any-stage any-region --retention-days 9 2>&1)" || status=$?
+expect "backup check takes --retention-days over the platform root" 1 "$status" "$out" "Retention:  9 days"
+
+# check-appliance-backup-access: --retention-days with no value stops before any AWS call.
+rm -f "$tree/bin/aws-calls"
+status=0
+out="$(PATH="$tree/bin:$PATH" "$tree/scripts/check-appliance-backup-access.sh" any-stage any-region --retention-days 2>&1)" || status=$?
+expect "backup check refuses --retention-days with no value" 2 "$status" "$out" "--retention-days needs a number of days"
+if [ -e "$tree/bin/aws-calls" ]; then
+  echo "FAIL: backup check called aws with --retention-days missing its value" >&2
+  failures=$((failures + 1))
+fi
+
+# check-appliance-backup-access: an empty --retention-days stops before any AWS call,
+# rather than falling back to the platform root.
+rm -f "$tree/bin/aws-calls"
+status=0
+out="$(PATH="$tree/bin:$PATH" "$tree/scripts/check-appliance-backup-access.sh" any-stage any-region --retention-days "" 2>&1)" || status=$?
+expect "backup check refuses an empty --retention-days" 2 "$status" "$out" "--retention-days needs a number of days"
+if [ -e "$tree/bin/aws-calls" ]; then
+  echo "FAIL: backup check called aws with an empty --retention-days" >&2
+  failures=$((failures + 1))
+fi
+
+# check-appliance-backup-access: a stage with no platform root stops before any AWS call.
+rm -f "$tree/bin/aws-calls"
+status=0
+out="$(PATH="$tree/bin:$PATH" "$tree/scripts/check-appliance-backup-access.sh" other-stage any-region 2>&1)" || status=$?
+expect "backup check refuses a stage with no platform root" 2 "$status" "$out" "could not read appliance_backups retention_days"
+if [ -e "$tree/bin/aws-calls" ]; then
+  echo "FAIL: backup check called aws for a stage with no platform root" >&2
+  failures=$((failures + 1))
+fi
 
 [ "$failures" -eq 0 ] || { echo "$failures failed" >&2; exit 1; }

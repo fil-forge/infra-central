@@ -1,9 +1,11 @@
 package onboard
 
 import (
+	"reflect"
 	"testing"
 
 	adminprovider "github.com/fil-forge/hilt/pkg/commands/admin/provider"
+	adminnodes "github.com/fil-forge/hilt/pkg/commands/admin/provider/nodes"
 	"github.com/fil-forge/ucantone/did"
 )
 
@@ -29,5 +31,29 @@ func TestFindProviderPicksTheEntryForTheDID(t *testing.T) {
 
 	if got := findProvider(list, did.MustParse("did:web:s3.ap-south-7.example")); got != nil {
 		t.Fatalf("findProvider() = %+v for an unregistered DID, want nil", got)
+	}
+}
+
+func TestNodePathsRendersEachPathInNodeOrder(t *testing.T) {
+	one := did.MustParse("did:web:one.example")
+	two := did.MustParse("did:web:two.example")
+
+	got := nodePaths([]did.DID{two, one}, map[string][]string{
+		"did:web:one.example": {"us-east-9", "any-site", "one", "pool-0"},
+		"did:web:two.example": {"us-east-9", "any-site", "two", "pool-0"},
+	})
+
+	want := []adminnodes.NodePath{
+		{Node: two, Path: []string{"us-east-9", "any-site", "two", "pool-0"}},
+		{Node: one, Path: []string{"us-east-9", "any-site", "one", "pool-0"}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("nodePaths() = %v, want %v", got, want)
+	}
+}
+
+func TestNodePathsSendsNoneWithoutPaths(t *testing.T) {
+	if got := nodePaths([]did.DID{did.MustParse("did:web:one.example")}, nil); got != nil {
+		t.Errorf("nodePaths() = %v, want nil", got)
 	}
 }
