@@ -3,7 +3,7 @@ variable "stage" {
 }
 
 variable "account_id" {
-  description = "The account holding the bucket. Makes the bucket name globally unique and names the account whose ReadOnlyAccess SSO role the bucket policy denies."
+  description = "The account holding the bucket."
   type        = string
 }
 
