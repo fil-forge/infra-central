@@ -5,8 +5,9 @@
 # included, can delete or overwrite a backup until its retention ends. Each
 # region's user can add objects under its own prefix and read nothing but two
 # kinds of small file WAL-G checks before an upload: Postgres timeline history
-# files and base backup stop sentinels. Why it is shaped this way is in
-# docs/decisions/2026-11-appliance-backup-target.md.
+# files and base backup stop sentinels. The bucket policy keeps the
+# ReadOnlyAccess SSO role from reading any backup. Why it is shaped this way is
+# in docs/decisions/2026-11-appliance-backup-target.md.
 #
 # The access keys are not created here. The provision Lambda's
 # appliance-backup-key phase mints them, so no secret enters Terraform state.
@@ -173,6 +174,30 @@ data "aws_iam_policy_document" "bucket" {
       test     = "Bool"
       variable = "aws:SecureTransport"
       values   = ["false"]
+    }
+  }
+
+  # The AWS-managed ReadOnlyAccess policy grants s3:GetObject on every bucket,
+  # and a Postgres backup holds table data and Piri's wallet key. A deny in the
+  # bucket policy overrides that grant. The role can still list the bucket,
+  # which the OpenBao root token runbook does to find a snapshot's key.
+  statement {
+    sid       = "DenyReadOnlySsoObjectReads"
+    effect    = "Deny"
+    actions   = ["s3:GetObject", "s3:GetObjectVersion"]
+    resources = ["${aws_s3_bucket.this.arn}/*"]
+
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+
+    condition {
+      test     = "ArnLike"
+      variable = "aws:PrincipalArn"
+      # Identity Center puts its roles under /aws-reserved/sso.amazonaws.com/,
+      # with a region segment in some accounts and none in others.
+      values = ["arn:aws:iam::${var.account_id}:role/aws-reserved/sso.amazonaws.com/*AWSReservedSSO_ReadOnlyAccess_*"]
     }
   }
 }
