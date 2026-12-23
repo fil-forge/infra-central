@@ -57,8 +57,8 @@ live_appliances = ["staging-eu-central-3", "prod-us-east-2"]
 # Every machine of those appliances, as <stage>-<region>/<machine>: each one in
 # the stages' appliances maps. "Appliance has stopped reporting" watches each by
 # its filone_machine label. A machine added to a map goes on this list in the
-# same commit, and pages from about 25 minutes after the grafana apply until it
-# first reports. scripts/check-appliance-regions.sh fails the build when the two
+# same commit, and pages a few minutes after the grafana apply until it first
+# reports. scripts/check-appliance-regions.sh fails the build when the two
 # disagree.
 live_machines = ["staging-eu-central-3/a", "staging-eu-central-3/b", "prod-us-east-2/a"]
 
