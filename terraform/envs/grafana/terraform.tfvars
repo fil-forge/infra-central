@@ -62,6 +62,12 @@ live_appliances = ["staging-eu-central-3", "prod-us-east-2"]
 # disagree.
 live_machines = ["staging-eu-central-3/a", "staging-eu-central-3/b", "prod-us-east-2/a"]
 
+# The machines whose Caddy has a certificate report: each one that runs Caddy
+# and has filone-caddy-certs.timer enabled (infra-nodes docs/RUNBOOK.md, "The
+# timers"). "Caddy certificate report is missing" fires for a listed machine
+# that reconciles and sends no report, from about 15 minutes after the apply.
+caddy_cert_machines = ["staging-eu-central-3/a", "staging-eu-central-3/b", "prod-us-east-2/a"]
+
 # The alert_stages whose appliances push backups to central: those whose
 # platform root sets appliance_backups. scripts/check-backup-stages.sh fails the
 # build when the two disagree, so the stale-snapshot rule cannot miss a stage

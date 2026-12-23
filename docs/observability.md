@@ -242,6 +242,11 @@ added to `ingot_volume_mountpoint_regex` in `terraform/envs/grafana/alerts.tf`.
 | OpenBao peer report is missing                       | Forge OpenBao peers      | OpenBao peer report, stamp    | sc-1544  |
 | OpenBao seal token is not renewing                   | Forge OpenBao seal token | OpenBao seal token report     | sc-1552  |
 | OpenBao seal token has not been renewed for two days | Forge OpenBao seal token | OpenBao seal token report     | sc-1552  |
+| Caddy certificate is not being renewed               | Forge Caddy certificates | Caddy cert report             | —        |
+| Caddy certificate is about to expire                 | Forge Caddy certificates | Caddy cert report             | —        |
+| Caddy does not serve a certificate for a site        | Forge Caddy certificates | Caddy cert report             | —        |
+| Caddy certificate report is stale                    | Forge Caddy certificates | Caddy cert report             | —        |
+| Caddy certificate report is missing                  | Forge Caddy certificates | Caddy cert report, stamp      | —        |
 | Central service CPU high                             | Forge capacity           | ECS, CloudWatch               | FIL-1214 |
 | Central service memory high                          | Forge capacity           | ECS, CloudWatch               | FIL-1214 |
 | Central database CPU high                            | Forge capacity           | RDS, CloudWatch               | FIL-1214 |
