@@ -6068,7 +6068,7 @@ resource "grafana_rule_group" "appliance_outages" {
   # deliveries in a row, or a few minutes of ingestion lag, do not empty it.
   # The rule evaluates every minute and waits three minutes more, so a machine
   # that goes quiet pages about nine minutes after its last sample, which is
-  # inside the ten minutes the HA design asks for. It sits in this group for
+  # inside the ten minutes the story asks for. It sits in this group for
   # its minute interval; the group it was in evaluated every five. Last in the
   # group, because the provider keeps a rule's uid by its position in the list.
   #
