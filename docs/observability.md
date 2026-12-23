@@ -240,6 +240,8 @@ added to `ingot_volume_mountpoint_regex` in `terraform/envs/grafana/alerts.tf`.
 | OpenBao peer does not serve the pinned certificate   | Forge OpenBao peers      | OpenBao peer report           | sc-1544  |
 | OpenBao Raft does not have exactly one voter         | Forge OpenBao peers      | OpenBao peer report           | sc-1544  |
 | OpenBao peer report is missing                       | Forge OpenBao peers      | OpenBao peer report, stamp    | sc-1544  |
+| OpenBao seal token is not renewing                   | Forge OpenBao seal token | OpenBao seal token report     | sc-1552  |
+| OpenBao seal token has not been renewed for two days | Forge OpenBao seal token | OpenBao seal token report     | sc-1552  |
 | Central service CPU high                             | Forge capacity           | ECS, CloudWatch               | FIL-1214 |
 | Central service memory high                          | Forge capacity           | ECS, CloudWatch               | FIL-1214 |
 | Central database CPU high                            | Forge capacity           | RDS, CloudWatch               | FIL-1214 |
