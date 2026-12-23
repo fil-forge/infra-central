@@ -247,6 +247,10 @@ added to `ingot_volume_mountpoint_regex` in `terraform/envs/grafana/alerts.tf`.
 | Caddy does not serve a certificate for a site        | Forge Caddy certificates | Caddy cert report             | —        |
 | Caddy certificate report is stale                    | Forge Caddy certificates | Caddy cert report             | —        |
 | Caddy certificate report is missing                  | Forge Caddy certificates | Caddy cert report, stamp      | —        |
+| Postgres primary commits without its standby         | Forge Postgres replication | Postgres replication report   | sc-328   |
+| Postgres standby is far behind its primary           | Forge Postgres replication | Postgres replication report   | sc-328   |
+| Postgres replication slot is close to its limit      | Forge Postgres replication | Postgres replication report   | sc-328   |
+| Postgres replication report is stale                 | Forge Postgres replication | the report's file age         | sc-328   |
 | Central service CPU high                             | Forge capacity           | ECS, CloudWatch               | FIL-1214 |
 | Central service memory high                          | Forge capacity           | ECS, CloudWatch               | FIL-1214 |
 | Central database CPU high                            | Forge capacity           | RDS, CloudWatch               | FIL-1214 |
