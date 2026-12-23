@@ -29,7 +29,7 @@ variable "alert_stages" {
 }
 
 variable "live_appliances" {
-  description = "The live appliances of the alert stages, as <stage>-<region> appliance labels: every label in each stage's appliance_regions. An appliance on this list that is not reporting pages about 25 minutes after the apply. A retired region leaves this list in the commit that retires it. scripts/check-appliance-regions.sh fails the build when this disagrees with the platform roots."
+  description = "The live appliances of the alert stages, as <stage>-<region> appliance labels: every label in each stage's appliance_regions. A machine of an appliance on this list that is not reporting pages about nine minutes after its last sample. A retired region leaves this list in the commit that retires it. scripts/check-appliance-regions.sh fails the build when this disagrees with the platform roots."
   type        = list(string)
 
   validation {
@@ -141,7 +141,7 @@ locals {
   # dashboard link read.
   stopped_reporting_expr = join("\nor\n", [
     for machine in var.live_machines :
-    "label_replace(absent_over_time(deploy_last_success_timestamp{project=\"reconcile\", appliance=\"${split("/", machine)[0]}\", filone_machine=\"${split("/", machine)[1]}\", service_name=~\"appliance-.*-host\"}[15m]), \"region\", \"${trimprefix(split("/", machine)[0], "${split("-", machine)[0]}-")}\", \"\", \"\")"
+    "label_replace(absent_over_time(deploy_last_success_timestamp{project=\"reconcile\", appliance=\"${split("/", machine)[0]}\", filone_machine=\"${split("/", machine)[1]}\", service_name=~\"appliance-.*-host\"}[5m]), \"region\", \"${trimprefix(split("/", machine)[0], "${split("-", machine)[0]}-")}\", \"\", \"\")"
   ])
 
   # The live appliances in the stages that push backups, each of which owes an
@@ -1534,110 +1534,6 @@ resource "grafana_rule_group" "appliance" {
   folder_uid       = grafana_folder.alerts.uid
   interval_seconds = 300
 
-  # The node has gone away: nothing from its host exporter in the last fifteen
-  # minutes from an appliance that should be live. This is the rule
-  # that catches a whole appliance going dark: the other appliance rules read
-  # data that vanishes with the node, and are built to stay quiet when it does.
-  # It cannot tell a dead box from a live one whose host exporter or Alloy has
-  # stopped; both look the same from here, and both leave the node unwatched.
-  # A live node whose reconcile stamp has gone stale is "Appliance has stopped
-  # reconciling", at the end of this group.
-  #
-  # Absence is the signal, so there is no value to compare: the expression
-  # returns 1 for each listed machine with no reconcile stamp in the last 15
-  # minutes, and the threshold stage is `gt 0`.
-  #
-  # The machines watched are the live_machines list, which
-  # scripts/check-appliance-regions.sh keeps in step with each stage's
-  # appliances map. Each machine alerts on its own, by its filone_machine label,
-  # so a standby's stamp does not hide the active machine going dark. A listed
-  # machine alerts from the moment it has no data, whether it has never reported
-  # or stopped long ago, and keeps alerting until it reports or leaves the list.
-  # A retired appliance stops reporting exactly as a dead one does; retiring a
-  # region removes its machines from the list in the same commit, so its node
-  # going dark never fires this. A new machine alerts from about 25 minutes
-  # after the apply that lists it until it first reports.
-  #
-  # Recovery is a no-data event: once every listed machine reports, every
-  # clause is empty, and no_data_state = OK turns that into Normal. An instant
-  # query, so no reduce stage: a range query reduced with `last` would keep the
-  # last point it fired on for the window's length after the node came back.
-  #
-  # Critical: a node that has gone dark may be serving nothing, and nothing
-  # else would say so.
-  rule {
-    name           = "Appliance has stopped reporting"
-    condition      = "B"
-    for            = "10m"
-    no_data_state  = "OK"
-    exec_err_state = "Alerting"
-
-    annotations = {
-      summary          = "{{ $labels.appliance }} machine {{ $labels.filone_machine }} has stopped reporting"
-      description      = "Nothing from this machine's host exporter has arrived for fifteen minutes. Either the machine is down or unreachable, or its host exporter or Alloy has stopped, and the dashboards can no longer tell which."
-      runbook_url      = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#when-something-is-wrong"
-      dashboard_url    = "${local.regions_dashboard}&viewPanel=13"
-      __dashboardUid__ = "forge-regions"
-      __panelId__      = "13"
-    }
-
-    labels = {
-      team_name = "forge"
-      component = "appliance"
-      stage     = local.appliance_stage_label
-      severity  = "critical"
-    }
-
-    notification_settings {
-      policy = local.forge_policy
-    }
-
-    data {
-      ref_id         = "A"
-      datasource_uid = var.prometheus_datasource_uid
-
-      relative_time_range {
-        from = 600
-        to   = 0
-      }
-
-      model = jsonencode(merge(local.query_defaults, {
-        refId        = "A"
-        instant      = true
-        range        = false
-        legendFormat = "{{appliance}}/{{filone_machine}}"
-        expr         = local.stopped_reporting_expr
-      }))
-    }
-
-    data {
-      ref_id         = "B"
-      query_type     = "expression"
-      datasource_uid = "__expr__"
-
-      relative_time_range {
-        from = 0
-        to   = 0
-      }
-
-      model = jsonencode({
-        refId         = "B"
-        type          = "threshold"
-        expression    = "A"
-        datasource    = { type = "__expr__", uid = "__expr__" }
-        intervalMs    = 1000
-        maxDataPoints = 43200
-        conditions = [{
-          type      = "query"
-          operator  = { type = "and" }
-          query     = { params = ["B"] }
-          reducer   = { type = "last", params = [] }
-          evaluator = { type = "gt", params = [0] }
-        }]
-      })
-    }
-  }
-
   # 40% of the total volume size. The one threshold in this file that was agreed
   # rather than chosen here (FIL-1209).
   #
@@ -2134,8 +2030,8 @@ resource "grafana_rule_group" "appliance" {
   # textfile-collector gauge on this same host exporter, so a wedged exporter on
   # a live box takes the stamp with it: this fires at about eight minutes
   # naming the exporter, and "Appliance has stopped reporting" follows at about
-  # twenty-five. Earlier and specific is worth that; a quieter rule here would
-  # only mean learning it later and worse.
+  # nine. Naming the exporter is worth the near-duplicate; a quieter rule here
+  # would only mean learning it later and worse.
   rule {
     name           = "Appliance metrics scrape is failing"
     condition      = "B"
@@ -5928,6 +5824,119 @@ resource "grafana_rule_group" "appliance_outages" {
   name             = "Forge Regions outages"
   folder_uid       = grafana_folder.alerts.uid
   interval_seconds = 60
+
+  # The machine has gone quiet: nothing from its host exporter in the last
+  # five minutes from a machine that should be live. This is the rule
+  # that catches a whole appliance going dark: the other appliance rules read
+  # data that vanishes with the node, and are built to stay quiet when it does.
+  # It cannot tell a dead box from a live one whose host exporter or Alloy has
+  # stopped; both look the same from here, and both leave the node unwatched.
+  # A live node whose reconcile stamp has gone stale is "Appliance has stopped
+  # reconciling", at the end of this group.
+  #
+  # Absence is the signal, so there is no value to compare: the expression
+  # returns 1 for each listed machine with no reconcile stamp in the last five
+  # minutes, and the threshold stage is `gt 0`.
+  #
+  # Timing: the stamp is re-exported on every scrape, and Alloy scrapes every
+  # minute, so a five-minute window holds about five samples and one lost
+  # delivery does not empty it. The rule evaluates every minute and waits three
+  # minutes more, so a machine that goes quiet pages about nine minutes after
+  # its last sample, which is inside the ten minutes the HA design asks for. It
+  # sits in this group for its minute interval; the group it was in evaluated
+  # every five.
+  #
+  # The machines watched are the live_machines list, which
+  # scripts/check-appliance-regions.sh keeps in step with each stage's
+  # appliances map. Each machine alerts on its own, by its filone_machine label,
+  # so a standby's stamp does not hide the active machine going dark. A listed
+  # machine alerts from the moment it has no data, whether it has never reported
+  # or stopped long ago, and keeps alerting until it reports or leaves the list.
+  # A retired appliance stops reporting exactly as a dead one does; retiring a
+  # region removes its machines from the list in the same commit, so its node
+  # going dark never fires this. A machine listed before it has ever reported
+  # pages once `for` has run out, a few minutes after the apply that lists it,
+  # until it first reports.
+  #
+  # Recovery is a no-data event: once every listed machine reports, every
+  # clause is empty, and no_data_state = OK turns that into Normal. An instant
+  # query, so no reduce stage: a range query reduced with `last` would keep the
+  # last point it fired on for the window's length after the node came back.
+  #
+  # Critical: a node that has gone dark may be serving nothing, and nothing
+  # else would say so.
+  rule {
+    name           = "Appliance has stopped reporting"
+    condition      = "B"
+    for            = "3m"
+    no_data_state  = "OK"
+    exec_err_state = "Alerting"
+
+    annotations = {
+      summary          = "{{ $labels.appliance }} machine {{ $labels.filone_machine }} has stopped reporting"
+      description      = "Nothing from this machine's host exporter has arrived for five minutes. Either the machine is down or unreachable, or its host exporter or Alloy has stopped, and the dashboards can no longer tell which."
+      runbook_url      = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#when-something-is-wrong"
+      dashboard_url    = "${local.regions_dashboard}&viewPanel=13"
+      __dashboardUid__ = "forge-regions"
+      __panelId__      = "13"
+    }
+
+    labels = {
+      team_name = "forge"
+      component = "appliance"
+      stage     = local.appliance_stage_label
+      severity  = "critical"
+    }
+
+    notification_settings {
+      policy = local.forge_policy
+    }
+
+    data {
+      ref_id         = "A"
+      datasource_uid = var.prometheus_datasource_uid
+
+      relative_time_range {
+        from = 600
+        to   = 0
+      }
+
+      model = jsonencode(merge(local.query_defaults, {
+        refId        = "A"
+        instant      = true
+        range        = false
+        legendFormat = "{{appliance}}/{{filone_machine}}"
+        expr         = local.stopped_reporting_expr
+      }))
+    }
+
+    data {
+      ref_id         = "B"
+      query_type     = "expression"
+      datasource_uid = "__expr__"
+
+      relative_time_range {
+        from = 0
+        to   = 0
+      }
+
+      model = jsonencode({
+        refId         = "B"
+        type          = "threshold"
+        expression    = "A"
+        datasource    = { type = "__expr__", uid = "__expr__" }
+        intervalMs    = 1000
+        maxDataPoints = 43200
+        conditions = [{
+          type      = "query"
+          operator  = { type = "and" }
+          query     = { params = ["B"] }
+          reducer   = { type = "last", params = [] }
+          evaluator = { type = "gt", params = [0] }
+        }]
+      })
+    }
+  }
 
   # OpenBao cannot unseal, so nothing on the node can read its secrets. The
   # node auto-unseals through the transit key at Central, which it reaches with
