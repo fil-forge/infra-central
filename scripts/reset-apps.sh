@@ -377,5 +377,5 @@ purge_bucket "$AGENT_MESSAGE_BUCKET" "$CUTOFF"
 phase=finished
 
 echo
-echo "Done. Next, deploy the appliance and onboard each of its Piris with"
-echo "scripts/onboard-appliance.sh; docs/reset-apps.md has the order."
+echo "Done. Next, bring the node back from step 3 of docs/reset-apps.md: onboard"
+echo "each Piri, then start the apps."
