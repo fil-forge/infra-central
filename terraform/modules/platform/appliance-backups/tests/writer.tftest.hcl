@@ -70,3 +70,42 @@ run "lets_the_writer_read_only_history_files_and_stop_sentinels" {
     error_message = "The writer should list only under its own region's prefix."
   }
 }
+
+# The decision record's "Who can read the backups" rests on this: the AWS-managed
+# ReadOnlyAccess policy grants s3:GetObject on every bucket, and the bucket
+# policy takes this bucket's objects back out of it for the ReadOnlyAccess SSO
+# role in the bucket's account.
+run "denies_the_read_only_sso_role_object_reads" {
+  command = plan
+
+  override_resource {
+    target = aws_s3_bucket.this
+    values = { arn = "arn:aws:s3:::any-bucket" }
+  }
+
+  assert {
+    condition = [
+      for statement in data.aws_iam_policy_document.bucket.statement : {
+        actions   = toset(statement.actions)
+        resources = toset(statement.resources)
+        principals = [
+          for p in statement.principals : { type = p.type, identifiers = toset(p.identifiers) }
+        ]
+        conditions = [
+          for c in statement.condition : { test = c.test, variable = c.variable, values = toset(c.values) }
+        ]
+      }
+      if statement.sid == "DenyReadOnlySsoObjectReads" && statement.effect == "Deny"
+      ] == [{
+        actions    = toset(["s3:GetObject", "s3:GetObjectVersion"])
+        resources  = toset(["arn:aws:s3:::any-bucket/*"])
+        principals = [{ type = "*", identifiers = toset(["*"]) }]
+        conditions = [{
+          test     = "ArnLike"
+          variable = "aws:PrincipalArn"
+          values   = toset(["arn:aws:iam::000000000000:role/aws-reserved/sso.amazonaws.com/*AWSReservedSSO_ReadOnlyAccess_*"])
+        }]
+    }]
+    error_message = "The bucket policy should deny GetObject and GetObjectVersion on every object to the ReadOnlyAccess SSO role of the bucket's account."
+  }
+}

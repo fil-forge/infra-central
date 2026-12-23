@@ -59,6 +59,17 @@ variable "appliance_backup_stages" {
   default     = []
 }
 
+variable "appliance_postgres_archive_appliances" {
+  description = "The live appliances whose Postgres archives its WAL, as <stage>-<region> appliance labels: those whose infra-nodes platform/versions.env sets POSTGRES_ARCHIVE_MODE=on. Each is expected to report a base backup stamp, and the WAL archive rules watch its archiver. Add an appliance once archiving is on and its first base backup has reported, since the base backup rule fires for a listed appliance without one; remove it before archiving is turned off. Empty leaves out the Postgres archive rule group."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for appliance in var.appliance_postgres_archive_appliances : contains(var.live_appliances, appliance) && contains(var.appliance_backup_stages, split("-", appliance)[0])])
+    error_message = "Every appliance in appliance_postgres_archive_appliances must be in live_appliances, in a stage listed in appliance_backup_stages: the archive goes to that stage's backup bucket."
+  }
+}
+
 variable "prometheus_datasource_uid" {
   description = "UID of the grafanacloud-prom data source. Alert rules address a data source by uid where a dashboard can use its name. It is in the URL of the data source's settings page, and it is not a secret."
   type        = string
@@ -143,6 +154,13 @@ locals {
     if contains(var.appliance_backup_stages, split("-", appliance)[0])
   ]
   backup_appliance_matcher = "appliance=~\"(${join("|", local.backup_appliances)})\", service_name=~\"appliance-.*-host\""
+
+  # The appliances that archive Postgres's WAL, which the Postgres archive rules
+  # watch. A list of its own rather than backup_appliances: the archive is
+  # turned on per appliance, after its base backups can run, and an appliance
+  # with archiving off reports none of the series. Empty leaves their group
+  # out, for the reason backup_appliances gives.
+  postgres_archive_appliance_matcher = "appliance=~\"(${join("|", var.appliance_postgres_archive_appliances)})\", service_name=~\"appliance-.*-host\""
 
   # The load balancer publishes each metric three times: once per availability
   # zone, once per target group and once for the whole balancer. The two extra
@@ -1942,6 +1960,7 @@ resource "grafana_rule_group" "appliance" {
     annotations = {
       summary          = "Ingot on {{ $labels.appliance }} ({{ $labels.node }}) is over its local disk budget"
       description      = "Ingot's cache has held more than local_blob_max_bytes for fifteen minutes. Every 30 seconds Ingot evicts cached bodies, oldest first, down to 90% of the budget, within a 30-second time limit. Ingot's logs say which of two causes holds; each line is logged once per episode, so search from when usage first passed the budget. 'local blob budget pass reached its time limit while still over budget': ingest outruns eviction, and evictable bodies remain. 'local blob storage is over budget with nothing left to evict': what remains is writes in progress, files Ingot could not remove, or orphans younger than local_blob_orphan_age. Uploads do not fail: Ingot drops a local copy it cannot write, and the upload to Piri goes on with the body uncached. On prod/us-east-2 the hard limit is the ZFS quota on data/fil-one/ingot/blobs."
+      runbook_url      = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#ingot-local-disk-over-budget"
       dashboard_url    = "${local.regions_dashboard}&viewPanel=17"
       __dashboardUid__ = "forge-regions"
       __panelId__      = "17"
@@ -2031,6 +2050,7 @@ resource "grafana_rule_group" "appliance" {
     annotations = {
       summary          = "Ingot on {{ $labels.appliance }} ({{ $labels.node }}) has more stalled uploads than an hour ago"
       description      = "Uploads that did not finish are piling up: the upload failed, or it reached the provider and recording that failed. They hold no local disk; Ingot's logs say what failed."
+      runbook_url      = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#ingot-uploads-are-stalling"
       dashboard_url    = "${local.regions_dashboard}&viewPanel=18"
       __dashboardUid__ = "forge-regions"
       __panelId__      = "18"
@@ -3109,6 +3129,7 @@ resource "grafana_rule_group" "appliance" {
     annotations = {
       summary          = "Ingot on {{ $labels.appliance }} ({{ $labels.node }}) has a multipart part waiting over 10 minutes for acceptance"
       description      = "The oldest part waiting for acceptance has waited over 10 minutes. CompleteMultipartUpload answers OperationAborted for an upload with such a part, which the AWS CLI treats as a failed upload. Failing acceptor passes point at the upload service or the storage provider; Ingot's logs ('multipart accept pass failed') say what failed."
+      runbook_url      = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#ingot-multipart-acceptance-is-stuck"
       dashboard_url    = "${local.regions_dashboard}&viewPanel=26"
       __dashboardUid__ = "forge-regions"
       __panelId__      = "26"
@@ -3204,6 +3225,7 @@ resource "grafana_rule_group" "appliance" {
     annotations = {
       summary          = "Piri {{ $labels.instance }} has blobs past the CommP delay that no CommP task has claimed for over 10 minutes"
       description      = "Accepted blobs are past pdp.aggregation.commp.delay and no PDPCommP task is picking them up, so they are not entering aggregation or being proven. The task engine claims due blobs on every poll while a CommP slot is free. First compare piri_pdp_commp_claimed_blobs with piri_pdp_commp_max_tasks on the CommP tasks panel: if CommP is at its cap during an upload burst, this is a backlog, and piri_pdp_commp_claimed_blobs_oldest_seconds should fall after the burst ends; if it keeps growing, raise pdp.aggregation.commp.max_tasks or the container's CPU limit. If CommP is below its cap, check that Piri's harmonytask engine is running and not saturated: `piri status` in the Piri container, and the PDPCommP task's logs. Setting the delay to 0 does not help either way."
+      runbook_url      = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#piri-commp-claims-have-stalled"
       dashboard_url    = "${local.regions_dashboard}&viewPanel=28"
       __dashboardUid__ = "forge-regions"
       __panelId__      = "28"
@@ -3276,9 +3298,10 @@ resource "grafana_rule_group" "appliance" {
   # acquires over 15 minutes. Waits during a burst are expected, so require
   # this rolling share to stay above a tenth for 30 minutes before warning
   # about accepts and PDP tasks queueing for connections and slowing each
-  # other down. The fix is a bigger pool_max_conns,
-  # within what Postgres's max_connections leaves for the other services on
-  # the host.
+  # other down. A bigger pool_max_conns helps only when Piri's CPU is not the
+  # limit; infra-nodes' runbook section for this alert shows how to tell. A
+  # bigger pool also comes out of what Postgres's max_connections leaves for
+  # the other services on the host.
   #
   # Grouped by instance as well as node, like the Piri-wide proving rules: each
   # Piri has its own pool, and summing a node's Piris together would let two
@@ -3297,7 +3320,8 @@ resource "grafana_rule_group" "appliance" {
 
     annotations = {
       summary          = "Piri {{ $labels.instance }} has had a 15-minute rolling Postgres acquire wait share above 10% for 30 minutes"
-      description      = "blob/accept and the PDP tasks are queueing for connections from Piri's PDP Postgres pool, so each slows the other down and an accept can time out waiting. Raise pool_max_conns on the Piri's Postgres URL in infra-nodes, keeping the Piris' pools plus Ingot's within Postgres's max_connections, and re-run init so the new URL reaches the node. The mean wait panel beside this one says how long the queueing is costing."
+      description      = "blob/accept and the PDP tasks are queueing for connections from Piri's PDP Postgres pool, so each slows the other down and an accept can time out waiting. Compare Piri's CPU with its limit first: if the waits rise and fall with CPU near the limit, CPU is the bottleneck and a bigger pool will not help; the runbook section says what to do then. If the waits stay high while Piri is well below its limit, raise pool_max_conns on the Piri's Postgres URL in infra-nodes, keeping the Piris' pools plus Ingot's within Postgres's max_connections, and redeploy, which re-runs init so the new URL reaches the node. The mean wait panel beside this one says how long the queueing is costing."
+      runbook_url      = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#piri-postgres-pool-is-saturated"
       dashboard_url    = "${local.regions_dashboard}&viewPanel=31"
       __dashboardUid__ = "forge-regions"
       __panelId__      = "31"
@@ -3558,6 +3582,7 @@ resource "grafana_rule_group" "appliance" {
     annotations = {
       summary          = "Ingot on {{ $labels.appliance }} ({{ $labels.node }}) has catalog blocks waiting over {{ if match \"staging-.*\" $labels.appliance }}72 hours{{ else }}30 minutes{{ end }} to ship to Forge"
       description      = "The oldest catalog block journaled in Postgres has waited longer than the stage's limit (30 minutes; 72 hours in staging, where fil-one's daily e2e runs leave a segment waiting for the next run) for its log segment to ship to Forge. Nothing is lost. Ingot retries a failed ship on its own, backing off to every five minutes, except in 2). Don't restart it to retry: that drops the ship authority Ingot holds in memory, and idle buckets then wait for their next write. List each bucket with unshipped segments on the box with `docker exec -it filone-platform-postgres-1 psql -U admin -d ingot -c 'SELECT bucket, min(seq) AS oldest_seq, now() - min(created_at) AS age, array_agg(DISTINCT seq ORDER BY seq) AS seqs FROM ingot.catalog_journal GROUP BY 1 ORDER BY age DESC'`. Work through every bucket whose age is over the limit (one bucket in 2) can hide another's problem), reading its lines in `{service_name=\"appliance-{{ $labels.appliance }}-ingot\", node=\"{{ $labels.node }}\"} |= \"logstore:\" |= \"<bucket>\"` over a time range that goes back as far as the bucket's age: a failure can be logged once, when the oldest block was written. A ship's failures are the task runner's 'task will be retried' and 'task failed' lines, which name the bucket only in their error text. 'uploader: index publication failed' lines, and 'blob add failed' lines with `publishShardIndex` in their stack trace, come after a ship that succeeded and are unrelated to a stall. Take the first case that fits. 1) A segment file is gone: `docker exec filone-ingot ls /data/segments/<bucket>/catalog` doesn't list a file for every seq in the bucket's seqs (`printf 'seg-%020d.car' <seq>` gives the name), or a 'task will be retried' or 'logstore: tick seal' line says 'no such file or directory' for a `.car` file. Its blocks are safe in the journal. `docker restart filone-ingot`, but not while another bucket's oldest_seq is moving, for the reason 6) gives; at startup Ingot rebuilds the segment from the journal. The bucket then ships as in 2), at its next write, and the alert stays until then, so don't restart again. 2) 'no ship authority' or 'no /blob/add authority': the bucket's authority lapsed (an hour after its last write, or at a restart) or was revoked. Ingot gives that ship up, logging one 'task failed' line, and the bucket's next write queues it again. It ships within a minute of that write, however long that takes. Nothing to do for a bucket still in use. A bucket nobody will write to again, such as a test's leftover, holds the alert for good: have its owner empty it and delete it with an S3 DeleteBucket, which drops its journal rows. 3) 'task will be retried' with an outage (connection refused, timeout, 5xx) at the upload service or a storage provider: fix that. Buckets written in the last hour then start shipping within five minutes, oldest segment first; the longer the outage, the longer the drain, and 6) tells you whether it is moving. The rest move to 2). 4) 'mark catalog segment <seq> shipped' or 'mark sealed': Postgres isn't taking the ship's or the seal's stamp; Ingot retries both. Check Postgres, and escalate if it repeats while Postgres is healthy. 5) Any other error repeating for that bucket: escalate to Ingot's maintainers. 6) No line for the bucket, or 'task will be retried' lines that stopped over ten minutes ago with no 'task failed' after them, and the bucket's oldest_seq unchanged when you re-run the query ten minutes later: a ship has hung. `docker restart filone-ingot`; the bucket then ships as in 2). If 6) comes back for the same bucket after a restart, escalate rather than restarting again. A bucket whose backlog is shipping logs the same, but its oldest_seq moves on; don't restart while any bucket's oldest_seq is moving, since the restart costs every bucket its authority and the hung bucket's blocks are safe in Postgres."
+      runbook_url      = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#ingot-catalog-shipping-has-stalled"
       dashboard_url    = "${local.regions_dashboard}&viewPanel=34"
       __dashboardUid__ = "forge-regions"
       __panelId__      = "34"
@@ -3762,6 +3787,7 @@ resource "grafana_rule_group" "appliance" {
     annotations = {
       summary     = "Piri {{ $labels.instance }} has a piece that has waited over 30 minutes for its proof cache layer"
       description = "A piece above 32 MiB padded has no proof cache layer, and Curio, inside Piri, proves such a piece only from its layer, so its proofs will fail once it is challenged. Check the Piri container's logs for the PDPv0_SaveCache task and its blobstore reads, and that Piri's harmonytask engine is running: `piri status` in the Piri container. After the Piri release that adds the cache, this fires until pieces parked before it all have their layers."
+      runbook_url = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#piri-proof-cache-builds-have-stalled"
     }
 
     labels = {
@@ -5171,6 +5197,394 @@ resource "grafana_rule_group" "appliance" {
           query     = { params = ["B"] }
           reducer   = { type = "last", params = [] }
           evaluator = { type = "gt", params = [21600] }
+        }]
+      })
+    }
+  }
+
+  # Piri pays for every PDP transaction from its owner wallet. On 2026-12-21
+  # prod's ran out: AddRoots stopped for 25 hours and a proof was missed.
+  #
+  # Prod spent 0.27 to 0.49 FIL an hour on 2026-12-22, so 20 FIL is about two
+  # to three days' notice: a warning. A fixed balance rather than a forecast,
+  # because an empty wallet's balance is flat and a forecast of it never
+  # reaches zero. Raise the threshold if the spend grows.
+  #
+  # no_data_state is OK: Piri leaves the metric out when it cannot read the
+  # balance, which the chain RPC rules cover, and "Appliance has stopped
+  # reporting" covers a silent node.
+  rule {
+    name           = "Piri's owner wallet is low on FIL"
+    condition      = "B"
+    for            = "15m"
+    no_data_state  = "OK"
+    exec_err_state = "Error"
+
+    annotations = {
+      summary     = "The owner wallet of Piri {{ $labels.instance }} holds under 20 FIL"
+      description = "This wallet pays for every PDP transaction Piri sends. When it runs out, Piri stops adding pieces on chain and stops proving. Send FIL to {{ $labels.address }}, after checking it against the owner wallet address in the node's OpenBao as the runbook describes. Act the same or the next working day, sooner if the balance is close to zero."
+      runbook_url = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#piris-owner-wallet-is-low-on-fil"
+    }
+
+    labels = {
+      team_name = "forge"
+      component = "appliance"
+      stage     = local.appliance_stage_label
+      severity  = "warning"
+    }
+
+    notification_settings {
+      policy = local.forge_policy
+    }
+
+    data {
+      ref_id         = "A"
+      datasource_uid = var.prometheus_datasource_uid
+
+      relative_time_range {
+        from = 600
+        to   = 0
+      }
+
+      model = jsonencode(merge(local.query_defaults, {
+        refId      = "A"
+        instant    = true
+        range      = false
+        intervalMs = 1000
+        expr       = <<-PROMQL
+          min by (appliance, region, node, instance, address) (
+            piri_pdp_worker_balance_fil_FIL{${local.piri_metric_matcher}}
+          )
+        PROMQL
+      }))
+    }
+
+    data {
+      ref_id         = "B"
+      query_type     = "expression"
+      datasource_uid = "__expr__"
+
+      relative_time_range {
+        from = 0
+        to   = 0
+      }
+
+      model = jsonencode({
+        refId         = "B"
+        type          = "threshold"
+        expression    = "A"
+        datasource    = { type = "__expr__", uid = "__expr__" }
+        intervalMs    = 1000
+        maxDataPoints = 43200
+        conditions = [{
+          type      = "query"
+          operator  = { type = "and" }
+          query     = { params = ["B"] }
+          reducer   = { type = "last", params = [] }
+          evaluator = { type = "lt", params = [20] }
+        }]
+      })
+    }
+  }
+}
+
+# The Postgres WAL archive, on the appliances in
+# appliance_postgres_archive_appliances. An appliance archives once its
+# infra-nodes platform/versions.env turns archiving on, which takes a Postgres
+# restart behind each Piri's proving gate, and joins the list once its first
+# base backup has reported; before that the base backup rule would fire for it.
+# infra-nodes docs/observability.md lists the series, and its RUNBOOK has an
+# entry for each rule under "When something is wrong".
+#
+# A group of its own, created only while the list names an appliance, for the
+# reason backup_appliances gives: the base backup rule alerts on no data, and
+# an empty alternation matches nothing. In the appliance group the rules would
+# come and go at its end, and the provider keeps a rule's uid by its position,
+# so a rule added after them while the list was empty would be handed one of
+# their uids when they appeared. At 300s, as the appliance group.
+resource "grafana_rule_group" "appliance_postgres_archive" {
+  count = length(var.appliance_postgres_archive_appliances) > 0 ? 1 : 0
+
+  name             = "Forge Regions Postgres archive"
+  folder_uid       = grafana_folder.alerts.uid
+  interval_seconds = 300
+
+  # An archiving appliance's last Postgres base backup is over 26 hours old. Same
+  # shape as "Appliance OpenBao snapshot is stale", on the stamp infra-nodes
+  # scripts/host/backup-postgres.sh writes after each upload, with the same
+  # threshold for the same reason: the timer is daily with up to 30 minutes of
+  # random delay. The WAL archive restores only on top of a base backup, so a
+  # missing one leaves nothing a restore can start from.
+  #
+  # The second half of the query, as in the snapshot rule, makes an appliance
+  # that reconciles but reports no stamp read as 1e10 seconds stale. An
+  # appliance reports none until its first base backup has succeeded, which
+  # each reconcile pass retries, so a listed appliance whose stamp goes missing,
+  # after a lost control volume say, fires here.
+  #
+  # A warning, for the reason the snapshot rule gives: the node keeps serving,
+  # and what is at risk is a restore if it is lost.
+  rule {
+    name           = "Appliance Postgres base backup is stale"
+    condition      = "B"
+    for            = "10m"
+    no_data_state  = "Alerting"
+    exec_err_state = "Error"
+
+    annotations = {
+      summary     = "{{ $labels.region }} ({{ $labels.node }}) has not uploaded a Postgres base backup for over 26 hours"
+      description = "The appliance's last Postgres base backup in the backup bucket is over 26 hours old, so its daily run failed or the timer stopped. The WAL archive restores only on top of a base backup. An age of centuries means the appliance reconciles but reports no base backup stamp: its first base backup has not succeeded, which each reconcile pass retries; `journalctl -u filone-postgres-backup.service` on the host says why each attempt failed, and an empty journal means the timer is disabled. With no data at all, no appliance in appliance_postgres_archive_appliances is reporting. Otherwise the same journal says why the last daily run failed."
+      runbook_url = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#when-something-is-wrong"
+    }
+
+    labels = {
+      team_name = "forge"
+      component = "appliance"
+      stage     = local.appliance_stage_label
+      severity  = "warning"
+    }
+
+    notification_settings {
+      policy = local.forge_policy
+    }
+
+    data {
+      ref_id         = "A"
+      datasource_uid = var.prometheus_datasource_uid
+
+      relative_time_range {
+        from = 600
+        to   = 0
+      }
+
+      model = jsonencode(merge(local.query_defaults, {
+        refId        = "A"
+        instant      = true
+        range        = false
+        legendFormat = "{{appliance}}"
+        expr         = <<-PROMQL
+            max by (node, region, appliance) (
+              time() - postgres_basebackup_last_success_timestamp{${local.postgres_archive_appliance_matcher}}
+            )
+            or
+            max by (node, region, appliance) (
+              deploy_last_success_timestamp{project="reconcile", ${local.postgres_archive_appliance_matcher}}
+            ) * 0 + 1e10
+          PROMQL
+      }))
+    }
+
+    data {
+      ref_id         = "B"
+      query_type     = "expression"
+      datasource_uid = "__expr__"
+
+      relative_time_range {
+        from = 0
+        to   = 0
+      }
+
+      model = jsonencode({
+        refId         = "B"
+        type          = "threshold"
+        expression    = "A"
+        datasource    = { type = "__expr__", uid = "__expr__" }
+        intervalMs    = 1000
+        maxDataPoints = 43200
+        conditions = [{
+          type      = "query"
+          operator  = { type = "and" }
+          query     = { params = ["B"] }
+          reducer   = { type = "last", params = [] }
+          evaluator = { type = "gt", params = [93600] }
+        }]
+      })
+    }
+  }
+
+  # An archiving appliance's Postgres has had a WAL segment waiting to be archived
+  # for over 15 minutes. Postgres keeps every segment it cannot archive and
+  # retries, so nothing is lost yet, but pg_wal grows on the control volume
+  # until archiving works again, and a restore from the archive would stop at
+  # the last segment that made it.
+  #
+  # The series comes from infra-nodes scripts/host/lib/walg.sh, which every
+  # reconcile pass writes from pg_wal/archive_status, ahead of its deploys: when
+  # the oldest segment still waiting became ready. A segment waits seconds while
+  # uploads work. The age is computed here from that time, so it goes on
+  # growing if the passes stop refreshing it. The failure count is not used:
+  # Postgres counts only an archive_command that exits 1 to 125, and one that
+  # cannot find WAL-G or is killed takes the archiver down uncounted. A quiet
+  # database cuts no segments, so the age of the last archived one is no signal
+  # either.
+  #
+  # no_data_state is OK: the series is absent while nothing waits. The base
+  # backup rule above is the one that notices an appliance reporting nothing.
+  #
+  # A warning: the node keeps serving.
+  rule {
+    name           = "Appliance Postgres WAL archive is failing"
+    condition      = "B"
+    for            = "10m"
+    no_data_state  = "OK"
+    exec_err_state = "Error"
+
+    annotations = {
+      summary     = "{{ $labels.region }} ({{ $labels.node }}) has had a Postgres WAL segment waiting {{ humanizeDuration $values.A.Value }} to be archived"
+      description = "WAL-G has not uploaded the appliance's oldest waiting WAL segment to the backup bucket. Postgres keeps every segment and retries, so nothing is lost yet, but pg_wal grows on the control volume until archiving works, and a restore would stop at the last segment that made it. `docker logs filone-platform-postgres-1` has the error from WAL-G or filone-wal-push for each attempt."
+      runbook_url = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#when-something-is-wrong"
+    }
+
+    labels = {
+      team_name = "forge"
+      component = "appliance"
+      stage     = local.appliance_stage_label
+      severity  = "warning"
+    }
+
+    notification_settings {
+      policy = local.forge_policy
+    }
+
+    data {
+      ref_id         = "A"
+      datasource_uid = var.prometheus_datasource_uid
+
+      relative_time_range {
+        from = 600
+        to   = 0
+      }
+
+      model = jsonencode(merge(local.query_defaults, {
+        refId        = "A"
+        instant      = true
+        range        = false
+        legendFormat = "{{appliance}}"
+        expr         = <<-PROMQL
+            max by (node, region, appliance) (
+              time() - postgres_wal_archive_oldest_pending_timestamp{${local.postgres_archive_appliance_matcher}}
+            )
+          PROMQL
+      }))
+    }
+
+    data {
+      ref_id         = "B"
+      query_type     = "expression"
+      datasource_uid = "__expr__"
+
+      relative_time_range {
+        from = 0
+        to   = 0
+      }
+
+      model = jsonencode({
+        refId         = "B"
+        type          = "threshold"
+        expression    = "A"
+        datasource    = { type = "__expr__", uid = "__expr__" }
+        intervalMs    = 1000
+        maxDataPoints = 43200
+        conditions = [{
+          type      = "query"
+          operator  = { type = "and" }
+          query     = { params = ["B"] }
+          reducer   = { type = "last", params = [] }
+          evaluator = { type = "gt", params = [900] }
+        }]
+      })
+    }
+  }
+
+  # An archiving appliance's WAL archive has been switched off for over 15
+  # minutes. infra-nodes' off switch is a file on the host's tmpfs,
+  # /run/fil-one/walg/discard-wal, which makes archive_command report every
+  # segment archived without uploading it. On-call sets it by hand when the
+  # archive fails faster than it can be fixed and pg_wal would fill the control
+  # volume first. From then on the archive has a gap that no restore can
+  # cross, and every other archive series looks healthy, so this rule is the
+  # only sign. It keeps firing until the switch is cleared, as a reminder. A
+  # reboot clears the switch too, and the series goes with the first
+  # reconcile pass that finds Postgres running again.
+  #
+  # The series is the time the switch was set, written by every reconcile pass
+  # while it is set and absent otherwise, so no_data_state is OK and the age
+  # is computed here, from a fixed time. That time is the file's modification
+  # time, so touching the file again restarts the 15 minutes, as infra-nodes'
+  # RUNBOOK says. The 15 minutes leave room to clear a switch set by mistake.
+  # for is 0s: between touches the age only grows, so the condition cannot
+  # flap, and waiting longer would add nothing.
+  #
+  # A warning: the node keeps serving.
+  rule {
+    name           = "Appliance Postgres WAL archive is switched off"
+    condition      = "B"
+    for            = "0s"
+    no_data_state  = "OK"
+    exec_err_state = "Error"
+
+    annotations = {
+      summary     = "{{ $labels.region }} ({{ $labels.node }}) has discarded its Postgres WAL instead of archiving it for {{ humanizeDuration $values.A.Value }}"
+      description = "The appliance's WAL archive off switch, /run/fil-one/walg/discard-wal on the host, is set: Postgres reports every WAL segment archived and nothing reaches the backup bucket, so the archive has a gap that no restore can cross. Find out why it was set and fix that, then remove the file and take a base backup with `scripts/host/backup-postgres.sh`, since restores after the gap start from one."
+      runbook_url = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#when-something-is-wrong"
+    }
+
+    labels = {
+      team_name = "forge"
+      component = "appliance"
+      stage     = local.appliance_stage_label
+      severity  = "warning"
+    }
+
+    notification_settings {
+      policy = local.forge_policy
+    }
+
+    data {
+      ref_id         = "A"
+      datasource_uid = var.prometheus_datasource_uid
+
+      relative_time_range {
+        from = 600
+        to   = 0
+      }
+
+      model = jsonencode(merge(local.query_defaults, {
+        refId        = "A"
+        instant      = true
+        range        = false
+        legendFormat = "{{appliance}}"
+        expr         = <<-PROMQL
+            max by (node, region, appliance) (
+              time() - postgres_wal_archive_discarding_since_timestamp{${local.postgres_archive_appliance_matcher}}
+            )
+          PROMQL
+      }))
+    }
+
+    data {
+      ref_id         = "B"
+      query_type     = "expression"
+      datasource_uid = "__expr__"
+
+      relative_time_range {
+        from = 0
+        to   = 0
+      }
+
+      model = jsonencode({
+        refId         = "B"
+        type          = "threshold"
+        expression    = "A"
+        datasource    = { type = "__expr__", uid = "__expr__" }
+        intervalMs    = 1000
+        maxDataPoints = 43200
+        conditions = [{
+          type      = "query"
+          operator  = { type = "and" }
+          query     = { params = ["B"] }
+          reducer   = { type = "last", params = [] }
+          evaluator = { type = "gt", params = [900] }
         }]
       })
     }
