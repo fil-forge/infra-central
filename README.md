@@ -147,6 +147,7 @@ build/                        Lambda container image
 fwss/                         FWSS deployment ledger, the upstream release it pins, the Forge builds of a
                               release it may run, josuke's ledger schema, the storage terms on each proxy
 scripts/compose-bump-title.sh  titles an image bump pull request after its service commit
+scripts/describe-ci-run.sh    names the workflow, branch and first-run flag of a CI run for telemetry.yml
 scripts/fund-payer.sh         invokes the fund phase, with a confirmation prompt
 scripts/fwss-checkout.sh      checks out the FWSS build the pin selects for josuke and the deploy scripts
 scripts/fwss-deploy-env.sh    reads a new FWSS proxy's deploy inputs from upstream's proxy on the chain
@@ -189,6 +190,7 @@ terraform/
 
 # Deployment
 .github/workflows/check-and-deploy.yml    check, then plan on a PR or apply and smoke-test on main
+.github/workflows/telemetry.yml           sends each Check and deploy run's timing to Grafana
 ```
 
 ## Stages
@@ -445,7 +447,7 @@ from both buckets, since `force_destroy` is off.
 - **Docker with buildx**, for `make publish`.
 - **Go and make**, for `make check` and `make test`.
 - **[ShellCheck](https://www.shellcheck.net)**, for the shell half of `make
-check`. CI pins 0.11.0, so that build is the one that decides a merge; an
+check`. CI pins 0.12.0, so that build is the one that decides a merge; an
   older local one can pass a script CI rejects.
 - **[Foundry](https://getfoundry.sh)'s `cast`**, only to read chain balances by
   hand. Nothing in the deploy path needs it.

@@ -54,11 +54,28 @@ alert_stages = ["staging", "prod"]
 # scripts/check-appliance-regions.sh fails the build when the two disagree.
 live_appliances = ["staging-eu-central-3", "prod-us-east-2"]
 
+# Every machine of those appliances, as <stage>-<region>/<machine>: each one in
+# the stages' appliances maps. "Appliance has stopped reporting" watches each by
+# its filone_machine label. A machine added to a map goes on this list in the
+# same commit, and pages from about 25 minutes after the grafana apply until it
+# first reports. scripts/check-appliance-regions.sh fails the build when the two
+# disagree.
+live_machines = ["staging-eu-central-3/a", "staging-eu-central-3/b", "prod-us-east-2/a"]
+
 # The alert_stages whose appliances push backups to central: those whose
 # platform root sets appliance_backups. scripts/check-backup-stages.sh fails the
 # build when the two disagree, so the stale-snapshot rule cannot miss a stage
 # that takes backups or page for one that takes none.
 appliance_backup_stages = ["staging", "prod"]
+
+# The live appliances whose Postgres archives its WAL: those whose infra-nodes
+# platform/versions.env sets POSTGRES_ARCHIVE_MODE=on. Add an appliance once its
+# archiving is on and its first base backup has reported
+# (postgres_basebackup_last_success_timestamp), since the base backup rule fires
+# for a listed appliance without one, and remove it before archiving is turned
+# off. staging-eu-central-3 and prod-us-east-2 have archived since 2026-12-13;
+# infra-nodes' docs/decisions/2026-12-postgres-wal-archive.md records why.
+appliance_postgres_archive_appliances = ["staging-eu-central-3", "prod-us-east-2"]
 
 # The contact point for the IRM integration Forge shares with FilOne, which
 # routing.tf's tree delivers every alert to. Alerting -> Contact points; it was

@@ -170,17 +170,25 @@ store-appliance-root-credentials:
 #   make onboard-appliance REGION=eu-central-3 \
 #     PIRI_DID=did:web:piri-0.eu-central-3.staging.fil-forge.com \
 #     PIRI_URL=https://piri-0.eu-central-3.staging.fil-forge.com \
-#     PIRI_PROOF=piri-proof.txt
+#     PIRI_PROOF=piri-proof.txt \
+#     PIRI_PATH=eu-central-3,<site>,piri-3,pool-0 LEVEL=2
+#
+# PIRI_PATH is the Piri's failure domain path, widest first, and LEVEL the path
+# index the region's stripes are spread across. Both are optional and recorded
+# once; docs/appliance-onboarding.md has the rules.
 PIRI_DID      ?=
 PIRI_URL      ?=
 PIRI_PROOF    ?=
+PIRI_PATH     ?=
+LEVEL         ?=
 ONBOARD_ARGS  ?=
 
 .PHONY: onboard-appliance
 onboard-appliance:
 	AWS_REGION=$(AWS_REGION) scripts/onboard-appliance.sh --stage $(STAGE) --region $(REGION) \
 	  --piri-did $(PIRI_DID) --piri-url $(PIRI_URL) \
-	  $(if $(PIRI_PROOF),--piri-proof-file $(PIRI_PROOF),) $(ONBOARD_ARGS)
+	  $(if $(PIRI_PROOF),--piri-proof-file $(PIRI_PROOF),) \
+	  $(if $(PIRI_PATH),--piri-path $(PIRI_PATH),) $(if $(LEVEL),--level $(LEVEL),) $(ONBOARD_ARGS)
 
 # Remove a region's Ingot identity from hilt and SSM, so it can be onboarded
 # again under a different DID. Run it before re-onboarding, or the onboard phase
@@ -246,7 +254,8 @@ check:
 # CI compares the list with the keys of the stages' appliances.
 	scripts/check-appliance-regions.sh
 # Each module's tofu tests, planned against a mock AWS: the appliances map, the
-# signing service's admitted addresses, and the backup writer's policy.
+# signing service's admitted addresses, and the backup bucket's and writer's
+# policies.
 	set -euo pipefail; for module in platform platform/appliance-backups platform/appliance-machines apps shared/ecs-service; do \
 		tofu -chdir=terraform/modules/$$module init -backend=false -input=false >/dev/null; \
 		tofu -chdir=terraform/modules/$$module test; \

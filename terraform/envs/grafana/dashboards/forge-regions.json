@@ -34,7 +34,7 @@
         "spec": {
           "id": 1,
           "title": "Appliance health",
-          "description": "One row per appliance region. Each cell is a sparkline over the dashboard time range; the number beside it is the reduction: Status and Reconcile age = last value, CPU / Memory / Requests = mean, Disk and 5xx = max (worst filesystem, worst minute). Reconcile age turns red past 15 minutes, which is when the node has stopped reconciling. Status counts how many of the region's two scrapes answered, the host exporter and Caddy: the word is the state now (up = both, partial = one, down = neither) and the grey bars are the same count across the window, full height for both, half for one, a stub for neither. A notch in the bars is an incident, and its position is when. The bar colour is constant and means nothing. Requests and 5xx read no data rather than zero when the Caddy scrape is dark. Click a region to open its tab.",
+          "description": "One row per machine of each appliance region. Each cell is a sparkline over the dashboard time range; the number beside it is the reduction: Status and Reconcile age = last value, CPU / Memory / Requests = mean, Disk and 5xx = max (worst filesystem, worst minute). Reconcile age turns red past 15 minutes, which is when the machine has stopped reconciling. Status is the share of the machine's scrapes that answered, the host exporter and, on a machine that runs it, Caddy: the word is the state now (up = all, partial = some, down = none) and the grey bars are the same share across the window, full height for all, a stub for none. A notch in the bars is an incident, and its position is when. The bar colour is constant and means nothing. Requests and 5xx read no data rather than zero when the Caddy scrape is dark, and stay empty on a machine without Caddy, such as a standby. Click a region to open its tab.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -53,10 +53,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "min by (region) (\n  sum by (region, node) (\n    up{service_name=~\"appliance-.*-(host|caddy)\", appliance=~\"$stage-.*\", region=~\"($region)\"}\n  )\n)\n",
+                        "expr": "label_join(\n  avg by (region, filone_machine) (\n    up{service_name=~\"appliance-.*-(host|caddy)\", appliance=~\"$stage-.*\", region=~\"($region)\"}\n  ),\n  \"row\", \" / \", \"region\", \"filone_machine\"\n)\n",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{region}}",
+                        "legendFormat": "{{row}}",
                         "range": true
                       }
                     },
@@ -77,10 +77,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "max by (region) (\n  time()\n  - deploy_last_success_timestamp{project=\"reconcile\", service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}\n)",
+                        "expr": "max by (row) (\n  label_join(\n    (\n      max by (region, filone_machine) (\n        time()\n        - deploy_last_success_timestamp{project=\"reconcile\", service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}\n      )\n    ),\n    \"row\", \" / \", \"region\", \"filone_machine\"\n  )\n)\n",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{region}}",
+                        "legendFormat": "{{row}}",
                         "range": true
                       }
                     },
@@ -101,10 +101,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "1 - avg by (region) (\n  rate(node_cpu_seconds_total{mode=\"idle\", service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}[5m])\n)",
+                        "expr": "max by (row) (\n  label_join(\n    (\n      1 - avg by (region, filone_machine) (\n        rate(node_cpu_seconds_total{mode=\"idle\", service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}[5m])\n      )\n    ),\n    \"row\", \" / \", \"region\", \"filone_machine\"\n  )\n)\n",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{region}}",
+                        "legendFormat": "{{row}}",
                         "range": true
                       }
                     },
@@ -125,10 +125,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "max by (region) (\n  1 - (\n    node_memory_MemAvailable_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}\n    + (\n      clamp_min(node_zfs_arc_size{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"} - node_zfs_arc_c_min{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}, 0)\n      or node_memory_MemAvailable_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"} * 0\n    )\n  )\n    / node_memory_MemTotal_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}\n)",
+                        "expr": "max by (row) (\n  label_join(\n    (\n      max by (region, filone_machine) (\n        1 - (\n          node_memory_MemAvailable_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}\n          + (\n            clamp_min(node_zfs_arc_size{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"} - node_zfs_arc_c_min{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}, 0)\n            or node_memory_MemAvailable_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"} * 0\n          )\n        )\n          / node_memory_MemTotal_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}\n      )\n    ),\n    \"row\", \" / \", \"region\", \"filone_machine\"\n  )\n)\n",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{region}}",
+                        "legendFormat": "{{row}}",
                         "range": true
                       }
                     },
@@ -149,10 +149,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "max by (region) (\n  1 - node_filesystem_avail_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", fstype!~\"tmpfs|vfat|squashfs|overlay\", mountpoint!~\"/boot.*\"}\n    / node_filesystem_size_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", fstype!~\"tmpfs|vfat|squashfs|overlay\", mountpoint!~\"/boot.*\"}\n)",
+                        "expr": "max by (row) (\n  label_join(\n    (\n      max by (region, filone_machine) (\n        1 - node_filesystem_avail_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", fstype!~\"tmpfs|vfat|squashfs|overlay|fuse.rclone\", mountpoint!~\"/boot.*\"}\n          / node_filesystem_size_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", fstype!~\"tmpfs|vfat|squashfs|overlay|fuse.rclone\", mountpoint!~\"/boot.*\"}\n      )\n    ),\n    \"row\", \" / \", \"region\", \"filone_machine\"\n  )\n)\n",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{region}}",
+                        "legendFormat": "{{row}}",
                         "range": true
                       }
                     },
@@ -173,10 +173,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "sum by (region) (\n  rate(caddy_http_request_duration_seconds_count{service_name=~\"appliance-.*-caddy\", appliance=~\"$stage-.*\", region=~\"($region)\"}[5m])\n) * 60",
+                        "expr": "max by (row) (\n  label_join(\n    (\n      sum by (region, filone_machine) (\n        rate(caddy_http_request_duration_seconds_count{service_name=~\"appliance-.*-caddy\", appliance=~\"$stage-.*\", region=~\"($region)\"}[5m])\n      ) * 60\n    ),\n    \"row\", \" / \", \"region\", \"filone_machine\"\n  )\n)\n",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{region}}",
+                        "legendFormat": "{{row}}",
                         "range": true
                       }
                     },
@@ -197,10 +197,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "sum by (region) (\n  rate(caddy_http_request_duration_seconds_count{service_name=~\"appliance-.*-caddy\", appliance=~\"$stage-.*\", region=~\"($region)\", code=~\"5..\"}[5m])\n) * 60\nor\nsum by (region) (\n  rate(caddy_http_request_duration_seconds_count{service_name=~\"appliance-.*-caddy\", appliance=~\"$stage-.*\", region=~\"($region)\"}[5m])\n) * 0",
+                        "expr": "max by (row) (\n  label_join(\n    (\n      sum by (region, filone_machine) (\n        rate(caddy_http_request_duration_seconds_count{service_name=~\"appliance-.*-caddy\", appliance=~\"$stage-.*\", region=~\"($region)\", code=~\"5..\"}[5m])\n      ) * 60\n      or\n      sum by (region, filone_machine) (\n        rate(caddy_http_request_duration_seconds_count{service_name=~\"appliance-.*-caddy\", appliance=~\"$stage-.*\", region=~\"($region)\"}[5m])\n      ) * 0\n    ),\n    \"row\", \" / \", \"region\", \"filone_machine\"\n  )\n)\n",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{region}}",
+                        "legendFormat": "{{row}}",
                         "range": true
                       }
                     },
@@ -244,7 +244,7 @@
                   "group": "joinByField",
                   "spec": {
                     "options": {
-                      "byField": "region",
+                      "byField": "row",
                       "mode": "outerTabular"
                     }
                   }
@@ -254,17 +254,20 @@
                   "group": "organize",
                   "spec": {
                     "options": {
-                      "excludeByName": {},
+                      "excludeByName": {
+                        "row": true
+                      },
                       "includeByName": {},
                       "indexByName": {
-                        "Trend #A": 1,
-                        "Trend #B": 2,
-                        "Trend #C": 3,
-                        "Trend #D": 4,
-                        "Trend #E": 5,
-                        "Trend #F": 6,
-                        "Trend #G": 7,
-                        "region": 0
+                        "region": 0,
+                        "filone_machine": 1,
+                        "Trend #A": 2,
+                        "Trend #B": 3,
+                        "Trend #C": 4,
+                        "Trend #D": 5,
+                        "Trend #E": 6,
+                        "Trend #F": 7,
+                        "Trend #G": 8
                       },
                       "renameByName": {
                         "Trend #A": "Status",
@@ -274,7 +277,8 @@
                         "Trend #E": "Disk",
                         "Trend #F": "Requests/min",
                         "Trend #G": "5xx/min",
-                        "region": "Region"
+                        "region": "Region",
+                        "filone_machine": "Machine"
                       }
                     }
                   }
@@ -354,6 +358,22 @@
                   {
                     "matcher": {
                       "id": "byName",
+                      "options": "filone_machine"
+                    },
+                    "properties": [
+                      {
+                        "id": "custom.width",
+                        "value": 90
+                      },
+                      {
+                        "id": "custom.align",
+                        "value": "left"
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
                       "options": "Trend #A"
                     },
                     "properties": [
@@ -376,11 +396,11 @@
                       },
                       {
                         "id": "min",
-                        "value": -0.2
+                        "value": -0.1
                       },
                       {
                         "id": "max",
-                        "value": 2
+                        "value": 1
                       },
                       {
                         "id": "color",
@@ -400,17 +420,24 @@
                                 "text": "down"
                               },
                               "1": {
-                                "color": "orange",
-                                "index": 1,
-                                "text": "partial"
-                              },
-                              "2": {
                                 "color": "green",
                                 "index": 2,
                                 "text": "up"
                               }
                             },
                             "type": "value"
+                          },
+                          {
+                            "options": {
+                              "from": 0.001,
+                              "to": 0.999,
+                              "result": {
+                                "color": "orange",
+                                "index": 1,
+                                "text": "partial"
+                              }
+                            },
+                            "type": "range"
                           }
                         ]
                       }
@@ -1120,10 +1147,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "time() - deploy_last_success_timestamp{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", project=~\"apps|platform|reconcile\"}",
+                        "expr": "time() - deploy_last_success_timestamp{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\", project=~\"apps|platform|reconcile\"}",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{project}} @ {{node}}",
+                        "legendFormat": "{{project}} @ {{node}}/{{filone_machine}}",
                         "range": true
                       }
                     },
@@ -1622,10 +1649,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "label_replace(\n  label_replace(\n    max by (node, instance, service_name) (\n      present_over_time(container_cpu_usage_seconds_total{service_name=~\"appliance-$stage-.*\", service_name!~\".*-postgres-init\", region=~\"($region)\"}[5m])\n    )\n    or\n    max by (node, instance, service_name) (\n      present_over_time(container_cpu_usage_seconds_total{service_name=~\"appliance-$stage-.*\", service_name!~\".*-postgres-init\", region=~\"($region)\"}[24h])\n    ) * 0,\n    \"container\", \"$1\", \"service_name\", \"appliance-$stage-$region-(.+)\"\n  ),\n  \"container\", \"$1\", \"instance\", \"[^/]+/[^/]+/(.+)\"\n)",
+                        "expr": "label_replace(\n  label_replace(\n    max by (node, filone_machine, instance, service_name) (\n      present_over_time(container_cpu_usage_seconds_total{service_name=~\"appliance-$stage-.*\", service_name!~\".*-postgres-init\", region=~\"($region)\", filone_machine=~\"($machine)\"}[5m])\n    )\n    or\n    max by (node, filone_machine, instance, service_name) (\n      present_over_time(container_cpu_usage_seconds_total{service_name=~\"appliance-$stage-.*\", service_name!~\".*-postgres-init\", region=~\"($region)\", filone_machine=~\"($machine)\"}[24h])\n    ) * 0,\n    \"container\", \"$1\", \"service_name\", \"appliance-$stage-$region-(.+)\"\n  ),\n  \"container\", \"$1\", \"instance\", \"[^/]+/[^/]+/(.+)\"\n)",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{container}} @ {{node}}",
+                        "legendFormat": "{{container}} @ {{node}}/{{filone_machine}}",
                         "range": true
                       }
                     },
@@ -1737,10 +1764,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "up{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}",
+                        "expr": "up{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\"}",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "host @ {{node}}",
+                        "legendFormat": "host @ {{node}}/{{filone_machine}}",
                         "range": true
                       }
                     },
@@ -1761,10 +1788,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "up{service_name=~\"appliance-.*-caddy\", appliance=~\"$stage-.*\", region=~\"($region)\"}",
+                        "expr": "up{service_name=~\"appliance-.*-caddy\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\"}",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "caddy @ {{node}}",
+                        "legendFormat": "caddy @ {{node}}/{{filone_machine}}",
                         "range": true
                       }
                     },
@@ -1856,8 +1883,8 @@
         "kind": "Panel",
         "spec": {
           "id": 4,
-          "title": "CPU",
-          "description": "Share of a core spent in each non-idle mode, averaged across cores. Stacked, so the top of the stack is total CPU busy.",
+          "title": "CPU, machine $machine",
+          "description": "Share of a core spent in each non-idle mode, averaged across cores. Stacked, so the top of the stack is total CPU busy. The panel repeats once per machine, so each stack is one machine's.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -1876,7 +1903,7 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "avg by (mode) (\n  rate(node_cpu_seconds_total{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", mode!=\"idle\"}[5m])\n)",
+                        "expr": "avg by (filone_machine, mode) (\n  rate(node_cpu_seconds_total{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\", mode!=\"idle\"}[5m])\n)",
                         "format": "time_series",
                         "instant": false,
                         "legendFormat": "{{mode}}",
@@ -1995,10 +2022,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "1 - (\n  node_memory_MemAvailable_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}\n  + (\n    clamp_min(node_zfs_arc_size{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"} - node_zfs_arc_c_min{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}, 0)\n    or node_memory_MemAvailable_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"} * 0\n  )\n)\n  / node_memory_MemTotal_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}",
+                        "expr": "1 - (\n  node_memory_MemAvailable_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\"}\n  + (\n    clamp_min(node_zfs_arc_size{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\"} - node_zfs_arc_c_min{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\"}, 0)\n    or node_memory_MemAvailable_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\"} * 0\n  )\n)\n  / node_memory_MemTotal_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\"}",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{node}}",
+                        "legendFormat": "{{node}}/{{filone_machine}}",
                         "range": true
                       }
                     },
@@ -2119,10 +2146,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "node_load1{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}",
+                        "expr": "node_load1{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\"}",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "1m",
+                        "legendFormat": "{{filone_machine}} 1m",
                         "range": true
                       }
                     },
@@ -2143,10 +2170,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "node_load5{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}",
+                        "expr": "node_load5{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\"}",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "5m",
+                        "legendFormat": "{{filone_machine}} 5m",
                         "range": true
                       }
                     },
@@ -2167,10 +2194,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "node_load15{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}",
+                        "expr": "node_load15{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\"}",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "15m",
+                        "legendFormat": "{{filone_machine}} 15m",
                         "range": true
                       }
                     },
@@ -2284,10 +2311,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "sum by (device) (\n  rate(node_disk_read_bytes_total{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}[5m])\n)",
+                        "expr": "sum by (filone_machine, device) (\n  rate(node_disk_read_bytes_total{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\"}[5m])\n)",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{device}} read",
+                        "legendFormat": "{{filone_machine}} {{device}} read",
                         "range": true
                       }
                     },
@@ -2308,10 +2335,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "sum by (device) (\n  rate(node_disk_written_bytes_total{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}[5m])\n)",
+                        "expr": "sum by (filone_machine, device) (\n  rate(node_disk_written_bytes_total{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\"}[5m])\n)",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{device}} write",
+                        "legendFormat": "{{filone_machine}} {{device}} write",
                         "range": true
                       }
                     },
@@ -2426,10 +2453,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "1 - node_filesystem_avail_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", fstype!~\"tmpfs|vfat|squashfs|overlay\", mountpoint!~\"/boot.*\"}\n  / node_filesystem_size_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", fstype!~\"tmpfs|vfat|squashfs|overlay\", mountpoint!~\"/boot.*\"}",
+                        "expr": "1 - node_filesystem_avail_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\", fstype!~\"tmpfs|vfat|squashfs|overlay|fuse.rclone\", mountpoint!~\"/boot.*\"}\n  / node_filesystem_size_bytes{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\", fstype!~\"tmpfs|vfat|squashfs|overlay|fuse.rclone\", mountpoint!~\"/boot.*\"}",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{mountpoint}}",
+                        "legendFormat": "{{filone_machine}} {{mountpoint}}",
                         "range": true
                       }
                     },
@@ -2550,10 +2577,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "1 - node_filesystem_files_free{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", fstype!~\"tmpfs|vfat|squashfs|overlay\", mountpoint!~\"/boot.*\"}\n  / node_filesystem_files{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", fstype!~\"tmpfs|vfat|squashfs|overlay\", mountpoint!~\"/boot.*\"}",
+                        "expr": "1 - node_filesystem_files_free{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\", fstype!~\"tmpfs|vfat|squashfs|overlay|fuse.rclone\", mountpoint!~\"/boot.*\"}\n  / node_filesystem_files{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\", fstype!~\"tmpfs|vfat|squashfs|overlay|fuse.rclone\", mountpoint!~\"/boot.*\"}",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{mountpoint}}",
+                        "legendFormat": "{{filone_machine}} {{mountpoint}}",
                         "range": true
                       }
                     },
@@ -3852,7 +3879,7 @@
         "spec": {
           "id": 28,
           "title": "Piri CommP queue",
-          "description": "Accepted blobs at the entry of Piri's aggregation pipeline, per node. Held blobs are waiting out pdp.aggregation.commp.delay (one hour by default) before their CommP is computed, so the line tracks the ingest rate times the delay. Due blobs are past the delay with no CommP task yet; the task engine claims them within a poll, so this line sits at zero, and one that keeps rising means claims have stopped.",
+          "description": "Accepted blobs at the entry of Piri's aggregation pipeline, per Piri. Held blobs are waiting out pdp.aggregation.commp.delay (one hour by default) before their CommP is computed, so the line tracks the ingest rate times the delay. Due blobs are past the delay with no CommP task yet. The task engine claims them within a poll while a CommP slot is free, so this line sits near zero outside upload bursts and rises while CommP runs at its max_tasks cap; one that keeps rising after a burst, with CommP below its cap, means claims have stopped.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -3871,10 +3898,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "max by (node) (piri_pdp_commp_held_blobs{job=\"forge/piri\", appliance=~\"$stage-.*\", region=~\"($region)\"})",
+                        "expr": "max by (instance) (piri_pdp_commp_held_blobs{job=\"forge/piri\", appliance=~\"$stage-.*\", region=~\"($region)\"})",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{node}} held",
+                        "legendFormat": "{{instance}} held",
                         "range": true
                       }
                     },
@@ -3895,10 +3922,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "max by (node) (piri_pdp_commp_due_blobs{job=\"forge/piri\", appliance=~\"$stage-.*\", region=~\"($region)\"})",
+                        "expr": "max by (instance) (piri_pdp_commp_due_blobs{job=\"forge/piri\", appliance=~\"$stage-.*\", region=~\"($region)\"})",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{node}} due",
+                        "legendFormat": "{{instance}} due",
                         "range": true
                       }
                     },
@@ -4046,6 +4073,282 @@
               "fieldConfig": {
                 "defaults": {
                   "unit": "short",
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "value": 0,
+                        "color": "green"
+                      }
+                    ]
+                  },
+                  "color": {
+                    "mode": "palette-classic-by-name"
+                  },
+                  "custom": {
+                    "axisBorderShow": false,
+                    "axisCenteredZero": false,
+                    "axisColorMode": "text",
+                    "axisLabel": "",
+                    "axisPlacement": "auto",
+                    "barAlignment": 0,
+                    "barWidthFactor": 0.6,
+                    "drawStyle": "line",
+                    "fillOpacity": 0,
+                    "gradientMode": "none",
+                    "hideFrom": {
+                      "legend": false,
+                      "tooltip": false,
+                      "viz": false
+                    },
+                    "insertNulls": false,
+                    "lineInterpolation": "linear",
+                    "lineWidth": 1,
+                    "pointSize": 5,
+                    "scaleDistribution": {
+                      "type": "linear"
+                    },
+                    "showPoints": "auto",
+                    "showValues": false,
+                    "spanNulls": false,
+                    "stacking": {
+                      "group": "A",
+                      "mode": "none"
+                    },
+                    "thresholdsStyle": {
+                      "mode": "off"
+                    }
+                  }
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
+      },
+      "panel-50": {
+        "kind": "Panel",
+        "spec": {
+          "id": 50,
+          "title": "Piri CommP tasks",
+          "description": "CommP tasks per Piri: claimed blobs are those whose task is running or waiting for a slot, and max tasks is that Piri's pdp.aggregation.commp.max_tasks cap, sized from the container's CPU quota. Claimed at or above the cap means CommP is running at full concurrency and new due blobs wait unclaimed, which shows on the CommP queue panel as due blobs.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "datasource": {
+                        "name": "grafanacloud-prom"
+                      },
+                      "spec": {
+                        "editorMode": "code",
+                        "exemplar": false,
+                        "expr": "max by (instance) (piri_pdp_commp_claimed_blobs{job=\"forge/piri\", appliance=~\"$stage-.*\", region=~\"($region)\"})",
+                        "format": "time_series",
+                        "instant": false,
+                        "legendFormat": "{{instance}} claimed",
+                        "range": true
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "datasource": {
+                        "name": "grafanacloud-prom"
+                      },
+                      "spec": {
+                        "editorMode": "code",
+                        "exemplar": false,
+                        "expr": "max by (instance) (piri_pdp_commp_max_tasks{job=\"forge/piri\", appliance=~\"$stage-.*\", region=~\"($region)\"})",
+                        "format": "time_series",
+                        "instant": false,
+                        "legendFormat": "{{instance}} max tasks",
+                        "range": true
+                      }
+                    },
+                    "refId": "B",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "timeseries",
+            "version": "13.3.0-35049663052",
+            "spec": {
+              "options": {
+                "legend": {
+                  "calcs": [],
+                  "displayMode": "list",
+                  "placement": "bottom",
+                  "showLegend": true
+                },
+                "tooltip": {
+                  "hideZeros": false,
+                  "mode": "multi",
+                  "sort": "desc"
+                }
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "short",
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "value": 0,
+                        "color": "green"
+                      }
+                    ]
+                  },
+                  "color": {
+                    "mode": "palette-classic-by-name"
+                  },
+                  "custom": {
+                    "axisBorderShow": false,
+                    "axisCenteredZero": false,
+                    "axisColorMode": "text",
+                    "axisLabel": "",
+                    "axisPlacement": "auto",
+                    "barAlignment": 0,
+                    "barWidthFactor": 0.6,
+                    "drawStyle": "line",
+                    "fillOpacity": 0,
+                    "gradientMode": "none",
+                    "hideFrom": {
+                      "legend": false,
+                      "tooltip": false,
+                      "viz": false
+                    },
+                    "insertNulls": false,
+                    "lineInterpolation": "linear",
+                    "lineWidth": 1,
+                    "pointSize": 5,
+                    "scaleDistribution": {
+                      "type": "linear"
+                    },
+                    "showPoints": "auto",
+                    "showValues": false,
+                    "spanNulls": false,
+                    "stacking": {
+                      "group": "A",
+                      "mode": "none"
+                    },
+                    "thresholdsStyle": {
+                      "mode": "off"
+                    }
+                  }
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
+      },
+      "panel-51": {
+        "kind": "Panel",
+        "spec": {
+          "id": 51,
+          "title": "Piri CommP lag",
+          "description": "How long past pdp.aggregation.commp.delay the oldest blob in each CommP stage has been, per Piri. Claimed is the oldest blob whose CommP task is running or waiting for a slot; due is the oldest one no task has claimed yet. While the max_tasks cap keeps up, claimed stays around one CommP's duration and due near zero. During an upload burst larger than the cap both climb and then fall once the burst drains; a claimed age that keeps growing after the burst means the cap is below that Piri's ingest rate.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "datasource": {
+                        "name": "grafanacloud-prom"
+                      },
+                      "spec": {
+                        "editorMode": "code",
+                        "exemplar": false,
+                        "expr": "max by (instance) (piri_pdp_commp_claimed_blobs_oldest_seconds{job=\"forge/piri\", appliance=~\"$stage-.*\", region=~\"($region)\"})",
+                        "format": "time_series",
+                        "instant": false,
+                        "legendFormat": "{{instance}} claimed",
+                        "range": true
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "datasource": {
+                        "name": "grafanacloud-prom"
+                      },
+                      "spec": {
+                        "editorMode": "code",
+                        "exemplar": false,
+                        "expr": "max by (instance) (piri_pdp_commp_due_blobs_oldest_seconds{job=\"forge/piri\", appliance=~\"$stage-.*\", region=~\"($region)\"})",
+                        "format": "time_series",
+                        "instant": false,
+                        "legendFormat": "{{instance}} due",
+                        "range": true
+                      }
+                    },
+                    "refId": "B",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "timeseries",
+            "version": "13.3.0-35049663052",
+            "spec": {
+              "options": {
+                "legend": {
+                  "calcs": [],
+                  "displayMode": "list",
+                  "placement": "bottom",
+                  "showLegend": true
+                },
+                "tooltip": {
+                  "hideZeros": false,
+                  "mode": "multi",
+                  "sort": "desc"
+                }
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "s",
                   "thresholds": {
                     "mode": "absolute",
                     "steps": [
@@ -4709,7 +5012,7 @@
         "spec": {
           "id": 34,
           "title": "Ingot unshipped catalog age",
-          "description": "How long the oldest catalog block journaled in Postgres has waited for its segment to ship to Forge, per node. Ingot journals each commit's new catalog blocks until their segment ships, and segments seal within seconds and ship right after, so this stays near zero. A value that keeps climbing means a segment has not shipped: the blocks are safe in Postgres, but that part of the catalog is not reaching Forge. The 'Ingot catalog shipping has stalled' alert fires above 30 minutes.",
+          "description": "How long the oldest catalog block journaled in Postgres has waited for its segment to ship to Forge, per node. Ingot journals each commit's new catalog blocks until their segment ships, and segments seal within seconds and ship right after, so this stays near zero. A value that keeps climbing means a segment has not shipped: the blocks are safe in Postgres, but that part of the catalog is not reaching Forge. The 'Ingot catalog shipping has stalled' alert fires above 30 minutes, or 72 hours in staging.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -5931,7 +6234,7 @@
         "spec": {
           "id": 45,
           "title": "Ingot failed requests by S3 operation",
-          "description": "S3 requests per second that ended in a 4xx or 5xx outcome, by operation. A CompleteMultipartUpload that fails after its keepalive response started answers HTTP 200 but counts here, so these can exceed Caddy's error counts.",
+          "description": "S3 requests per second that ended in a 4xx or 5xx outcome, by operation. A 5xx also names its reason: the S3 error code, the step that failed (blob_allocate, blob_put, blob_accept, forge_read), or postgres, canceled, timeout, panic or other. A 5xx from an Ingot older than fil-forge/ingot#546 has no reason. A CompleteMultipartUpload that fails after its keepalive response started answers HTTP 200 but counts here, so these can exceed Caddy's error counts.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -5950,10 +6253,10 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "sum by (action, status_class) (rate(ingot_s3_requests_total{service_name=~\"appliance-.*-ingot\", appliance=~\"$stage-.*\", region=~\"($region)\", status_class=~\"4xx|5xx\"}[5m]))",
+                        "expr": "sum by (action, status_class, reason) (rate(ingot_s3_requests_total{service_name=~\"appliance-.*-ingot\", appliance=~\"$stage-.*\", region=~\"($region)\", status_class=~\"4xx|5xx\"}[5m]))",
                         "format": "time_series",
                         "instant": false,
-                        "legendFormat": "{{action}} {{status_class}}",
+                        "legendFormat": "{{action}} {{status_class}} {{reason}}",
                         "range": true
                       }
                     },
@@ -6543,6 +6846,1128 @@
             }
           }
         }
+      },
+      "panel-52": {
+        "kind": "Panel",
+        "spec": {
+          "id": 52,
+          "title": "Ingot Postgres: statement time",
+          "description": "How long Ingot's Postgres statements took, over 5 minutes. Every commit makes several, and those that write wait for Postgres to flush to the data drives, so this rises with drive busy time. Under a millisecond on a quiet node.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "datasource": {
+                        "name": "grafanacloud-prom"
+                      },
+                      "spec": {
+                        "editorMode": "code",
+                        "exemplar": false,
+                        "expr": "histogram_quantile(0.99, sum by (le) (rate(db_client_operation_duration_seconds_bucket{service_name=~\"appliance-.*-ingot\", appliance=~\"$stage-.*\", region=~\"($region)\", pgx_operation_type=~\"query|batch\"}[5m])))",
+                        "format": "time_series",
+                        "instant": false,
+                        "legendFormat": "p99",
+                        "range": true
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "datasource": {
+                        "name": "grafanacloud-prom"
+                      },
+                      "spec": {
+                        "editorMode": "code",
+                        "exemplar": false,
+                        "expr": "sum(rate(db_client_operation_duration_seconds_sum{service_name=~\"appliance-.*-ingot\", appliance=~\"$stage-.*\", region=~\"($region)\", pgx_operation_type=~\"query|batch\"}[5m])) / sum(rate(db_client_operation_duration_seconds_count{service_name=~\"appliance-.*-ingot\", appliance=~\"$stage-.*\", region=~\"($region)\", pgx_operation_type=~\"query|batch\"}[5m]))",
+                        "format": "time_series",
+                        "instant": false,
+                        "legendFormat": "mean",
+                        "range": true
+                      }
+                    },
+                    "refId": "B",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "timeseries",
+            "version": "13.3.0-35049663052",
+            "spec": {
+              "options": {
+                "legend": {
+                  "calcs": [],
+                  "displayMode": "list",
+                  "placement": "bottom",
+                  "showLegend": true
+                },
+                "tooltip": {
+                  "hideZeros": false,
+                  "mode": "multi",
+                  "sort": "desc"
+                }
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "s",
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "value": 0,
+                        "color": "green"
+                      }
+                    ]
+                  },
+                  "color": {
+                    "mode": "palette-classic-by-name"
+                  },
+                  "custom": {
+                    "axisBorderShow": false,
+                    "axisCenteredZero": false,
+                    "axisColorMode": "text",
+                    "axisLabel": "",
+                    "axisPlacement": "auto",
+                    "barAlignment": 0,
+                    "barWidthFactor": 0.6,
+                    "drawStyle": "line",
+                    "fillOpacity": 0,
+                    "gradientMode": "none",
+                    "hideFrom": {
+                      "legend": false,
+                      "tooltip": false,
+                      "viz": false
+                    },
+                    "insertNulls": false,
+                    "lineInterpolation": "linear",
+                    "lineWidth": 1,
+                    "pointSize": 5,
+                    "scaleDistribution": {
+                      "type": "linear"
+                    },
+                    "showPoints": "auto",
+                    "showValues": false,
+                    "spanNulls": false,
+                    "stacking": {
+                      "group": "A",
+                      "mode": "none"
+                    },
+                    "thresholdsStyle": {
+                      "mode": "off"
+                    }
+                  }
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
+      },
+      "panel-53": {
+        "kind": "Panel",
+        "spec": {
+          "id": 53,
+          "title": "Ingot Postgres pool: wait for a connection",
+          "description": "How long Ingot waited to take a connection from its Postgres pool, over 5 minutes. It stays near zero while the pool has a free connection and grows when every connection is in use.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "datasource": {
+                        "name": "grafanacloud-prom"
+                      },
+                      "spec": {
+                        "editorMode": "code",
+                        "exemplar": false,
+                        "expr": "histogram_quantile(0.99, sum by (le) (rate(db_client_operation_duration_seconds_bucket{service_name=~\"appliance-.*-ingot\", appliance=~\"$stage-.*\", region=~\"($region)\", pgx_operation_type=\"acquire\"}[5m])))",
+                        "format": "time_series",
+                        "instant": false,
+                        "legendFormat": "p99",
+                        "range": true
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "datasource": {
+                        "name": "grafanacloud-prom"
+                      },
+                      "spec": {
+                        "editorMode": "code",
+                        "exemplar": false,
+                        "expr": "sum(rate(db_client_operation_duration_seconds_sum{service_name=~\"appliance-.*-ingot\", appliance=~\"$stage-.*\", region=~\"($region)\", pgx_operation_type=\"acquire\"}[5m])) / sum(rate(db_client_operation_duration_seconds_count{service_name=~\"appliance-.*-ingot\", appliance=~\"$stage-.*\", region=~\"($region)\", pgx_operation_type=\"acquire\"}[5m]))",
+                        "format": "time_series",
+                        "instant": false,
+                        "legendFormat": "mean",
+                        "range": true
+                      }
+                    },
+                    "refId": "B",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "timeseries",
+            "version": "13.3.0-35049663052",
+            "spec": {
+              "options": {
+                "legend": {
+                  "calcs": [],
+                  "displayMode": "list",
+                  "placement": "bottom",
+                  "showLegend": true
+                },
+                "tooltip": {
+                  "hideZeros": false,
+                  "mode": "multi",
+                  "sort": "desc"
+                }
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "s",
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "value": 0,
+                        "color": "green"
+                      }
+                    ]
+                  },
+                  "color": {
+                    "mode": "palette-classic-by-name"
+                  },
+                  "custom": {
+                    "axisBorderShow": false,
+                    "axisCenteredZero": false,
+                    "axisColorMode": "text",
+                    "axisLabel": "",
+                    "axisPlacement": "auto",
+                    "barAlignment": 0,
+                    "barWidthFactor": 0.6,
+                    "drawStyle": "line",
+                    "fillOpacity": 0,
+                    "gradientMode": "none",
+                    "hideFrom": {
+                      "legend": false,
+                      "tooltip": false,
+                      "viz": false
+                    },
+                    "insertNulls": false,
+                    "lineInterpolation": "linear",
+                    "lineWidth": 1,
+                    "pointSize": 5,
+                    "scaleDistribution": {
+                      "type": "linear"
+                    },
+                    "showPoints": "auto",
+                    "showValues": false,
+                    "spanNulls": false,
+                    "stacking": {
+                      "group": "A",
+                      "mode": "none"
+                    },
+                    "thresholdsStyle": {
+                      "mode": "off"
+                    }
+                  }
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
+      },
+      "panel-54": {
+        "kind": "Panel",
+        "spec": {
+          "id": 54,
+          "title": "Drive busy time",
+          "description": "Share of each 5 minutes a block device spent serving requests, from the diskstats collector. Postgres, Ingot's catalog log and the stored data share the data drives, so a bulk upload that keeps them busy slows every commit.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "datasource": {
+                        "name": "grafanacloud-prom"
+                      },
+                      "spec": {
+                        "editorMode": "code",
+                        "exemplar": false,
+                        "expr": "sum by (filone_machine, device) (\n  rate(node_disk_io_time_seconds_total{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\", filone_machine=~\"($machine)\"}[5m])\n)",
+                        "format": "time_series",
+                        "instant": false,
+                        "legendFormat": "{{filone_machine}} {{device}}",
+                        "range": true
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "timeseries",
+            "version": "13.3.0-35049663052",
+            "spec": {
+              "options": {
+                "legend": {
+                  "calcs": [],
+                  "displayMode": "list",
+                  "placement": "bottom",
+                  "showLegend": true
+                },
+                "tooltip": {
+                  "hideZeros": false,
+                  "mode": "multi",
+                  "sort": "desc"
+                }
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "percentunit",
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "value": 0,
+                        "color": "green"
+                      }
+                    ]
+                  },
+                  "color": {
+                    "mode": "palette-classic-by-name"
+                  },
+                  "custom": {
+                    "axisBorderShow": false,
+                    "axisCenteredZero": false,
+                    "axisColorMode": "text",
+                    "axisLabel": "",
+                    "axisPlacement": "auto",
+                    "barAlignment": 0,
+                    "barWidthFactor": 0.6,
+                    "drawStyle": "line",
+                    "fillOpacity": 0,
+                    "gradientMode": "none",
+                    "hideFrom": {
+                      "legend": false,
+                      "tooltip": false,
+                      "viz": false
+                    },
+                    "insertNulls": false,
+                    "lineInterpolation": "linear",
+                    "lineWidth": 1,
+                    "pointSize": 5,
+                    "scaleDistribution": {
+                      "type": "linear"
+                    },
+                    "showPoints": "auto",
+                    "showValues": false,
+                    "spanNulls": false,
+                    "stacking": {
+                      "group": "A",
+                      "mode": "none"
+                    },
+                    "thresholdsStyle": {
+                      "mode": "off"
+                    }
+                  }
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
+      },
+      "panel-55": {
+        "kind": "Panel",
+        "spec": {
+          "id": 55,
+          "title": "Ingot catalog log: write and sync time",
+          "description": "How long Ingot took to write a commit's catalog blocks to its bucket's log and sync them to disk, over 5 minutes. Every commit waits for it. A millisecond or two on a quiet node; it rises with drive busy time.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "datasource": {
+                        "name": "grafanacloud-prom"
+                      },
+                      "spec": {
+                        "editorMode": "code",
+                        "exemplar": false,
+                        "expr": "histogram_quantile(0.99, sum by (le) (rate(ingot_catalog_append_duration_seconds_bucket{service_name=~\"appliance-.*-ingot\", appliance=~\"$stage-.*\", region=~\"($region)\"}[5m])))",
+                        "format": "time_series",
+                        "instant": false,
+                        "legendFormat": "p99",
+                        "range": true
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "datasource": {
+                        "name": "grafanacloud-prom"
+                      },
+                      "spec": {
+                        "editorMode": "code",
+                        "exemplar": false,
+                        "expr": "sum(rate(ingot_catalog_append_duration_seconds_sum{service_name=~\"appliance-.*-ingot\", appliance=~\"$stage-.*\", region=~\"($region)\"}[5m])) / sum(rate(ingot_catalog_append_duration_seconds_count{service_name=~\"appliance-.*-ingot\", appliance=~\"$stage-.*\", region=~\"($region)\"}[5m]))",
+                        "format": "time_series",
+                        "instant": false,
+                        "legendFormat": "mean",
+                        "range": true
+                      }
+                    },
+                    "refId": "B",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "timeseries",
+            "version": "13.3.0-35049663052",
+            "spec": {
+              "options": {
+                "legend": {
+                  "calcs": [],
+                  "displayMode": "list",
+                  "placement": "bottom",
+                  "showLegend": true
+                },
+                "tooltip": {
+                  "hideZeros": false,
+                  "mode": "multi",
+                  "sort": "desc"
+                }
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "s",
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "value": 0,
+                        "color": "green"
+                      }
+                    ]
+                  },
+                  "color": {
+                    "mode": "palette-classic-by-name"
+                  },
+                  "custom": {
+                    "axisBorderShow": false,
+                    "axisCenteredZero": false,
+                    "axisColorMode": "text",
+                    "axisLabel": "",
+                    "axisPlacement": "auto",
+                    "barAlignment": 0,
+                    "barWidthFactor": 0.6,
+                    "drawStyle": "line",
+                    "fillOpacity": 0,
+                    "gradientMode": "none",
+                    "hideFrom": {
+                      "legend": false,
+                      "tooltip": false,
+                      "viz": false
+                    },
+                    "insertNulls": false,
+                    "lineInterpolation": "linear",
+                    "lineWidth": 1,
+                    "pointSize": 5,
+                    "scaleDistribution": {
+                      "type": "linear"
+                    },
+                    "showPoints": "auto",
+                    "showValues": false,
+                    "spanNulls": false,
+                    "stacking": {
+                      "group": "A",
+                      "mode": "none"
+                    },
+                    "thresholdsStyle": {
+                      "mode": "off"
+                    }
+                  }
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
+      },
+      "panel-56": {
+        "kind": "Panel",
+        "spec": {
+          "id": 56,
+          "title": "Piri bytes kept by aggregates after release",
+          "description": "Padded bytes of blobs pending removal that their aggregate root keeps stored and proven because another of its sub-pieces is live, per node, as of the last removal sweep. Each sub-piece counts once. This is what aggregation costs in storage: a rise with few root deletions means aggregates are too large for how blobs are released. The gauge holds its last value between sweeps.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "datasource": {
+                        "name": "grafanacloud-prom"
+                      },
+                      "spec": {
+                        "editorMode": "code",
+                        "exemplar": false,
+                        "expr": "max by (node) (piri_pdp_pending_removal_retained_bytes{job=\"forge/piri\", appliance=~\"$stage-.*\", region=~\"($region)\"})",
+                        "format": "time_series",
+                        "instant": false,
+                        "legendFormat": "{{node}}",
+                        "range": true
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "timeseries",
+            "version": "13.3.0-35049663052",
+            "spec": {
+              "options": {
+                "legend": {
+                  "calcs": [],
+                  "displayMode": "list",
+                  "placement": "bottom",
+                  "showLegend": true
+                },
+                "tooltip": {
+                  "hideZeros": false,
+                  "mode": "multi",
+                  "sort": "desc"
+                }
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "bytes",
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "value": 0,
+                        "color": "green"
+                      }
+                    ]
+                  },
+                  "color": {
+                    "mode": "palette-classic-by-name"
+                  },
+                  "custom": {
+                    "axisBorderShow": false,
+                    "axisCenteredZero": false,
+                    "axisColorMode": "text",
+                    "axisLabel": "",
+                    "axisPlacement": "auto",
+                    "barAlignment": 0,
+                    "barWidthFactor": 0.6,
+                    "drawStyle": "line",
+                    "fillOpacity": 0,
+                    "gradientMode": "none",
+                    "hideFrom": {
+                      "legend": false,
+                      "tooltip": false,
+                      "viz": false
+                    },
+                    "insertNulls": false,
+                    "lineInterpolation": "linear",
+                    "lineWidth": 1,
+                    "pointSize": 5,
+                    "scaleDistribution": {
+                      "type": "linear"
+                    },
+                    "showPoints": "auto",
+                    "showValues": false,
+                    "spanNulls": false,
+                    "stacking": {
+                      "group": "A",
+                      "mode": "none"
+                    },
+                    "thresholdsStyle": {
+                      "mode": "off"
+                    }
+                  }
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
+      },
+      "panel-57": {
+        "kind": "Panel",
+        "spec": {
+          "id": 57,
+          "title": "Piri aggregate root deletions scheduled",
+          "description": "On-chain deletions the removal sweep scheduled, per day and per node, for aggregate roots whose every sub-piece was released. A failed deletion is scheduled, and counted, again.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "datasource": {
+                        "name": "grafanacloud-prom"
+                      },
+                      "spec": {
+                        "editorMode": "code",
+                        "exemplar": false,
+                        "expr": "sum by (node) (increase(piri_pdp_root_deletions_scheduled_total{job=\"forge/piri\", appliance=~\"$stage-.*\", region=~\"($region)\"}[1d]))",
+                        "format": "time_series",
+                        "instant": false,
+                        "legendFormat": "{{node}}",
+                        "range": true
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "timeseries",
+            "version": "13.3.0-35049663052",
+            "spec": {
+              "options": {
+                "legend": {
+                  "calcs": [],
+                  "displayMode": "list",
+                  "placement": "bottom",
+                  "showLegend": true
+                },
+                "tooltip": {
+                  "hideZeros": false,
+                  "mode": "multi",
+                  "sort": "desc"
+                }
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "short",
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "value": 0,
+                        "color": "green"
+                      }
+                    ]
+                  },
+                  "color": {
+                    "mode": "palette-classic-by-name"
+                  },
+                  "custom": {
+                    "axisBorderShow": false,
+                    "axisCenteredZero": false,
+                    "axisColorMode": "text",
+                    "axisLabel": "",
+                    "axisPlacement": "auto",
+                    "barAlignment": 0,
+                    "barWidthFactor": 0.6,
+                    "drawStyle": "line",
+                    "fillOpacity": 0,
+                    "gradientMode": "none",
+                    "hideFrom": {
+                      "legend": false,
+                      "tooltip": false,
+                      "viz": false
+                    },
+                    "insertNulls": false,
+                    "lineInterpolation": "linear",
+                    "lineWidth": 1,
+                    "pointSize": 5,
+                    "scaleDistribution": {
+                      "type": "linear"
+                    },
+                    "showPoints": "auto",
+                    "showValues": false,
+                    "spanNulls": false,
+                    "stacking": {
+                      "group": "A",
+                      "mode": "none"
+                    },
+                    "thresholdsStyle": {
+                      "mode": "off"
+                    }
+                  }
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
+      },
+      "panel-58": {
+        "kind": "Panel",
+        "spec": {
+          "id": 58,
+          "title": "Ingot small-object throughput",
+          "description": "Objects under 1 MiB read and written per second, by how their body is stored: blob (a region that does not code), copies (stripes of 3 full copies, every body under 5 MiB in a region that codes) or coded. Counts only reads sent whole and writes that succeeded. This is what decides whether storing very small objects in the catalog is worth building.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "datasource": {
+                        "name": "grafanacloud-prom"
+                      },
+                      "spec": {
+                        "editorMode": "code",
+                        "exemplar": false,
+                        "expr": "sum by (storage) (rate(ingot_s3_object_read_duration_seconds_count{service_name=~\"appliance-.*-ingot\", appliance=~\"$stage-.*\", region=~\"($region)\", size_class=\"under_1MiB\"}[5m]))",
+                        "format": "time_series",
+                        "instant": false,
+                        "legendFormat": "GetObject {{storage}}",
+                        "range": true
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "datasource": {
+                        "name": "grafanacloud-prom"
+                      },
+                      "spec": {
+                        "editorMode": "code",
+                        "exemplar": false,
+                        "expr": "sum by (action, storage) (rate(ingot_s3_object_write_duration_seconds_count{service_name=~\"appliance-.*-ingot\", appliance=~\"$stage-.*\", region=~\"($region)\", size_class=\"under_1MiB\"}[5m]))",
+                        "format": "time_series",
+                        "instant": false,
+                        "legendFormat": "{{action}} {{storage}}",
+                        "range": true
+                      }
+                    },
+                    "refId": "B",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "timeseries",
+            "version": "13.3.0-35049663052",
+            "spec": {
+              "options": {
+                "legend": {
+                  "calcs": [],
+                  "displayMode": "list",
+                  "placement": "bottom",
+                  "showLegend": true
+                },
+                "tooltip": {
+                  "hideZeros": false,
+                  "mode": "multi",
+                  "sort": "desc"
+                }
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "reqps",
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "value": 0,
+                        "color": "green"
+                      }
+                    ]
+                  },
+                  "color": {
+                    "mode": "palette-classic-by-name"
+                  },
+                  "custom": {
+                    "axisBorderShow": false,
+                    "axisCenteredZero": false,
+                    "axisColorMode": "text",
+                    "axisLabel": "",
+                    "axisPlacement": "auto",
+                    "barAlignment": 0,
+                    "barWidthFactor": 0.6,
+                    "drawStyle": "line",
+                    "fillOpacity": 0,
+                    "gradientMode": "none",
+                    "hideFrom": {
+                      "legend": false,
+                      "tooltip": false,
+                      "viz": false
+                    },
+                    "insertNulls": false,
+                    "lineInterpolation": "linear",
+                    "lineWidth": 1,
+                    "pointSize": 5,
+                    "scaleDistribution": {
+                      "type": "linear"
+                    },
+                    "showPoints": "auto",
+                    "showValues": false,
+                    "spanNulls": false,
+                    "stacking": {
+                      "group": "A",
+                      "mode": "none"
+                    },
+                    "thresholdsStyle": {
+                      "mode": "off"
+                    }
+                  }
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
+      },
+      "panel-59": {
+        "kind": "Panel",
+        "spec": {
+          "id": 59,
+          "title": "Ingot object read latency: first byte (p99)",
+          "description": "Time from a GetObject reaching ingot to the first byte of its body, 99th percentile, for healthy reads served from storage nodes, by storage form and size. Compare blob with coded to see what coding costs a read, and one region's cell cap with another's.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "datasource": {
+                        "name": "grafanacloud-prom"
+                      },
+                      "spec": {
+                        "editorMode": "code",
+                        "exemplar": false,
+                        "expr": "histogram_quantile(0.99, sum by (le, storage, size_class) (rate(ingot_s3_object_read_first_byte_seconds_bucket{service_name=~\"appliance-.*-ingot\", appliance=~\"$stage-.*\", region=~\"($region)\", tier=\"network\", outcome=\"healthy\"}[5m])))",
+                        "format": "time_series",
+                        "instant": false,
+                        "legendFormat": "{{storage}} {{size_class}}",
+                        "range": true
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "timeseries",
+            "version": "13.3.0-35049663052",
+            "spec": {
+              "options": {
+                "legend": {
+                  "calcs": [],
+                  "displayMode": "list",
+                  "placement": "bottom",
+                  "showLegend": true
+                },
+                "tooltip": {
+                  "hideZeros": false,
+                  "mode": "multi",
+                  "sort": "desc"
+                }
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "s",
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "value": 0,
+                        "color": "green"
+                      }
+                    ]
+                  },
+                  "color": {
+                    "mode": "palette-classic-by-name"
+                  },
+                  "custom": {
+                    "axisBorderShow": false,
+                    "axisCenteredZero": false,
+                    "axisColorMode": "text",
+                    "axisLabel": "",
+                    "axisPlacement": "auto",
+                    "barAlignment": 0,
+                    "barWidthFactor": 0.6,
+                    "drawStyle": "line",
+                    "fillOpacity": 0,
+                    "gradientMode": "none",
+                    "hideFrom": {
+                      "legend": false,
+                      "tooltip": false,
+                      "viz": false
+                    },
+                    "insertNulls": false,
+                    "lineInterpolation": "linear",
+                    "lineWidth": 1,
+                    "pointSize": 5,
+                    "scaleDistribution": {
+                      "type": "linear"
+                    },
+                    "showPoints": "auto",
+                    "showValues": false,
+                    "spanNulls": false,
+                    "stacking": {
+                      "group": "A",
+                      "mode": "none"
+                    },
+                    "thresholdsStyle": {
+                      "mode": "off"
+                    }
+                  }
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
+      },
+      "panel-60": {
+        "kind": "Panel",
+        "spec": {
+          "id": 60,
+          "title": "Ingot degraded read latency (p99)",
+          "description": "Time from a GetObject reaching ingot to the last byte of a coded body, 99th percentile, by whether the read had to go around a failed piece (degraded) or not (healthy). A node that is down is refused fast; a slow one costs ingot's first-byte timeout (5 s) before the read moves on.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "datasource": {
+                        "name": "grafanacloud-prom"
+                      },
+                      "spec": {
+                        "editorMode": "code",
+                        "exemplar": false,
+                        "expr": "histogram_quantile(0.99, sum by (le, outcome) (rate(ingot_s3_object_read_duration_seconds_bucket{service_name=~\"appliance-.*-ingot\", appliance=~\"$stage-.*\", region=~\"($region)\", storage=\"coded\", tier=\"network\"}[5m])))",
+                        "format": "time_series",
+                        "instant": false,
+                        "legendFormat": "{{outcome}}",
+                        "range": true
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "timeseries",
+            "version": "13.3.0-35049663052",
+            "spec": {
+              "options": {
+                "legend": {
+                  "calcs": [],
+                  "displayMode": "list",
+                  "placement": "bottom",
+                  "showLegend": true
+                },
+                "tooltip": {
+                  "hideZeros": false,
+                  "mode": "multi",
+                  "sort": "desc"
+                }
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "s",
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "value": 0,
+                        "color": "green"
+                      }
+                    ]
+                  },
+                  "color": {
+                    "mode": "palette-classic-by-name"
+                  },
+                  "custom": {
+                    "axisBorderShow": false,
+                    "axisCenteredZero": false,
+                    "axisColorMode": "text",
+                    "axisLabel": "",
+                    "axisPlacement": "auto",
+                    "barAlignment": 0,
+                    "barWidthFactor": 0.6,
+                    "drawStyle": "line",
+                    "fillOpacity": 0,
+                    "gradientMode": "none",
+                    "hideFrom": {
+                      "legend": false,
+                      "tooltip": false,
+                      "viz": false
+                    },
+                    "insertNulls": false,
+                    "lineInterpolation": "linear",
+                    "lineWidth": 1,
+                    "pointSize": 5,
+                    "scaleDistribution": {
+                      "type": "linear"
+                    },
+                    "showPoints": "auto",
+                    "showValues": false,
+                    "spanNulls": false,
+                    "stacking": {
+                      "group": "A",
+                      "mode": "none"
+                    },
+                    "thresholdsStyle": {
+                      "mode": "off"
+                    }
+                  }
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
       }
     },
     "layout": {
@@ -6707,6 +8132,11 @@
                                   "element": {
                                     "kind": "ElementReference",
                                     "name": "panel-4"
+                                  },
+                                  "repeat": {
+                                    "mode": "variable",
+                                    "value": "machine",
+                                    "direction": "v"
                                   }
                                 }
                               },
@@ -7067,6 +8497,58 @@
                                 "spec": {
                                   "x": 0,
                                   "y": 88,
+                                  "width": 6,
+                                  "height": 8,
+                                  "element": {
+                                    "kind": "ElementReference",
+                                    "name": "panel-52"
+                                  }
+                                }
+                              },
+                              {
+                                "kind": "GridLayoutItem",
+                                "spec": {
+                                  "x": 6,
+                                  "y": 88,
+                                  "width": 6,
+                                  "height": 8,
+                                  "element": {
+                                    "kind": "ElementReference",
+                                    "name": "panel-55"
+                                  }
+                                }
+                              },
+                              {
+                                "kind": "GridLayoutItem",
+                                "spec": {
+                                  "x": 12,
+                                  "y": 88,
+                                  "width": 6,
+                                  "height": 8,
+                                  "element": {
+                                    "kind": "ElementReference",
+                                    "name": "panel-53"
+                                  }
+                                }
+                              },
+                              {
+                                "kind": "GridLayoutItem",
+                                "spec": {
+                                  "x": 18,
+                                  "y": 88,
+                                  "width": 6,
+                                  "height": 8,
+                                  "element": {
+                                    "kind": "ElementReference",
+                                    "name": "panel-54"
+                                  }
+                                }
+                              },
+                              {
+                                "kind": "GridLayoutItem",
+                                "spec": {
+                                  "x": 0,
+                                  "y": 96,
                                   "width": 12,
                                   "height": 8,
                                   "element": {
@@ -7079,7 +8561,7 @@
                                 "kind": "GridLayoutItem",
                                 "spec": {
                                   "x": 12,
-                                  "y": 88,
+                                  "y": 96,
                                   "width": 12,
                                   "height": 8,
                                   "element": {
@@ -7092,12 +8574,51 @@
                                 "kind": "GridLayoutItem",
                                 "spec": {
                                   "x": 0,
-                                  "y": 96,
+                                  "y": 104,
                                   "width": 24,
                                   "height": 8,
                                   "element": {
                                     "kind": "ElementReference",
                                     "name": "panel-41"
+                                  }
+                                }
+                              },
+                              {
+                                "kind": "GridLayoutItem",
+                                "spec": {
+                                  "x": 0,
+                                  "y": 112,
+                                  "width": 8,
+                                  "height": 8,
+                                  "element": {
+                                    "kind": "ElementReference",
+                                    "name": "panel-58"
+                                  }
+                                }
+                              },
+                              {
+                                "kind": "GridLayoutItem",
+                                "spec": {
+                                  "x": 8,
+                                  "y": 112,
+                                  "width": 8,
+                                  "height": 8,
+                                  "element": {
+                                    "kind": "ElementReference",
+                                    "name": "panel-59"
+                                  }
+                                }
+                              },
+                              {
+                                "kind": "GridLayoutItem",
+                                "spec": {
+                                  "x": 16,
+                                  "y": 112,
+                                  "width": 8,
+                                  "height": 8,
+                                  "element": {
+                                    "kind": "ElementReference",
+                                    "name": "panel-60"
                                   }
                                 }
                               }
@@ -7146,6 +8667,32 @@
                                 "spec": {
                                   "x": 0,
                                   "y": 8,
+                                  "width": 12,
+                                  "height": 8,
+                                  "element": {
+                                    "kind": "ElementReference",
+                                    "name": "panel-50"
+                                  }
+                                }
+                              },
+                              {
+                                "kind": "GridLayoutItem",
+                                "spec": {
+                                  "x": 12,
+                                  "y": 8,
+                                  "width": 12,
+                                  "height": 8,
+                                  "element": {
+                                    "kind": "ElementReference",
+                                    "name": "panel-51"
+                                  }
+                                }
+                              },
+                              {
+                                "kind": "GridLayoutItem",
+                                "spec": {
+                                  "x": 0,
+                                  "y": 16,
                                   "width": 24,
                                   "height": 8,
                                   "element": {
@@ -7158,7 +8705,7 @@
                                 "kind": "GridLayoutItem",
                                 "spec": {
                                   "x": 0,
-                                  "y": 16,
+                                  "y": 24,
                                   "width": 8,
                                   "height": 8,
                                   "element": {
@@ -7171,7 +8718,7 @@
                                 "kind": "GridLayoutItem",
                                 "spec": {
                                   "x": 8,
-                                  "y": 16,
+                                  "y": 24,
                                   "width": 8,
                                   "height": 8,
                                   "element": {
@@ -7184,7 +8731,7 @@
                                 "kind": "GridLayoutItem",
                                 "spec": {
                                   "x": 16,
-                                  "y": 16,
+                                  "y": 24,
                                   "width": 8,
                                   "height": 8,
                                   "element": {
@@ -7197,7 +8744,7 @@
                                 "kind": "GridLayoutItem",
                                 "spec": {
                                   "x": 0,
-                                  "y": 24,
+                                  "y": 32,
                                   "width": 12,
                                   "height": 8,
                                   "element": {
@@ -7210,12 +8757,38 @@
                                 "kind": "GridLayoutItem",
                                 "spec": {
                                   "x": 12,
-                                  "y": 24,
+                                  "y": 32,
                                   "width": 12,
                                   "height": 8,
                                   "element": {
                                     "kind": "ElementReference",
                                     "name": "panel-37"
+                                  }
+                                }
+                              },
+                              {
+                                "kind": "GridLayoutItem",
+                                "spec": {
+                                  "x": 0,
+                                  "y": 40,
+                                  "width": 12,
+                                  "height": 8,
+                                  "element": {
+                                    "kind": "ElementReference",
+                                    "name": "panel-56"
+                                  }
+                                }
+                              },
+                              {
+                                "kind": "GridLayoutItem",
+                                "spec": {
+                                  "x": 12,
+                                  "y": 40,
+                                  "width": 12,
+                                  "height": 8,
+                                  "element": {
+                                    "kind": "ElementReference",
+                                    "name": "panel-57"
                                   }
                                 }
                               }
@@ -7314,6 +8887,44 @@
           "multi": true,
           "includeAll": true,
           "allowCustomValue": true
+        }
+      },
+      {
+        "kind": "QueryVariable",
+        "spec": {
+          "name": "machine",
+          "current": {
+            "text": "All",
+            "value": [
+              "$__all"
+            ]
+          },
+          "label": "Machine",
+          "hide": "dontHide",
+          "refresh": "onTimeRangeChanged",
+          "skipUrlSync": false,
+          "query": {
+            "kind": "DataQuery",
+            "group": "prometheus",
+            "version": "v0",
+            "datasource": {
+              "name": "grafanacloud-prom"
+            },
+            "spec": {
+              "qryType": 5,
+              "query": "label_values(up{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}, filone_machine)",
+              "refId": "PrometheusVariableQueryEditor-VariableQuery"
+            }
+          },
+          "regex": "",
+          "regexApplyTo": "value",
+          "sort": "alphabeticalAsc",
+          "definition": "label_values(up{service_name=~\"appliance-.*-host\", appliance=~\"$stage-.*\", region=~\"($region)\"}, filone_machine)",
+          "options": [],
+          "multi": true,
+          "includeAll": true,
+          "allowCustomValue": true,
+          "allValue": ".*"
         }
       }
     ],

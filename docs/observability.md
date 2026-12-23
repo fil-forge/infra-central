@@ -3,7 +3,8 @@
 Every Forge Central stage the deploy workflow applies ships its CloudWatch logs and its AWS
 service metrics to the Filecoin Foundation Grafana Cloud stack. This page says what arrives, under
 which labels, and the queries that find it. How the pipeline is built and why it is shaped that way is in [the telemetry
-decision](decisions/2026-09-grafana-telemetry.md).
+decision](decisions/2026-09-grafana-telemetry.md). [CI timing](#ci-timing) covers this repository's own
+CI runs, which reach the same stack by a separate path.
 
 ## What ships
 
@@ -112,13 +113,37 @@ The rules that read absence, "Appliance has stopped reporting" and "Appliance
 OpenBao snapshot is stale", watch only the live appliances listed in
 `live_appliances`: every `<stage>-<region>` in the alert stages'
 `appliances`. A retired appliance and a dead one both stop reporting,
-and the list is what tells them apart. A listed appliance with no data alerts
-until it reports or leaves the list, including a new region whose node is not
-up yet. The snapshot rule further keeps to the
+and the list is what tells them apart. "Appliance has stopped reporting" goes
+further and watches each machine in `live_machines`, as
+`<stage>-<region>/<machine>`, by the `filone_machine` label that machine's Alloy
+sets. It is not `machine`, which `node_uname_info` already uses for the CPU
+architecture.
+`live_machines` lists every machine of the `appliances` maps, so a listed
+machine with no data alerts until it reports or leaves the list, including a
+machine added to a map before it is built. The snapshot rule further keeps to the
 stages in `appliance_backup_stages`, the alert stages whose platform root sets
 `appliance_backups`. `scripts/check-appliance-regions.sh` and
 `scripts/check-backup-stages.sh` fail `make check` when either list disagrees
-with the platform roots.
+with the platform roots, and `scripts/check-appliance-regions.sh` does the same
+when `live_machines` disagrees with the machines of the `appliances` maps. The
+three Postgres archive rules keep to `appliance_postgres_archive_appliances`,
+the appliances whose infra-nodes `platform/versions.env` turns WAL archiving
+on, and "Appliance Postgres base backup is stale" reads absence over that list.
+An appliance joins it once its first base backup has reported, since the base
+backup rule fires for a listed appliance without one, and leaves it before
+archiving is turned off. While the list is empty their group, Forge Regions
+Postgres archive, is left out, and a validation refuses an appliance that is not
+in `live_appliances` or not in a backup stage.
+
+The appliance rules on series every machine of a node sends (the reconcile
+stamp, cAdvisor, OpenBao's log, host CPU, memory and filesystems) group by
+`filone_machine` as well as the node, so a standby's series cannot stand in for
+the active machine's. "Appliance OpenBao snapshot is stale" stays per node, because only
+the active machine takes snapshots, and so do the three Postgres archive rules,
+because only the active machine archives WAL and takes base backups. "Appliance
+ZFS pool health is not reporting" checks the pool state and report per machine,
+but its "reconciles but sends neither" case per node, because a node's pool sits
+on one machine (staging's A) and its other machines have none.
 
 "Service has no healthy hosts" reads absence too, without a list. A Central
 service with no tasks has no registered targets, and CloudWatch then stops
@@ -133,6 +158,31 @@ reach or migrate its database exits at startup and never passes its health
 check, which "Service has no healthy hosts" reports, and a failed query returns
 a 5xx. An onboard run that cannot write the allow list fails its invocation,
 which "Provision Lambda errors" reports.
+
+An onboard run that fails writing a region's failure domains to hilt fails its
+invocation the same way. The path and level are recorded in SSM before hilt is
+told, so after such a failure central may hold a level hilt does not have. The
+run's `performing the onboarding writes` line lists what it meant to send, its
+error names the Ingot DID and the hilt call, and no `appliance onboarded` line
+follows. Onboarding any of the region's Piri again with `LEVEL` sends hilt the
+node set, every path and the level, which reconciles it
+([appliance-onboarding.md](appliance-onboarding.md#failure-domains)):
+
+```logql
+{aws_log_group=~"/aws/lambda/fc-(staging|prod)-provision"} |~ "spreading stripes|hilt"
+```
+
+"Ingot volume free space below 10%" watches the filesystems that hold only
+Ingot's cache, today prod-us-east-2's `/mnt/data/fil-one/ingot/blobs`. Ingot
+keeps it near its byte budget by design, so "Appliance free disk space below
+40%" leaves it out and watches every other local filesystem, including
+prod-us-east-2's `/mnt/data/fil-one/ingot` and
+`/mnt/data/fil-one/ingot/segments`. The 40% rule and the Forge Regions disk
+panels skip `fuse.rclone` mounts, remote buckets such as staging-eu-central-3's
+`/mnt/data/s3-smithsonian` that report a nominal size. On staging-eu-central-3
+Ingot's data directory is on the shared root filesystem, so only the 40% rule
+covers it. A node that gives Ingot a filesystem at a new path needs the path
+added to `ingot_volume_mountpoint_regex` in `terraform/envs/grafana/alerts.tf`.
 
 | Rule                                                 | Group                    | Source                        | Ticket   |
 | ---------------------------------------------------- | ------------------------ | ----------------------------- | -------- |
@@ -177,10 +227,19 @@ which "Provision Lambda errors" reports.
 | Ingot is not receiving revocations                   | Forge Regions            | Hilt's and Ingot's logs, Loki | FIL-1646 |
 | Ingot catalog shipping has stalled                   | Forge Regions            | Ingot's metrics               | FIL-1596 |
 | Ingot is not reporting usage                         | Forge Regions            | Ingot's metrics               |          |
+| Piri CommP is not keeping up                         | Forge Regions            | Piri's metrics                |          |
+| Piri's owner wallet is low on FIL                    | Forge Regions            | Piri's metrics                |          |
 | Appliance OpenBao snapshot is stale                  | Forge Regions            | snapshot stamp                | FIL-1745 |
+| Appliance Postgres base backup is stale              | Forge Regions Postgres archive | base backup stamp       | FIL-1599 |
+| Appliance Postgres WAL archive is failing            | Forge Regions Postgres archive | archiver stamp          | FIL-1599 |
+| Appliance Postgres WAL archive is switched off       | Forge Regions Postgres archive | off-switch stamp        | FIL-1599 |
 | Appliance container is not running                   | Forge Regions containers | cAdvisor, staging             | FIL-1163 |
 | OpenBao cannot unseal                                | Forge Regions outages    | OpenBao's logs, Loki          | FIL-1164 |
 | Appliance site is failing most requests              | Forge Regions outages    | Caddy                         | FIL-1164 |
+| OpenBao peer certificate expires within 30 days      | Forge OpenBao peers      | OpenBao peer report           | sc-1544  |
+| OpenBao peer does not serve the pinned certificate   | Forge OpenBao peers      | OpenBao peer report           | sc-1544  |
+| OpenBao Raft does not have exactly one voter         | Forge OpenBao peers      | OpenBao peer report           | sc-1544  |
+| OpenBao peer report is missing                       | Forge OpenBao peers      | OpenBao peer report, stamp    | sc-1544  |
 | Central service CPU high                             | Forge capacity           | ECS, CloudWatch               | FIL-1214 |
 | Central service memory high                          | Forge capacity           | ECS, CloudWatch               | FIL-1214 |
 | Central database CPU high                            | Forge capacity           | RDS, CloudWatch               | FIL-1214 |
@@ -210,6 +269,15 @@ sees: free memory plus the ARC has stayed below the ARC's cap (`node_zfs_arc_c_m
 so processes and the kernel use more than the budget the cap was sized on. A host without the ARC
 series returns nothing, so the rule never fires there.
 
+The three "Appliance ZFS pool" rules watch prod/us-east-2's pool `data` and staging's machine A's
+pool `sp-pool`. The two nodes ship the same signals with different labels. A's
+`node_zfs_zpool_state` comes from the host's own Alloy, without `service_name` or `node`, so the
+rules select it by `appliance` and derive `node` and `region` from that label. The pool report's
+`file` label is `/metrics/zfs_pool.prom` on prod and the host path
+`/mnt/data/fil-one/control/state/metrics/zfs_pool.prom` on A, so the rules match any path ending in
+`zfs_pool.prom`. "Appliance ZFS pool health is not reporting" also fires for either appliance when
+it reconciles but sends neither the pool state nor the report.
+
 "Piri's Prove task has not run in 1.5 proving periods" stays paused until Piri's Curio dependency
 parses `PiecesAddedV2` events (FIL-1222). Until then every Prove run fails with "no subpiece found".
 The pull request that deploys the fix removes its `is_paused = true` in
@@ -219,9 +287,20 @@ The pull request that deploys the fix removes its `is_paused = true` in
 backup bucket is over 26 hours old. It reads `openbao_snapshot_last_success_timestamp`, which
 infra-nodes' snapshot job stamps after each upload. Every live appliance in a backup stage owes a
 snapshot, so the rule also fires for one that reconciles but reports no stamp at all, and alerts on
-no data when none of them reports anything. The Postgres backups get a freshness rule with the job
-that uploads them,
-[FIL-1599](https://linear.app/filecoin-foundation/issue/FIL-1599). Whether the backup bucket and a region's writer are set up correctly is
+no data when none of them reports anything.
+
+"Appliance Postgres base backup is stale" has the same shape, on
+`postgres_basebackup_last_success_timestamp`, which infra-nodes' `backup-postgres.sh` stamps after
+each daily base backup, and also fires for a listed appliance that reports no stamp at all.
+"Appliance Postgres WAL archive is failing" fires when a WAL segment has waited over 15 minutes to
+be archived, and still has ten minutes later, so about 25 to 30 minutes after it became ready. It
+reads `postgres_wal_archive_oldest_pending_timestamp`, which each reconcile pass writes;
+infra-nodes' `docs/observability.md` says why it reads that and not the failure count.
+"Appliance Postgres WAL archive is switched off" fires as soon as the node's off switch has been
+set for over 15 minutes, so 15 to 20 minutes after it was set, from
+`postgres_wal_archive_discarding_since_timestamp`. While it is set, Postgres
+reports every segment archived and uploads none, so the other two rules stay quiet and the archive
+has a gap. All three are [FIL-1599](https://linear.app/filecoin-foundation/issue/FIL-1599)'s. Whether the backup bucket and a region's writer are set up correctly is
 checked by `scripts/check-appliance-backup-access.sh <stage> <region>`, described in
 [appliance-onboarding.md](appliance-onboarding.md#what-the-node-does-with-the-backup-key).
 
@@ -283,9 +362,10 @@ rest) export their own telemetry, which fil-forge/infra-nodes ships; their alert
 live here.
 
 - **Alerts** go in the rule group whose evaluation interval and no-data handling fit; the
-  appliance has three. The groups are in `terraform/envs/grafana/`: most in `alerts.tf`, the
-  capacity, database and FWSS proxy groups in `alerts_capacity.tf`, `alerts_database.tf` and
-  `alerts_fwss.tf`. Each rule needs:
+  appliance has four, one of them, Forge Regions Postgres archive, only for the WAL archive's rules
+  and only while an appliance archives. The groups are in `terraform/envs/grafana/`: most in
+  `alerts.tf`, the capacity, database and FWSS proxy groups in `alerts_capacity.tf`,
+  `alerts_database.tf` and `alerts_fwss.tf`. Each rule needs:
   - `team_name = "forge"` and a `component` (`central`, `appliance` or `usage`);
   - a `severity` chosen by the severity definitions above;
   - `stage` when it watches a stage. A Central rule gets it from its query's labels, from a label
@@ -636,3 +716,45 @@ for group in /aws/lambda/fc-<stage>-provision $(aws logs describe-log-groups --r
 done
 aws cloudwatch list-metric-streams --region us-east-2
 ```
+
+## CI timing
+
+How long this repository's `Check and deploy` runs take, from
+[`telemetry.yml`](../.github/workflows/telemetry.yml). Once a run completes, the telemetry workflow
+rebuilds it from the GitHub API and sends it over OTLP to this stack, under `job="infra-central-ci"`.
+fil-one's CI arrives the same way under `job="filone-ci"`, and infra-nodes' under
+`job="infra-nodes-ci"`. A rerun is reported again as its own attempt. A cancelled run and a fork's
+pull request send nothing.
+
+Three metrics in the Metrics data source, each labelled with `workflow_name` and `repository`, and
+the job ones with `job_name` and `job_conclusion`:
+
+- `github_workflow_duration_seconds`, how long the whole run took;
+- `github_job_duration_seconds`, how long each job ran;
+- `github_job_queued_duration_seconds`, how long each job waited for a runner.
+
+Every reported run:
+
+```promql
+github_workflow_duration_seconds{job="infra-central-ci"}
+```
+
+Each job's longest run over the past week:
+
+```promql
+max by (job_name) (
+  max_over_time(github_job_duration_seconds{job="infra-central-ci", workflow_name="Check and deploy"}[7d])
+)
+```
+
+Every run is also a trace in Tempo, one span per job and step. These CI traces are the only traces
+this repository sends; the stages send none.
+
+```traceql
+{ resource.service.name = "infra-central-ci" && resource.ci.pipeline.name = "Check and deploy" }
+```
+
+The export authenticates with the `OTEL_EXPORTER_OTLP_HEADERS` fil-forge organization secret,
+`Authorization=Basic <base64 of instance-id:token>` for the stack's OTLP gateway with a token that
+can write metrics and traces. A broken export shows up as failed `CI telemetry` runs in the Actions
+tab and as gaps in the series above. Nothing operational reads these numbers, so there is no alert.
