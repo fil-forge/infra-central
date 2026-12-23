@@ -129,14 +129,14 @@ back on.
 ### 4. Check the Piri wallets
 
 keygen keeps each Piri's wallet, so after a reset the wallets are usually still
-funded. Read the end of the request's wallet report:
+funded. Read the request's wallet report:
 
 - **"Every wallet holds enough: nothing to fund"**: there is nothing to send.
-- **Addresses under "To fund"**: fund each as the report says (on Calibration
-  it gives the faucet's steps), then check again with
-  `sudo scripts/host/piri-wallets.sh`.
+- **A wallet marked ⚠️ (low) or 🆕 (not registered)**: send what its line says
+  (on Calibration the report gives the faucet's steps), then check again with
+  `sudo scripts/host/check-piri-wallets.sh`.
 - **"Could not check the wallets"**: it says why. Fix that and run
-  `sudo scripts/host/piri-wallets.sh`.
+  `sudo scripts/host/check-piri-wallets.sh`.
 
 The report asks for 6 FIL (tFIL on Calibration) for a Piri that is not
 registered yet, since registering sends 5 and the gas comes from the same
