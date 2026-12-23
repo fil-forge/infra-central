@@ -1960,6 +1960,7 @@ resource "grafana_rule_group" "appliance" {
     annotations = {
       summary          = "Ingot on {{ $labels.appliance }} ({{ $labels.node }}) is over its local disk budget"
       description      = "Ingot's cache has held more than local_blob_max_bytes for fifteen minutes. Every 30 seconds Ingot evicts cached bodies, oldest first, down to 90% of the budget, within a 30-second time limit. Ingot's logs say which of two causes holds; each line is logged once per episode, so search from when usage first passed the budget. 'local blob budget pass reached its time limit while still over budget': ingest outruns eviction, and evictable bodies remain. 'local blob storage is over budget with nothing left to evict': what remains is writes in progress, files Ingot could not remove, or orphans younger than local_blob_orphan_age. Uploads do not fail: Ingot drops a local copy it cannot write, and the upload to Piri goes on with the body uncached. On prod/us-east-2 the hard limit is the ZFS quota on data/fil-one/ingot/blobs."
+      runbook_url      = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#ingot-local-disk-over-budget"
       dashboard_url    = "${local.regions_dashboard}&viewPanel=17"
       __dashboardUid__ = "forge-regions"
       __panelId__      = "17"
@@ -2049,6 +2050,7 @@ resource "grafana_rule_group" "appliance" {
     annotations = {
       summary          = "Ingot on {{ $labels.appliance }} ({{ $labels.node }}) has more stalled uploads than an hour ago"
       description      = "Uploads that did not finish are piling up: the upload failed, or it reached the provider and recording that failed. They hold no local disk; Ingot's logs say what failed."
+      runbook_url      = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#ingot-uploads-are-stalling"
       dashboard_url    = "${local.regions_dashboard}&viewPanel=18"
       __dashboardUid__ = "forge-regions"
       __panelId__      = "18"
@@ -3127,6 +3129,7 @@ resource "grafana_rule_group" "appliance" {
     annotations = {
       summary          = "Ingot on {{ $labels.appliance }} ({{ $labels.node }}) has a multipart part waiting over 10 minutes for acceptance"
       description      = "The oldest part waiting for acceptance has waited over 10 minutes. CompleteMultipartUpload answers OperationAborted for an upload with such a part, which the AWS CLI treats as a failed upload. Failing acceptor passes point at the upload service or the storage provider; Ingot's logs ('multipart accept pass failed') say what failed."
+      runbook_url      = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#ingot-multipart-acceptance-is-stuck"
       dashboard_url    = "${local.regions_dashboard}&viewPanel=26"
       __dashboardUid__ = "forge-regions"
       __panelId__      = "26"
@@ -3222,6 +3225,7 @@ resource "grafana_rule_group" "appliance" {
     annotations = {
       summary          = "Piri {{ $labels.instance }} has blobs past the CommP delay that no CommP task has claimed for over 10 minutes"
       description      = "Accepted blobs are past pdp.aggregation.commp.delay and no PDPCommP task is picking them up, so they are not entering aggregation or being proven. The task engine claims due blobs on every poll while a CommP slot is free. First compare piri_pdp_commp_claimed_blobs with piri_pdp_commp_max_tasks on the CommP tasks panel: if CommP is at its cap during an upload burst, this is a backlog, and piri_pdp_commp_claimed_blobs_oldest_seconds should fall after the burst ends; if it keeps growing, raise pdp.aggregation.commp.max_tasks or the container's CPU limit. If CommP is below its cap, check that Piri's harmonytask engine is running and not saturated: `piri status` in the Piri container, and the PDPCommP task's logs. Setting the delay to 0 does not help either way."
+      runbook_url      = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#piri-commp-claims-have-stalled"
       dashboard_url    = "${local.regions_dashboard}&viewPanel=28"
       __dashboardUid__ = "forge-regions"
       __panelId__      = "28"
@@ -3294,9 +3298,10 @@ resource "grafana_rule_group" "appliance" {
   # acquires over 15 minutes. Waits during a burst are expected, so require
   # this rolling share to stay above a tenth for 30 minutes before warning
   # about accepts and PDP tasks queueing for connections and slowing each
-  # other down. The fix is a bigger pool_max_conns,
-  # within what Postgres's max_connections leaves for the other services on
-  # the host.
+  # other down. A bigger pool_max_conns helps only when Piri's CPU is not the
+  # limit; infra-nodes' runbook section for this alert shows how to tell. A
+  # bigger pool also comes out of what Postgres's max_connections leaves for
+  # the other services on the host.
   #
   # Grouped by instance as well as node, like the Piri-wide proving rules: each
   # Piri has its own pool, and summing a node's Piris together would let two
@@ -3315,7 +3320,8 @@ resource "grafana_rule_group" "appliance" {
 
     annotations = {
       summary          = "Piri {{ $labels.instance }} has had a 15-minute rolling Postgres acquire wait share above 10% for 30 minutes"
-      description      = "blob/accept and the PDP tasks are queueing for connections from Piri's PDP Postgres pool, so each slows the other down and an accept can time out waiting. Raise pool_max_conns on the Piri's Postgres URL in infra-nodes, keeping the Piris' pools plus Ingot's within Postgres's max_connections, and re-run init so the new URL reaches the node. The mean wait panel beside this one says how long the queueing is costing."
+      description      = "blob/accept and the PDP tasks are queueing for connections from Piri's PDP Postgres pool, so each slows the other down and an accept can time out waiting. Compare Piri's CPU with its limit first: if the waits rise and fall with CPU near the limit, CPU is the bottleneck and a bigger pool will not help; the runbook section says what to do then. If the waits stay high while Piri is well below its limit, raise pool_max_conns on the Piri's Postgres URL in infra-nodes, keeping the Piris' pools plus Ingot's within Postgres's max_connections, and redeploy, which re-runs init so the new URL reaches the node. The mean wait panel beside this one says how long the queueing is costing."
+      runbook_url      = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#piri-postgres-pool-is-saturated"
       dashboard_url    = "${local.regions_dashboard}&viewPanel=31"
       __dashboardUid__ = "forge-regions"
       __panelId__      = "31"
@@ -3576,6 +3582,7 @@ resource "grafana_rule_group" "appliance" {
     annotations = {
       summary          = "Ingot on {{ $labels.appliance }} ({{ $labels.node }}) has catalog blocks waiting over {{ if match \"staging-.*\" $labels.appliance }}72 hours{{ else }}30 minutes{{ end }} to ship to Forge"
       description      = "The oldest catalog block journaled in Postgres has waited longer than the stage's limit (30 minutes; 72 hours in staging, where fil-one's daily e2e runs leave a segment waiting for the next run) for its log segment to ship to Forge. Nothing is lost. Ingot retries a failed ship on its own, backing off to every five minutes, except in 2). Don't restart it to retry: that drops the ship authority Ingot holds in memory, and idle buckets then wait for their next write. List each bucket with unshipped segments on the box with `docker exec -it filone-platform-postgres-1 psql -U admin -d ingot -c 'SELECT bucket, min(seq) AS oldest_seq, now() - min(created_at) AS age, array_agg(DISTINCT seq ORDER BY seq) AS seqs FROM ingot.catalog_journal GROUP BY 1 ORDER BY age DESC'`. Work through every bucket whose age is over the limit (one bucket in 2) can hide another's problem), reading its lines in `{service_name=\"appliance-{{ $labels.appliance }}-ingot\", node=\"{{ $labels.node }}\"} |= \"logstore:\" |= \"<bucket>\"` over a time range that goes back as far as the bucket's age: a failure can be logged once, when the oldest block was written. A ship's failures are the task runner's 'task will be retried' and 'task failed' lines, which name the bucket only in their error text. 'uploader: index publication failed' lines, and 'blob add failed' lines with `publishShardIndex` in their stack trace, come after a ship that succeeded and are unrelated to a stall. Take the first case that fits. 1) A segment file is gone: `docker exec filone-ingot ls /data/segments/<bucket>/catalog` doesn't list a file for every seq in the bucket's seqs (`printf 'seg-%020d.car' <seq>` gives the name), or a 'task will be retried' or 'logstore: tick seal' line says 'no such file or directory' for a `.car` file. Its blocks are safe in the journal. `docker restart filone-ingot`, but not while another bucket's oldest_seq is moving, for the reason 6) gives; at startup Ingot rebuilds the segment from the journal. The bucket then ships as in 2), at its next write, and the alert stays until then, so don't restart again. 2) 'no ship authority' or 'no /blob/add authority': the bucket's authority lapsed (an hour after its last write, or at a restart) or was revoked. Ingot gives that ship up, logging one 'task failed' line, and the bucket's next write queues it again. It ships within a minute of that write, however long that takes. Nothing to do for a bucket still in use. A bucket nobody will write to again, such as a test's leftover, holds the alert for good: have its owner empty it and delete it with an S3 DeleteBucket, which drops its journal rows. 3) 'task will be retried' with an outage (connection refused, timeout, 5xx) at the upload service or a storage provider: fix that. Buckets written in the last hour then start shipping within five minutes, oldest segment first; the longer the outage, the longer the drain, and 6) tells you whether it is moving. The rest move to 2). 4) 'mark catalog segment <seq> shipped' or 'mark sealed': Postgres isn't taking the ship's or the seal's stamp; Ingot retries both. Check Postgres, and escalate if it repeats while Postgres is healthy. 5) Any other error repeating for that bucket: escalate to Ingot's maintainers. 6) No line for the bucket, or 'task will be retried' lines that stopped over ten minutes ago with no 'task failed' after them, and the bucket's oldest_seq unchanged when you re-run the query ten minutes later: a ship has hung. `docker restart filone-ingot`; the bucket then ships as in 2). If 6) comes back for the same bucket after a restart, escalate rather than restarting again. A bucket whose backlog is shipping logs the same, but its oldest_seq moves on; don't restart while any bucket's oldest_seq is moving, since the restart costs every bucket its authority and the hung bucket's blocks are safe in Postgres."
+      runbook_url      = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#ingot-catalog-shipping-has-stalled"
       dashboard_url    = "${local.regions_dashboard}&viewPanel=34"
       __dashboardUid__ = "forge-regions"
       __panelId__      = "34"
@@ -3780,6 +3787,7 @@ resource "grafana_rule_group" "appliance" {
     annotations = {
       summary     = "Piri {{ $labels.instance }} has a piece that has waited over 30 minutes for its proof cache layer"
       description = "A piece above 32 MiB padded has no proof cache layer, and Curio, inside Piri, proves such a piece only from its layer, so its proofs will fail once it is challenged. Check the Piri container's logs for the PDPv0_SaveCache task and its blobstore reads, and that Piri's harmonytask engine is running: `piri status` in the Piri container. After the Piri release that adds the cache, this fires until pieces parked before it all have their layers."
+      runbook_url = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#piri-proof-cache-builds-have-stalled"
     }
 
     labels = {
