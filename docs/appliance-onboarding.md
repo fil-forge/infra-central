@@ -60,8 +60,8 @@ config and what clients sign with, or requests fail without naming the cause.
 
 Add `<stage>-<region>` to `live_appliances`, and `<stage>-<region>/a` to `live_machines`, in
 `terraform/envs/grafana/terraform.tfvars` in the same commit; `make check` fails until you do.
-"Appliance has stopped reporting" reads `live_machines` and pages for the new machine from about
-25 minutes after the grafana apply until it first reports, so bring the node up promptly or
+"Appliance has stopped reporting" reads `live_machines` and pages for the new machine from a few
+minutes after the grafana apply until it first reports, so bring the node up promptly or
 silence the rule for that appliance. A later machine of the region, such as a standby `b`, goes on
 `live_machines` in the commit that adds it to `appliances`, and pages the same way until it first
 reports.
