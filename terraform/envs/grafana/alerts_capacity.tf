@@ -1,8 +1,8 @@
 # CPU and memory headroom, for Central and the appliances (FIL-1214). Each rule
 # fires while there is still time to scale up. They are critical so that they
 # page in production: capacity runs out at any hour, and a service at its
-# limit is throttled or killed before the next working day. The ZFS cache rule
-# is the exception: it is a warning, explained where it is defined.
+# limit is throttled or killed before the next working day. A rule that is a
+# warning instead says why where it is defined.
 #
 # Every rule has the same shape -- one instant query, one threshold -- so they
 # are a list rendered by a dynamic block rather than copies of it. The
