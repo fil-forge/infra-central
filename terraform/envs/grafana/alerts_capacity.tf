@@ -154,11 +154,14 @@ locals {
     {
       # cAdvisor publishes a quota only for a container with a CPU limit, so
       # this too only watches containers whose Compose service sets cpus.
+      #
+      # Warning, not critical: at its limit a container is throttled and slows
+      # down, but nothing is lost, so nobody needs paging for it.
       name      = "Appliance container CPU high"
       for       = "15m"
       operator  = "gt"
       threshold = 0.8
-      labels    = local.appliance_labels
+      labels    = merge(local.appliance_labels, { severity = "warning" })
       annotations = {
         summary          = "{{ $labels.service_name }} ({{ $labels.instance }}) on {{ $labels.node }} machine {{ $labels.filone_machine }} is above 80% of its CPU limit"
         description      = "The container has used more than 80% of its cpus limit for fifteen minutes. At the limit it is throttled and slows down. Raise cpus in the node's Compose file."
