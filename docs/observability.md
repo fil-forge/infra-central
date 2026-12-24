@@ -247,6 +247,9 @@ added to `ingot_volume_mountpoint_regex` in `terraform/envs/grafana/alerts.tf`.
 | Caddy does not serve a certificate for a site        | Forge Caddy certificates | Caddy cert report             | —        |
 | Caddy certificate report is stale                    | Forge Caddy certificates | Caddy cert report             | —        |
 | Caddy certificate report is missing                  | Forge Caddy certificates | Caddy cert report, stamp      | —        |
+| Appliance deploy pass failed                         | Forge appliance deploys  | deploy failure report         |          |
+| OpenBao peer firewall is not in the expected state   | Forge appliance deploys  | OpenBao firewall report       |          |
+| OpenBao firewall report is missing or stale          | Forge appliance deploys  | firewall report, stamp        |          |
 | Central service CPU high                             | Forge capacity           | ECS, CloudWatch               | FIL-1214 |
 | Central service memory high                          | Forge capacity           | ECS, CloudWatch               | FIL-1214 |
 | Central database CPU high                            | Forge capacity           | RDS, CloudWatch               | FIL-1214 |
@@ -369,10 +372,11 @@ rest) export their own telemetry, which fil-forge/infra-nodes ships; their alert
 live here.
 
 - **Alerts** go in the rule group whose evaluation interval and no-data handling fit; the
-  appliance has four, one of them, Forge Regions Postgres archive, only for the WAL archive's rules
+  appliance has five, one of them, Forge Regions Postgres archive, only for the WAL archive's rules
   and only while an appliance archives. The groups are in `terraform/envs/grafana/`: most in
   `alerts.tf`, the capacity, database and FWSS proxy groups in `alerts_capacity.tf`,
-  `alerts_database.tf` and `alerts_fwss.tf`. Each rule needs:
+  `alerts_database.tf` and `alerts_fwss.tf`, and the deploy and OpenBao firewall rules in
+  `alerts_appliance_deploys.tf`. Each rule needs:
   - `team_name = "forge"` and a `component` (`central`, `appliance` or `usage`);
   - a `severity` chosen by the severity definitions above;
   - `stage` when it watches a stage. A Central rule gets it from its query's labels, from a label
