@@ -247,6 +247,7 @@ added to `ingot_volume_mountpoint_regex` in `terraform/envs/grafana/alerts.tf`.
 | Caddy does not serve a certificate for a site        | Forge Caddy certificates | Caddy cert report             | —        |
 | Caddy certificate report is stale                    | Forge Caddy certificates | Caddy cert report             | —        |
 | Caddy certificate report is missing                  | Forge Caddy certificates | Caddy cert report, stamp      | —        |
+| The standby's copy of the Piri blobs is behind       | Forge Piri blob sync     | Piri blob sync report         | sc-1553  |
 | Central service CPU high                             | Forge capacity           | ECS, CloudWatch               | FIL-1214 |
 | Central service memory high                          | Forge capacity           | ECS, CloudWatch               | FIL-1214 |
 | Central database CPU high                            | Forge capacity           | RDS, CloudWatch               | FIL-1214 |
