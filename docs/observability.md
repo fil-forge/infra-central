@@ -197,7 +197,7 @@ added to `ingot_volume_mountpoint_regex` in `terraform/envs/grafana/alerts.tf`.
 | Prod KMS key admin role used or changed              | Forge Central            | CloudTrail, Loki              | FIL-1445 |
 | Hilt grant renewal is failing                        | Forge Central            | Hilt's logs, Loki             | —        |
 | Service response time is high                        | Forge Central latency    | ALB, CloudWatch               | FIL-1213 |
-| Appliance has stopped reporting                      | Forge Regions            | deploy stamp                  | FIL-1163 |
+| Appliance has stopped reporting                      | Forge Regions outages    | deploy stamp                  | FIL-1163 |
 | Appliance has stopped reconciling                    | Forge Regions            | deploy stamp                  | FIL-1163 |
 | Appliance free disk space below 40%                  | Forge Regions            | node exporter                 | FIL-1209 |
 | Ingot volume free space below 10%                    | Forge Regions            | node exporter                 | FIL-1616 |
@@ -240,6 +240,13 @@ added to `ingot_volume_mountpoint_regex` in `terraform/envs/grafana/alerts.tf`.
 | OpenBao peer does not serve the pinned certificate   | Forge OpenBao peers      | OpenBao peer report           | sc-1544  |
 | OpenBao Raft does not have exactly one voter         | Forge OpenBao peers      | OpenBao peer report           | sc-1544  |
 | OpenBao peer report is missing                       | Forge OpenBao peers      | OpenBao peer report, stamp    | sc-1544  |
+| OpenBao seal token is not renewing                   | Forge OpenBao seal token | OpenBao seal token report     | sc-1552  |
+| OpenBao seal token has not been renewed for two days | Forge OpenBao seal token | OpenBao seal token report     | sc-1552  |
+| Caddy certificate is not being renewed               | Forge Caddy certificates | Caddy cert report             | —        |
+| Caddy certificate is about to expire                 | Forge Caddy certificates | Caddy cert report             | —        |
+| Caddy does not serve a certificate for a site        | Forge Caddy certificates | Caddy cert report             | —        |
+| Caddy certificate report is stale                    | Forge Caddy certificates | Caddy cert report             | —        |
+| Caddy certificate report is missing                  | Forge Caddy certificates | Caddy cert report, stamp      | —        |
 | Appliance deploy pass failed                         | Forge appliance deploys  | deploy failure report         |          |
 | OpenBao peer firewall is not in the expected state   | Forge appliance deploys  | OpenBao firewall report       |          |
 | OpenBao firewall report is missing or stale          | Forge appliance deploys  | firewall report, stamp        |          |
