@@ -288,6 +288,11 @@ locals {
   # else added with that policy needs excluding here too.
   container_matcher = "service_name=~\"appliance-(${local.stages})-.*\", service_name!~\".*-postgres-init\""
 
+  # The services of a node's apps Compose project (infra-nodes
+  # nodes/<stage>/<region>/apps/compose.yml), as the last part of service_name.
+  # Staging numbers its Piris in the service name; prod numbers the instance.
+  container_apps = "piri(-[0-9]+)?|ingot|rag-embed|rag-engine|import-service|import-lb|import-pgbouncer"
+
   # Alloy's own scrapes, selected by the labels each one actually arrives with.
   #
   # `up` is one series per target, not per container, so the two selectors
@@ -5515,6 +5520,13 @@ resource "grafana_rule_group" "appliance_containers" {
   # machine's had stopped, and a live machine's cAdvisor would hold the gate
   # open for a sibling whose scrape had died.
   #
+  # A standby keeps the node's apps stopped (infra-nodes
+  # docs/decisions/2026-12-active-role.md). Each machine of a node with the
+  # role switched on reports filone_active_role, 1 or 0, on every reconcile
+  # pass, and the last clause leaves the apps of a machine at 0 out. The stamp
+  # follows a role move by up to one pass, so a machine that has just given up
+  # the role can fire for its apps until its next pass.
+  #
   # Known blind spot: a machine whose cAdvisor dies is deliberately not watched
   # by this rule (see the `and on (node, filone_machine)` gate). "Appliance has
   # stopped reporting" reads the deploy stamp rather than cAdvisor, so it does
@@ -5593,6 +5605,21 @@ resource "grafana_rule_group" "appliance_containers" {
           and on (node, filone_machine)
           max by (node, filone_machine) (
             present_over_time(container_cpu_usage_seconds_total{job="cadvisor"}[5m])
+          )
+          # A machine without the node's active role keeps the apps stopped, so
+          # its apps are left out, but only while exactly one machine of the node
+          # reports the role. With none, or with two, a stopped app fires on
+          # every machine. A node that reports no role has no series here and
+          # keeps every container watched.
+          unless on (node, filone_machine, instance, service_name)
+          (
+            max by (node, filone_machine, instance, service_name) (
+              present_over_time(container_cpu_usage_seconds_total{${local.container_matcher}, service_name=~"appliance-.*-(${local.container_apps})"}[24h])
+            )
+            and on (node, filone_machine)
+            (filone_active_role{${local.appliance_matcher}} == 0)
+            and on (node)
+            (sum by (node) (filone_active_role{${local.appliance_matcher}}) == 1)
           )
         PROMQL
       }))

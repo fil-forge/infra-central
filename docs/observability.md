@@ -233,7 +233,7 @@ added to `ingot_volume_mountpoint_regex` in `terraform/envs/grafana/alerts.tf`.
 | Appliance Postgres base backup is stale              | Forge Regions Postgres archive | base backup stamp       | FIL-1599 |
 | Appliance Postgres WAL archive is failing            | Forge Regions Postgres archive | archiver stamp          | FIL-1599 |
 | Appliance Postgres WAL archive is switched off       | Forge Regions Postgres archive | off-switch stamp        | FIL-1599 |
-| Appliance container is not running                   | Forge Regions containers | cAdvisor, staging             | FIL-1163 |
+| Appliance container is not running                   | Forge Regions containers | cAdvisor, active role stamp   | FIL-1163, sc-1547 |
 | OpenBao cannot unseal                                | Forge Regions outages    | OpenBao's logs, Loki          | FIL-1164 |
 | Appliance site is failing most requests              | Forge Regions outages    | Caddy                         | FIL-1164 |
 | OpenBao peer certificate expires within 30 days      | Forge OpenBao peers      | OpenBao peer report           | sc-1544  |
