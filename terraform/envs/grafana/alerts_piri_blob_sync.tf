@@ -6,11 +6,12 @@
 # The job reports each pass through the host exporter's textfile collector,
 # with the filone_machine label:
 #
-#   piri_blob_sync_last_pass_timestamp_seconds       when the last pass ended,
-#                                                    successful or not
 #   piri_blob_sync_complete_until_timestamp_seconds  what time the copy is
 #                                                    complete up to; absent
-#                                                    until a pass has succeeded
+#                                                    while the copy is seeding
+#   piri_blob_sync_seeding                           1 while the copy has never
+#                                                    been complete, from before
+#                                                    its first transfer starts
 #
 # The machine with the role removes its report, and a node with one machine or
 # with its blobs in object storage never has one, so the rule sets
@@ -35,7 +36,7 @@ resource "grafana_rule_group" "appliance_piri_blob_sync" {
     exec_err_state = "Error"
 
     annotations = {
-      summary     = "The Piri blobs on {{ $labels.appliance }} standby machine {{ $labels.filone_machine }} {{ if gt $values.A.Value 1e9 }}have never been copied in full{{ else }}are {{ humanizeDuration $values.A.Value }} behind the active machine{{ end }}"
+      summary     = "The Piri blobs on {{ $labels.appliance }} standby machine {{ $labels.filone_machine }} {{ if lt $values.A.Value 2.0 }}have never been copied in full{{ else }}are {{ humanizeDuration $values.A.Value }} behind the active machine{{ end }}"
       description = "The standby pulls the Piri blob files from the active machine every few seconds, but its last complete copy is over 15 minutes old, or it has never completed one. A failover now could leave Piri without the blobs written since. The first copy of a large node takes hours and fires this rule until it completes. Otherwise the timer has stopped or every pass fails: `piri_blob_sync_last_pass_exit_code` has rsync's exit code for the last pass, and the runbook says how to check the job."
       runbook_url = "https://github.com/fil-forge/infra-nodes/blob/main/docs/runbook/sync-piri-blobs.md"
     }
@@ -60,9 +61,8 @@ resource "grafana_rule_group" "appliance_piri_blob_sync" {
         to   = 0
       }
 
-      # The value is the copy's age in seconds or, for a machine that has never
-      # completed a pass, the Unix time of its last one. The summary tells the
-      # two apart by size.
+      # The value is the copy's age in seconds or, for a copy that is seeding,
+      # 1. The summary tells the two apart by size: an age here is over 600.
       model = jsonencode(merge(local.query_defaults, {
         refId        = "A"
         instant      = true
@@ -73,13 +73,9 @@ resource "grafana_rule_group" "appliance_piri_blob_sync" {
             piri_blob_sync_complete_until_timestamp_seconds{${local.appliance_matcher}}
           ) > 600
           or
-          (
-            max by (appliance, region, node, filone_machine) (
-              piri_blob_sync_last_pass_timestamp_seconds{${local.appliance_matcher}}
-            )
-            unless on (appliance, region, node, filone_machine)
-            piri_blob_sync_complete_until_timestamp_seconds{${local.appliance_matcher}}
-          )
+          max by (appliance, region, node, filone_machine) (
+            piri_blob_sync_seeding{${local.appliance_matcher}}
+          ) == 1
         PROMQL
       }))
     }
