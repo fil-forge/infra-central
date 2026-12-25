@@ -251,6 +251,9 @@ added to `ingot_volume_mountpoint_regex` in `terraform/envs/grafana/alerts.tf`.
 | Postgres standby is far behind its primary           | Forge Postgres replication | Postgres replication report   | sc-328   |
 | Postgres replication slot is close to its limit      | Forge Postgres replication | Postgres replication report   | sc-328   |
 | Postgres replication report is stale                 | Forge Postgres replication | the report's file age         | sc-328   |
+| Postgres standby is not streaming from its primary   | Forge standby readiness  | standby readiness report      | sc-1547  |
+| Standby cannot take over                             | Forge standby readiness  | standby readiness report      | sc-1547  |
+| Standby readiness report is missing or stale         | Forge standby readiness  | the report's file age, role stamp | sc-1547  |
 | Central service CPU high                             | Forge capacity           | ECS, CloudWatch               | FIL-1214 |
 | Central service memory high                          | Forge capacity           | ECS, CloudWatch               | FIL-1214 |
 | Central database CPU high                            | Forge capacity           | RDS, CloudWatch               | FIL-1214 |
