@@ -10,7 +10,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.53.3
 	github.com/aws/aws-sdk-go-v2/service/ssm v1.86.3
 	github.com/aws/smithy-go v1.32.0
-	github.com/ethereum/go-ethereum v1.17.11
+	github.com/ethereum/go-ethereum v1.17.12
 	github.com/fil-forge/hilt v0.0.1-0.20261207133848-af34b7efc269
 	github.com/fil-forge/sprue v0.0.0-20261020153451-7b9480480595
 	github.com/fil-forge/ucantone v0.0.0-20261123131543-0ef2b25abb66
