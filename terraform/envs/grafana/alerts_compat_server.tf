@@ -66,14 +66,16 @@ locals {
       PROMQL
     },
     {
-      # A deploy moves each group's start time at most twice: the group empties
-      # on the drain or the stop, then fills on the recreate. A process in a
-      # crash loop moves it on nearly every one-minute scrape. More than three
-      # in an hour is a loop. A single crash that s6 recovers stays quiet: its
-      # clients reconnect, and the query in the description shows it. A
-      # warning: one shard's accounts cannot back up while it loops, and the
-      # uploads it leaves in its scratch reach the volume rule above if they
-      # matter before morning.
+      # A restart moves the group's oldest start time to the new process's.
+      # While a group is empty, between a drain or stop and the recreate, the
+      # exporter reports a large negative placeholder instead, and the rule
+      # drops those samples, so a deploy counts once and two deploys in an hour
+      # twice. A process in a crash loop moves it on nearly every one-minute
+      # sample. More than three in an hour is a loop. A single crash that s6
+      # recovers stays quiet: its clients reconnect, and the query in the
+      # description shows it. A warning: one shard's accounts cannot back up
+      # while it loops, and the uploads it leaves in its scratch reach the
+      # volume rule above if they matter before morning.
       name      = "Compatibility server shard process keeps restarting"
       for       = "5m"
       operator  = "gt"
@@ -81,11 +83,11 @@ locals {
       severity  = "warning"
       annotations = {
         summary     = "{{ with $labels.shard }}{{ . }} {{ end }}{{ $labels.process }} on {{ $labels.appliance }} machine {{ $labels.filone_machine }} has restarted more than three times in an hour"
-        description = "s6 keeps restarting this process inside the compatibility server's container, which stays up. The process's own lines say why it exits: `{service_name=~\"appliance-.*-compat-server\"} |= \"{{ with $labels.shard }}{{ . }} {{ end }}{{ $labels.process }}: \"` in Loki. An exit with no error line before it is often the kernel's OOM killer, which picks shard processes first when the container reaches its memory limit. Restarts per process: `changes(namedprocess_namegroup_oldest_start_time_seconds{service_name=~\".*-compat-server\"}[1h])`."
+        description = "s6 keeps restarting this process inside the compatibility server's container, which stays up. The process's own lines say why it exits: `{service_name=~\"appliance-.*-compat-server\"} |= \"{{ with $labels.shard }}{{ . }} {{ end }}{{ $labels.process }}: \"` in Loki. An exit with no error line before it is often the kernel's OOM killer, which picks shard processes first when the container reaches its memory limit. Restarts per process: `changes((namedprocess_namegroup_oldest_start_time_seconds{service_name=~\".*-compat-server\"} > 0)[1h:1m])`."
       }
       expr = <<-PROMQL
         max by (appliance, region, node, filone_machine, shard, process) (
-          changes(namedprocess_namegroup_oldest_start_time_seconds{${local.compat_server_processes}}[1h])
+          changes((namedprocess_namegroup_oldest_start_time_seconds{${local.compat_server_processes}} > 0)[1h:1m])
         )
       PROMQL
     },
