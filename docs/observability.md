@@ -233,7 +233,7 @@ added to `ingot_volume_mountpoint_regex` in `terraform/envs/grafana/alerts.tf`.
 | Appliance Postgres base backup is stale              | Forge Regions Postgres archive | base backup stamp       | FIL-1599 |
 | Appliance Postgres WAL archive is failing            | Forge Regions Postgres archive | archiver stamp          | FIL-1599 |
 | Appliance Postgres WAL archive is switched off       | Forge Regions Postgres archive | off-switch stamp        | FIL-1599 |
-| Appliance container is not running                   | Forge Regions containers | cAdvisor, staging             | FIL-1163 |
+| Appliance container is not running                   | Forge Regions containers | cAdvisor, active role stamp   | FIL-1163, sc-1547 |
 | OpenBao cannot unseal                                | Forge Regions outages    | OpenBao's logs, Loki          | FIL-1164 |
 | Appliance site is failing most requests              | Forge Regions outages    | Caddy                         | FIL-1164 |
 | OpenBao peer certificate expires within 30 days      | Forge OpenBao peers      | OpenBao peer report           | sc-1544  |
@@ -251,6 +251,9 @@ added to `ingot_volume_mountpoint_regex` in `terraform/envs/grafana/alerts.tf`.
 | Postgres standby is far behind its primary           | Forge Postgres replication | Postgres replication report   | sc-328   |
 | Postgres replication slot is close to its limit      | Forge Postgres replication | Postgres replication report   | sc-328   |
 | Postgres replication report is stale                 | Forge Postgres replication | the report's file age         | sc-328   |
+| Postgres standby is not streaming from its primary   | Forge standby readiness  | standby readiness report      | sc-1547  |
+| Standby cannot take over                             | Forge standby readiness  | standby readiness report      | sc-1547  |
+| Standby readiness report is missing or stale         | Forge standby readiness  | the report's file age, role stamp | sc-1547  |
 | Container runs an image other than its pin           | Forge pinned images      | pinned image report           | —        |
 | Central service CPU high                             | Forge capacity           | ECS, CloudWatch               | FIL-1214 |
 | Central service memory high                          | Forge capacity           | ECS, CloudWatch               | FIL-1214 |
