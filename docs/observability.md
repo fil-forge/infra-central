@@ -251,6 +251,7 @@ added to `ingot_volume_mountpoint_regex` in `terraform/envs/grafana/alerts.tf`.
 | Postgres standby is far behind its primary           | Forge Postgres replication | Postgres replication report   | sc-328   |
 | Postgres replication slot is close to its limit      | Forge Postgres replication | Postgres replication report   | sc-328   |
 | Postgres replication report is stale                 | Forge Postgres replication | the report's file age         | sc-328   |
+| Container runs an image other than its pin           | Forge pinned images      | pinned image report           | —        |
 | Central service CPU high                             | Forge capacity           | ECS, CloudWatch               | FIL-1214 |
 | Central service memory high                          | Forge capacity           | ECS, CloudWatch               | FIL-1214 |
 | Central database CPU high                            | Forge capacity           | RDS, CloudWatch               | FIL-1214 |
