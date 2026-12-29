@@ -25,6 +25,8 @@ locals {
   compat_server_mountpoint = "/mnt/data/fil-one/compat"
   compat_server_volume     = "${local.appliance_matcher}, mountpoint=\"${local.compat_server_mountpoint}\""
   compat_server_processes  = "appliance=~\"(${local.stages})-.*\", service_name=~\"appliance-.*-compat-server\""
+  # Each rule links to its own entry in infra-nodes' runbook, named after it.
+  compat_server_runbook = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md"
 
   compat_server_labels = {
     team_name = "forge"
@@ -45,6 +47,7 @@ locals {
       # uploads at any hour. In GiB, so the value in a notification reads as
       # the shortfall.
       name      = "Compatibility server data volume will fill within 6 hours"
+      runbook   = "compatibility-server-data-volume-will-fill-within-6-hours"
       for       = "15m"
       operator  = "lt"
       threshold = 0
@@ -77,6 +80,7 @@ locals {
       # while it loops, and the uploads it leaves in its scratch reach the
       # volume rule above if they matter before morning.
       name      = "Compatibility server shard process keeps restarting"
+      runbook   = "compatibility-server-shard-process-keeps-restarting"
       for       = "5m"
       operator  = "gt"
       threshold = 3
@@ -98,6 +102,7 @@ locals {
       # exporter's, so a machine that sends neither is "Appliance has stopped
       # reporting"'s.
       name      = "Compatibility server process metrics are missing"
+      runbook   = "compatibility-server-process-metrics-are-missing"
       for       = "15m"
       operator  = "gt"
       threshold = 0
@@ -135,7 +140,7 @@ resource "grafana_rule_group" "compat_server" {
       exec_err_state = "Error"
 
       annotations = merge(rule.value.annotations, {
-        runbook_url = local.appliance_runbook
+        runbook_url = "${local.compat_server_runbook}#${rule.value.runbook}"
       })
 
       labels = merge(local.compat_server_labels, {
