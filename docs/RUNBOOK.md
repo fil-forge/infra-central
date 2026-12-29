@@ -318,3 +318,24 @@ Check first: the function's log.
 `reading the fwss proxy failed` names the RPC error; the public RPC usually recovers by itself. A
 `missing required environment` error naming the database means the stage's provision image predates
 the watch: run `make publish` for the stage and commit the digest.
+
+## IST-1 capture box has stopped uploading
+
+A capture box, `capture-2` or `capture-3`, has had no pack imported for 20 minutes, so its part of
+the IST-1 migration has stopped. Nothing is lost while it is stopped: the runners pick up where they
+left off.
+
+If a stop was planned, silence the rule until the runners are back. Otherwise:
+
+1. **See whether both boxes fire.** One box alone points at that box or its network. Both together
+   point at something they share: the appliance, the store behind it, or the boxes' safety check,
+   which stops the runners on both when either one trips.
+2. **Check the runners on the box.** `systemctl list-units --all 'sweep-*'` lists them. If they are
+   down, the newest `*-watch.err` files in the sweep's `logs` directory give the reason after
+   `stop latched`.
+3. **If the runners are up, check the path they upload through.** Look at the import service, Ingot
+   and Piri on prod/us-east-2, then at the store.
+
+Clear what caused the stop before restarting. The safety check protects the legacy estate, so its
+stop marker stays until someone clears it on both boxes, and runners started before that stop again.
+Ask the migration's owner before clearing it.

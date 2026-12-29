@@ -272,6 +272,7 @@ added to `ingot_volume_mountpoint_regex` in `terraform/envs/grafana/alerts.tf`.
 | FWSS proxy owner changed                             | Forge FWSS proxy         | fwss-watch's log, Loki        | —        |
 | FWSS proxy VERSION changed                           | Forge FWSS proxy         | fwss-watch's log, Loki        | —        |
 | FWSS proxy watch is not reporting                    | Forge FWSS proxy         | fwss-watch's log, Loki        | —        |
+| IST-1 capture box has stopped uploading              | Forge IST-1 capture      | import service's metrics      | —        |
 
 "Appliance host memory low" and the forge-regions "Memory used" panels count the ZFS ARC above its
 minimum (`node_zfs_arc_size - node_zfs_arc_c_min`) as available memory, because ZFS shrinks the
@@ -378,8 +379,8 @@ live here.
 - **Alerts** go in the rule group whose evaluation interval and no-data handling fit; the
   appliance has four, one of them, Forge Regions Postgres archive, only for the WAL archive's rules
   and only while an appliance archives. The groups are in `terraform/envs/grafana/`: most in
-  `alerts.tf`, the capacity, database and FWSS proxy groups in `alerts_capacity.tf`,
-  `alerts_database.tf` and `alerts_fwss.tf`. Each rule needs:
+  `alerts.tf`, the capacity, database, FWSS proxy and IST-1 capture groups in `alerts_capacity.tf`,
+  `alerts_database.tf`, `alerts_fwss.tf` and `alerts_ist1_capture.tf`. Each rule needs:
   - `team_name = "forge"` and a `component` (`central`, `appliance` or `usage`);
   - a `severity` chosen by the severity definitions above;
   - `stage` when it watches a stage. A Central rule gets it from its query's labels, from a label
