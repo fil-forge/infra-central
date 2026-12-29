@@ -272,6 +272,9 @@ added to `ingot_volume_mountpoint_regex` in `terraform/envs/grafana/alerts.tf`.
 | FWSS proxy owner changed                             | Forge FWSS proxy         | fwss-watch's log, Loki        | —        |
 | FWSS proxy VERSION changed                           | Forge FWSS proxy         | fwss-watch's log, Loki        | —        |
 | FWSS proxy watch is not reporting                    | Forge FWSS proxy         | fwss-watch's log, Loki        | —        |
+| Compatibility server data volume will fill within 6 hours | Forge compatibility server | node exporter                 | —        |
+| Compatibility server shard process keeps restarting  | Forge compatibility server | Alloy process exporter        | —        |
+| Compatibility server process metrics are missing     | Forge compatibility server | deploy stamp, process exporter | —        |
 
 "Appliance host memory low" and the forge-regions "Memory used" panels count the ZFS ARC above its
 minimum (`node_zfs_arc_size - node_zfs_arc_c_min`) as available memory, because ZFS shrinks the
