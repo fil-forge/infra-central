@@ -1,14 +1,15 @@
-# Whether each appliance container runs the image its deploy unit pins. Every
-# image in a unit's compose.yml is pinned by digest in its versions.env, and
-# nothing else notices a container left on another one: a manual pull, a
-# deploy that recreated some containers and failed, or the import service's
-# deploy, which only warns when it fails. Each reconcile pass writes one series
-# per running container of a unit through the host exporter's textfile
-# collector (infra-nodes scripts/host/lib/pinned-images.sh):
+# Whether the appliance's compatibility server and import service containers
+# run the images their deploy units pin. Every image in a unit's compose.yml is
+# pinned by digest in its versions.env, and nothing else notices a container
+# left on another one: a manual pull, a deploy that recreated some containers
+# and failed, or the import service's deploy, which only warns when it fails.
+# Each reconcile pass writes one series per running container in that scope
+# through the host exporter's textfile collector (infra-nodes
+# scripts/host/lib/pinned-images.sh, FILONE_PINNED_IMAGES_SCOPE):
 #
 #   compose_container_pin_match{project, service, container}
 #       1 when the container's image carries the digest its unit pins for its
-#       service, else 0. project is the unit (apps, platform, ...).
+#       service, else 0. project is the unit (compat, apps).
 #
 # The pins compared are the ones the unit was last deployed from, and the pass
 # reads them under the deploy lock before it moves the checkout, so neither a
