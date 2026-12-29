@@ -254,6 +254,7 @@ added to `ingot_volume_mountpoint_regex` in `terraform/envs/grafana/alerts.tf`.
 | Postgres standby is not streaming from its primary   | Forge standby readiness  | standby readiness report      | sc-1547  |
 | Standby cannot take over                             | Forge standby readiness  | standby readiness report      | sc-1547  |
 | Standby readiness report is missing or stale         | Forge standby readiness  | the report's file age, role stamp | sc-1547  |
+| Container runs an image other than its pin           | Forge pinned images      | pinned image report           | —        |
 | Central service CPU high                             | Forge capacity           | ECS, CloudWatch               | FIL-1214 |
 | Central service memory high                          | Forge capacity           | ECS, CloudWatch               | FIL-1214 |
 | Central database CPU high                            | Forge capacity           | RDS, CloudWatch               | FIL-1214 |
