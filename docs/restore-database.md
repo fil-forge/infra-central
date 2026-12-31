@@ -29,6 +29,11 @@ needed, not only the damage:
 The steps are written for prod's Aurora cluster. Staging runs an RDS instance and follows
 [the RDS variant](#staging-rds) for steps 1, 2 and 6.
 
+Only the restore in step 2 has been rehearsed, on an earlier version of this runbook
+([Timings](#timings)). Steps 3 to 5, which are the session into the live database, the repair and
+its apply, have not been run as written. Rehearse them on staging before relying on them in prod;
+[FIL-1149](https://linear.app/filecoin-foundation/issue/FIL-1149) stays open until that is done.
+
 ## 1. Choose T
 
 T is the last time the damaged data was still good: just before the bad deploy, migration or
@@ -45,28 +50,43 @@ those.
 ## 2. Restore into a scratch cluster
 
 Restore the cluster to T under a scratch name, give it one member, and give it a managed master
-secret. Nothing points at it, and the services keep running on the live cluster throughout. `TS`
-names the scratch cluster; step 6 deletes it by the same name, so note its value.
+secret. Nothing points at it, and the services keep running on the live cluster throughout.
+
+The scratch cluster gets a security group of its own, which admits only the service tasks' group, so
+it shares nothing with the live database. Its tags say what it is and when to delete it, so that a
+forgotten one can be found. Set `DELETE_AFTER` to a date a few days out, such as `2026-11-20`.
+
+`SCRATCH` names the cluster, its security group and, with `-1` added, its member. The last command
+prints it, and step 6 finds it again by its prefix, so it does not have to survive in the shell.
 
 ```bash
-TS="$(date -u +%Y%m%d%H%M)"
+SCRATCH="fc-prod-scratch-$(date -u +%Y%m%d%H%M)"
+tags=(Key=Purpose,Value=database-repair-scratch Key=DeleteAfter,Value=$DELETE_AFTER)
 key="$(aws kms describe-key --key-id alias/fc-prod-aurora --query KeyMetadata.Arn --output text)"
-sg="$(aws ec2 describe-security-groups --filters Name=group-name,Values=fc-prod-database \
+service_sg="$(aws ec2 describe-security-groups --filters Name=group-name,Values=fc-prod-service \
   --query 'SecurityGroups[0].GroupId' --output text)"
+vpc="$(aws ec2 describe-security-groups --group-ids "$service_sg" \
+  --query 'SecurityGroups[0].VpcId' --output text)"
+sg="$(aws ec2 create-security-group --group-name "$SCRATCH" --vpc-id "$vpc" \
+  --description "Scratch copy of fc-prod for a database repair" --query GroupId --output text)"
+aws ec2 create-tags --resources "$sg" --tags "${tags[@]}"
+aws ec2 authorize-security-group-ingress --group-id "$sg" \
+  --protocol tcp --port 5432 --source-group "$service_sg" >/dev/null
 aws rds restore-db-cluster-to-point-in-time \
-  --source-db-cluster-identifier fc-prod --db-cluster-identifier fc-prod-scratch-$TS \
+  --source-db-cluster-identifier fc-prod --db-cluster-identifier "$SCRATCH" \
   --restore-to-time $T --kms-key-id "$key" \
   --db-subnet-group-name fc-prod --vpc-security-group-ids "$sg" \
-  --db-cluster-parameter-group-name fc-prod-aurora-postgresql18
-aws rds wait db-cluster-available --db-cluster-identifier fc-prod-scratch-$TS
-aws rds create-db-instance --db-cluster-identifier fc-prod-scratch-$TS \
-  --db-instance-identifier fc-prod-scratch-$TS-1 --engine aurora-postgresql \
-  --db-instance-class db.r8g.large --no-publicly-accessible
-aws rds wait db-instance-available --db-instance-identifier fc-prod-scratch-$TS-1
-aws rds modify-db-cluster --db-cluster-identifier fc-prod-scratch-$TS \
+  --db-cluster-parameter-group-name fc-prod-aurora-postgresql18 --tags "${tags[@]}"
+aws rds wait db-cluster-available --db-cluster-identifier "$SCRATCH"
+aws rds create-db-instance --db-cluster-identifier "$SCRATCH" \
+  --db-instance-identifier "$SCRATCH-1" --engine aurora-postgresql \
+  --db-instance-class db.r8g.large --no-publicly-accessible --tags "${tags[@]}"
+aws rds wait db-instance-available --db-instance-identifier "$SCRATCH-1"
+aws rds modify-db-cluster --db-cluster-identifier "$SCRATCH" \
   --manage-master-user-password --apply-immediately
-aws rds describe-db-clusters --db-cluster-identifier fc-prod-scratch-$TS \
+aws rds describe-db-clusters --db-cluster-identifier "$SCRATCH" \
   --query 'DBClusters[0].[Status,Endpoint,MasterUserSecret.SecretArn,MasterUserSecret.SecretStatus]'
+echo "$SCRATCH"
 ```
 
 The restore takes no managed-password setting, so the secret comes from the last call. Go on once
@@ -74,13 +94,23 @@ the cluster is `available` and its secret is `active`.
 
 ## 3. Open a session to both databases
 
-Both clusters accept connections only from inside the stage's VPC, from the service tasks' and the
-provision Lambda's security groups. The repo has no ready-made session for an operator yet. Until it
-has one, run `psql` from a one-off Fargate task in the stage's ECS cluster, in the private subnets
-with the service tasks' security group, and give it the master secrets of both clusters.
+Both clusters accept connections only from inside the stage's VPC: the live one from the service
+tasks' and the provision Lambda's security groups, the scratch one from the service tasks' group.
+The repo has no ready-made session for an operator yet. Until it has one, run `psql` from a one-off
+Fargate task in the stage's ECS cluster, in the private subnets with the service tasks' security
+group.
 
-Connect to the live cluster with a role that can read and write the damaged database, and to the
-scratch cluster read-only.
+The task does not get the live cluster's master secret. It gets two credentials, each as a `secrets`
+reference in its task definition, so that neither value is typed or printed:
+
+- For the live cluster, the DSN of the service whose database is damaged: the SSM parameter
+  `/forge-central/prod/<service>/postgres-dsn`. It connects as the role the service itself runs as,
+  which owns that service's database.
+- For the scratch cluster, the managed master secret that step 2 printed. Open this connection
+  read-only, with `PGOPTIONS='-c default_transaction_read_only=on'`, so that a write sent to the
+  wrong connection fails.
+
+Give the task's execution role a policy that reads and decrypts those two and nothing else.
 
 ## 4. Work out the repair
 
@@ -123,35 +153,82 @@ cancelling an apply partway can leave resources and state disagreeing. Go on onc
 One workflow applies both stages, so the freeze holds staging too.
 
 Stop the service whose database the repair touches, apply the repair in one transaction, and start
-the service again:
+the service again. Note the time just before the repair runs: it is the point to restore to if the
+repair itself turns out wrong.
 
 ```bash
 aws ecs update-service --cluster fc-prod --service fc-prod-$SERVICE --desired-count 0 >/dev/null
 scripts/wait-services-stable.sh fc-prod
-# apply the reviewed SQL to the live database in one transaction
+date -u +%Y-%m-%dT%H:%M:%SZ
+# in the session, on the live connection:
+#   psql --single-transaction -v ON_ERROR_STOP=1 -f repair.sql
 aws ecs update-service --cluster fc-prod --service fc-prod-$SERVICE --desired-count 1 >/dev/null
 scripts/wait-services-stable.sh fc-prod
 make smoke STAGE=prod
 ```
 
-OpenBao runs three tasks; start it again with `--desired-count 3`. The other services keep running
-throughout.
+OpenBao runs three tasks; start it again with `--desired-count 3`.
 
-Re-enable the workflows and delete the ruleset once the smoke test passes.
+The other services keep running throughout, unless the repair is to OpenBao's storage. Stopping
+OpenBao is an outage for what depends on it, from the stop until its tasks are healthy again:
+
+- hilt keeps tenant and access key secrets in OpenBao, so it cannot authorize S3 requests or create
+  tenants and keys.
+- An appliance seals its own OpenBao with central's transit key `appliance-unseal-<region>`, so one
+  that restarts cannot unseal. Appliances that stay up are not affected.
+
+Have the reviewed SQL ready before stopping OpenBao, and tell the appliance operators first.
+
+Once the smoke test passes, lift the freeze: re-enable the workflows and delete the temporary
+ruleset.
+
+```bash
+for wf in check-and-deploy promote auto-merge-dependabot bump-deployed-image refresh-bump-prs; do
+  gh workflow enable $wf.yml --repo fil-forge/infra-central
+done
+gh api repos/fil-forge/infra-central/rulesets --jq '.[] | "\(.id) \(.name)"'
+gh api -X DELETE repos/fil-forge/infra-central/rulesets/<id>
+```
+
+### If the repair fails
+
+- **The SQL fails.** `psql` stops at the first error and the transaction rolls back, so the live
+  database is as it was before the attempt. Start the service again with the `--desired-count`
+  command above and wait for it. Fix the SQL, have it reviewed again, and retry.
+- **The repair commits, and then the service does not come up or the smoke test fails.** Do not roll
+  the live cluster back. Its point-in-time window holds the data as it was just before the repair:
+  restore a second scratch cluster to the time noted above, as in step 2, and work out a repair of
+  the repair as in step 4. Stop the service meanwhile only if it is writing bad data.
+
+In both cases, lift the freeze as above once the service is back at its desired count, even though
+the repair is not finished: a frozen `main` also blocks the deploy of a fix. Freeze again before the
+next attempt.
 
 ## 6. Delete the scratch cluster
 
-The scratch cluster holds a full copy of the stage's data. Delete it once the repair is confirmed:
+The scratch cluster holds a full copy of the stage's data. Delete it once the repair is confirmed.
+A new shell has lost `SCRATCH`, so list the scratch clusters and set it again from the list:
 
 ```bash
-aws rds delete-db-instance --db-instance-identifier fc-prod-scratch-$TS-1
-aws rds wait db-instance-deleted --db-instance-identifier fc-prod-scratch-$TS-1
-aws rds delete-db-cluster --db-cluster-identifier fc-prod-scratch-$TS --skip-final-snapshot
+aws rds describe-db-clusters --output text --query \
+  "DBClusters[?starts_with(DBClusterIdentifier, 'fc-prod-scratch-')].DBClusterIdentifier"
 ```
+
+```bash
+aws rds delete-db-instance --db-instance-identifier "$SCRATCH-1"
+aws rds wait db-instance-deleted --db-instance-identifier "$SCRATCH-1"
+aws rds delete-db-cluster --db-cluster-identifier "$SCRATCH" --skip-final-snapshot
+aws rds wait db-cluster-deleted --db-cluster-identifier "$SCRATCH"
+aws ec2 delete-security-group --group-id "$(aws ec2 describe-security-groups \
+  --filters Name=group-name,Values="$SCRATCH" --query 'SecurityGroups[0].GroupId' --output text)"
+```
+
+Deleting the cluster deletes its managed master secret. Delete the session task's definition and its
+execution role too.
 
 ## Staging (RDS)
 
-Staging runs one RDS instance, `fc-staging`. Steps 4 and 5 are the same with `staging` in place
+Staging runs one RDS instance, `fc-staging`. Steps 3 to 5 are the same with `staging` in place
 of `prod`.
 
 In step 1, read the window from the instance's automated backups:
@@ -161,21 +238,21 @@ aws rds describe-db-instance-automated-backups --db-instance-identifier fc-stagi
   --query 'DBInstanceAutomatedBackups[0].RestoreWindow.[EarliestTime,LatestTime]'
 ```
 
-In step 2, restore under a scratch name with the live instance's class and parameter group, which
-`describe-db-instances` shows:
+In step 2, set `SCRATCH`, `tags` and `sg` as the prod commands do, with `staging` in place of
+`prod`. Then restore under the scratch name with the live instance's class and parameter group,
+which `describe-db-instances` shows:
 
 ```bash
 aws rds describe-db-instances --db-instance-identifier fc-staging \
   --query 'DBInstances[0].[DBInstanceClass,DBParameterGroups[0].DBParameterGroupName]'
-TS="$(date -u +%Y%m%d%H%M)"
 aws rds restore-db-instance-to-point-in-time \
   --source-db-instance-identifier fc-staging \
-  --target-db-instance-identifier fc-staging-scratch-$TS \
+  --target-db-instance-identifier "$SCRATCH" \
   --restore-time $T \
   --db-instance-class <class> --db-subnet-group-name fc-staging \
-  --vpc-security-group-ids <fc-staging-database> --db-parameter-group-name <group> \
-  --no-multi-az --no-publicly-accessible
-aws rds modify-db-instance --db-instance-identifier fc-staging-scratch-$TS \
+  --vpc-security-group-ids "$sg" --db-parameter-group-name <group> \
+  --no-multi-az --no-publicly-accessible --tags "${tags[@]}"
+aws rds modify-db-instance --db-instance-identifier "$SCRATCH" \
   --manage-master-user-password --apply-immediately
 ```
 
@@ -184,8 +261,10 @@ call once the instance is available. RDS takes a first automated backup of the r
 before it reports `available`. `aws rds wait db-instance-available` gives up after 30 minutes, so
 poll the status when the restore and the backup together may run longer.
 
-In step 6, delete it with `aws rds delete-db-instance --db-instance-identifier fc-staging-scratch-$TS
---skip-final-snapshot`.
+In step 6, find the instance with `aws rds describe-db-instances` and the same prefix query on
+`DBInstances` and `DBInstanceIdentifier`, delete it with `aws rds delete-db-instance
+--db-instance-identifier "$SCRATCH" --skip-final-snapshot`, wait for `db-instance-deleted`, and
+delete the security group as the prod commands do.
 
 ## Timings
 
@@ -206,6 +285,17 @@ the DR region against it, which the region-loss runbook
 ([FIL-1297](https://linear.app/filecoin-foundation/issue/FIL-1297)) covers. The snapshot and the
 copy need the stage's region, so they must have run before it went down; during the outage only
 the restore runs.
+
+Nothing takes this copy on a schedule, and nothing alerts when the newest one is old. A copy exists
+in the DR region only if someone ran the commands below by hand, and it is as old as that run. That
+stays so until the Global Database secondary and the backup copies that
+[the region-loss runbook](region-loss.md#aurora) describes are in place. To see which copies the
+DR region holds, and when each was taken:
+
+```bash
+aws rds describe-db-cluster-snapshots --region $DR --snapshot-type manual --output text \
+  --query 'DBClusterSnapshots[].[DBClusterSnapshotIdentifier,SnapshotCreateTime]'
+```
 
 To get a copy of the cluster's data into the DR region (`dr_region` in
 `terraform/modules/shared/constants`), take a snapshot in the stage's region, copy it across, and

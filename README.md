@@ -1255,6 +1255,7 @@ See the following Linear tickets:
 - [FIL-1091](https://linear.app/filecoin-foundation/issue/FIL-1091) Hilt: API to remove Ingot node
 - [FIL-1154](https://linear.app/filecoin-foundation/issue/FIL-1154) Hilt authenticates to OpenBao with AWS IAM auth
 - [FIL-1148](https://linear.app/filecoin-foundation/issue/FIL-1148) Publish the provision Lambda image from CI
+- [FIL-1149](https://linear.app/filecoin-foundation/issue/FIL-1149) Rehearse steps 3 to 5 of the database repair runbook
 - [FIL-1151](https://linear.app/filecoin-foundation/issue/FIL-1151) Grafana alarms for Forge Central services
 - [FIL-1152](https://linear.app/filecoin-foundation/issue/FIL-1152) Expose metrics from swarf, delegator and piri-signing-service
 - [FIL-1153](https://linear.app/filecoin-foundation/issue/FIL-1153) Write down the running cost of a Forge Central stage
