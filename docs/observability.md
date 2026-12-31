@@ -138,8 +138,8 @@ in `live_appliances` or not in a backup stage.
 The appliance rules on series every machine of a node sends (the reconcile
 stamp, cAdvisor, OpenBao's log, host CPU, memory and filesystems) group by
 `filone_machine` as well as the node, so a standby's series cannot stand in for
-the active machine's. "Appliance OpenBao snapshot is stale" stays per node, because only
-the active machine takes snapshots, and so do the three Postgres archive rules,
+the active machine's. "Appliance OpenBao snapshot is stale" stays per node and reads the
+node's newest stamp, because only the active machine takes snapshots, and so do the three Postgres archive rules,
 because only the active machine archives WAL and takes base backups. "Appliance
 ZFS pool health is not reporting" checks the pool state and report per machine,
 but its "reconciles but sends neither" case per node, because a node's pool sits

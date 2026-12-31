@@ -3768,6 +3768,9 @@ resource "grafana_rule_group" "appliance" {
   # 30 minutes of random delay, so 26 hours is a missed run rather than a late
   # one: infra-nodes docs/observability.md documents the same threshold.
   #
+  # The node's newest stamp counts: only the machine whose OpenBao leads takes
+  # snapshots, and a former leader whose OpenBao stays stopped keeps its old one.
+  #
   # The second half of the query catches an appliance that still reconciles
   # but reports no stamp at all: one that never uploaded a snapshot, lost its
   # stamp file, or runs code that stopped writing it. `or` keeps every series
@@ -3801,7 +3804,7 @@ resource "grafana_rule_group" "appliance" {
 
       annotations = {
         summary     = "{{ $labels.region }} ({{ $labels.node }}) has not uploaded an OpenBao snapshot for over 26 hours"
-        description = "The appliance's last OpenBao raft snapshot in the backup bucket is over 26 hours old, so its daily run failed or the timer stopped. A node lost now loses every secret written since that snapshot. An age of centuries means the appliance reconciles but reports no snapshot stamp: it never uploaded a snapshot, so run provision-backups.sh on it, or the code that writes the stamp is broken. With no data at all, no appliance in a backup stage is reporting. Otherwise, on the host, `journalctl -u filone-openbao-snapshot.service` says why the last run failed."
+        description = "The appliance's last OpenBao raft snapshot in the backup bucket is over 26 hours old, so no machine of the node has uploaded one since. A node lost now loses every secret written since that snapshot. Check first `journalctl -u filone-reconcile.service` on the machine whose OpenBao leads: it warns when that machine cannot take a snapshot, and why; run provision-backups.sh if the node's backup key or target is missing. `journalctl -u filone-openbao-snapshot.service` there says why the last run failed. An age of centuries means the appliance reconciles but reports no snapshot stamp: it never uploaded a snapshot, or the code that writes the stamp is broken. With no data at all, no appliance in a backup stage is reporting."
         runbook_url = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#when-something-is-wrong"
       }
 
@@ -3831,8 +3834,8 @@ resource "grafana_rule_group" "appliance" {
           range        = false
           legendFormat = "{{appliance}}"
           expr         = <<-PROMQL
-              max by (node, region, appliance) (
-                time() - openbao_snapshot_last_success_timestamp{${local.backup_appliance_matcher}}
+              time() - max by (node, region, appliance) (
+                openbao_snapshot_last_success_timestamp{${local.backup_appliance_matcher}}
               )
               or
               max by (node, region, appliance) (
