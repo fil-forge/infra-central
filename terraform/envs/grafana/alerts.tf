@@ -5222,6 +5222,8 @@ resource "grafana_rule_group" "appliance_postgres_archive" {
   #
   # The node's newest stamp counts: only the active machine takes base backups,
   # and a machine that has become the standby keeps the stamp of its last one.
+  # That stamp covers the node after a switchover until the new primary's first
+  # base backup finishes, which takes minutes to hours with the cluster's size.
   #
   # The second half of the query, as in the snapshot rule, makes an appliance
   # that reconciles but reports no stamp read as 1e10 seconds stale. An
