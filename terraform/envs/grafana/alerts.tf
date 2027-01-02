@@ -5220,6 +5220,9 @@ resource "grafana_rule_group" "appliance_postgres_archive" {
   # random delay. The WAL archive restores only on top of a base backup, so a
   # missing one leaves nothing a restore can start from.
   #
+  # The node's newest stamp counts: only the active machine takes base backups,
+  # and a machine that has become the standby keeps the stamp of its last one.
+  #
   # The second half of the query, as in the snapshot rule, makes an appliance
   # that reconciles but reports no stamp read as 1e10 seconds stale. An
   # appliance reports none until its first base backup has succeeded, which
@@ -5237,7 +5240,7 @@ resource "grafana_rule_group" "appliance_postgres_archive" {
 
     annotations = {
       summary     = "{{ $labels.region }} ({{ $labels.node }}) has not uploaded a Postgres base backup for over 26 hours"
-      description = "The appliance's last Postgres base backup in the backup bucket is over 26 hours old, so its daily run failed or the timer stopped. The WAL archive restores only on top of a base backup. An age of centuries means the appliance reconciles but reports no base backup stamp: its first base backup has not succeeded, which each reconcile pass retries; `journalctl -u filone-postgres-backup.service` on the host says why each attempt failed, and an empty journal means the timer is disabled. With no data at all, no appliance in appliance_postgres_archive_appliances is reporting. Otherwise the same journal says why the last daily run failed."
+      description = "The appliance's last Postgres base backup in the backup bucket is over 26 hours old, so its daily run failed or the timer stopped. The WAL archive restores only on top of a base backup. An age of centuries means the appliance reconciles but reports no base backup stamp: its first base backup has not succeeded, which each reconcile pass retries; `journalctl -u filone-postgres-backup.service` on the active machine says why each attempt failed, and an empty journal means the timer is disabled. With no data at all, no appliance in appliance_postgres_archive_appliances is reporting. Otherwise the same journal says why the last daily run failed."
       runbook_url = "https://github.com/fil-forge/infra-nodes/blob/main/docs/RUNBOOK.md#when-something-is-wrong"
     }
 
@@ -5267,8 +5270,8 @@ resource "grafana_rule_group" "appliance_postgres_archive" {
         range        = false
         legendFormat = "{{appliance}}"
         expr         = <<-PROMQL
-            max by (node, region, appliance) (
-              time() - postgres_basebackup_last_success_timestamp{${local.postgres_archive_appliance_matcher}}
+            time() - max by (node, region, appliance) (
+              postgres_basebackup_last_success_timestamp{${local.postgres_archive_appliance_matcher}}
             )
             or
             max by (node, region, appliance) (
